@@ -12,7 +12,7 @@ import ansercore.cache.dcache.DCacheParameters
 case class Parameters(
   paddrBits:          Int                = 56,
   decodeWidth:        Int                = 4,
-  numPredQueryPorts:  Int                = 1,
+  numPredQueryPorts:  Int                = 5,
   frontendParameters: FrontendParameters = FrontendParameters(),
   mmuParameters:      MMUParameters      = MMUParameters(),
   dcacheParameters:   DCacheParameters   = DCacheParameters(),
