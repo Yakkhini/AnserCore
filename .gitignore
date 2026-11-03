@@ -11,7 +11,6 @@ out
 docs/_build
 docs/html
 
-<<<<<<< HEAD
 .bsp
 .metals
 .mill
@@ -20,7 +19,9 @@ compile_commands.json
 
 .west/
 third_party/
-=======
 .bsp/                                                                                                                                                                                      
 .scala-build/ 
->>>>>>> 8de55a5 (feat(decode): support new decode column, ftq and immpat)
+.bloop/
+out/
+build/
+test_run_dir/

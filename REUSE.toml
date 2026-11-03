@@ -25,6 +25,7 @@ path = [
     ".scalafix.conf",
     ".scalafmt.conf",
     "deps/west.yml",
+    ".mill-version",
     "docs/requirements.txt",
     "build.mill",
     "flake.lock",
