@@ -54,10 +54,10 @@ object AnsBits {
  * 位置，从而让下游直接按位号区分 cause。
  */
 object AnsDecodeExceptionBits {
-  val illegalInstruction = 0
-  val fetchMisaligned    = 1
-  val fetchAccessFault   = 2
-  val fetchPageFault     = 3
+  val illegalInstruction = ExceptionBits.illegalInstruction
+  val fetchMisaligned    = ExceptionBits.fetchMisaligned
+  val fetchAccessFault   = ExceptionBits.fetchAccessFault
+  val fetchPageFault     = ExceptionBits.fetchPageFault
 
   /** 前端取指异常位 -> 统一异常位图位. */
   val fetchBits = Seq(
@@ -1327,6 +1327,9 @@ class AnsDecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   // 身份信息即使非法也要透传。
   decoded.instr            := ctrlFlow.instr
   decoded.pc               := ctrlFlow.pc
+  decoded.nextPc           := ctrlFlow.pc + Mux(isCompressed, 2.U, 4.U)
+  decoded.retireCount      := 1.U
+  decoded.commitFtqOffset  := ctrlFlow.ftqOffset
   decoded.predictedTaken   := ctrlFlow.predictedTaken
   decoded.ftqPtr           := ctrlFlow.ftqPtr
   decoded.ftqOffset        := ctrlFlow.ftqOffset

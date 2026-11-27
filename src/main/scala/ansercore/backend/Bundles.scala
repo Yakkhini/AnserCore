@@ -925,7 +925,10 @@ object Bundles {
     val instr = UInt(params.instructionWidth.W)
 
     /** 指令 PC。 */
-    val pc = UInt(params.pcWidth.W)
+    val pc              = UInt(params.pcWidth.W)
+    val nextPc          = UInt(params.pcWidth.W)
+    val retireCount     = UInt(2.W)
+    val commitFtqOffset = UInt(params.ftqOffsetWidth.W)
 
     /** 统一异常位图，包含前端异常、取指故障和非法指令。 */
     val exceptionBits = UInt(params.exceptionBits.W)
@@ -1037,7 +1040,10 @@ object Bundles {
     val instr = UInt(params.instructionWidth.W)
 
     /** 指令 PC。 */
-    val pc = UInt(params.pcWidth.W)
+    val pc              = UInt(params.pcWidth.W)
+    val nextPc          = UInt(params.pcWidth.W)
+    val retireCount     = UInt(2.W)
+    val commitFtqOffset = UInt(params.ftqOffsetWidth.W)
 
     /** 统一异常位图；非零时该指令不能产生正常架构写回。 */
     val exceptionBits = UInt(params.exceptionBits.W)
@@ -1118,7 +1124,10 @@ object Bundles {
     val pdest = UInt(params.physicalRegWidth.W)
 
     /** 指令所属的 ROB 条目。 */
-    val robIdx = UInt(params.robIndexWidth.W)
+    val robIdx        = UInt(params.robIndexWidth.W)
+    val robUopIdx     = UInt(log2Ceil(params.renameWidth).W)
+    val snapshotFirst = Bool()
+    val snapshotSlot  = UInt(2.W)
 
     /** 当前压缩 ROB 组包含的指令数，不是 16/32-bit 指令字节数。 */
     val instrSize = UInt(widthFor(params.renameWidth + 1).W)
@@ -1338,11 +1347,7 @@ object Bundles {
     val og1resp = Valid(new IssueEntryResponse(params))
   }
 
-  /** Busy-table write payload.
-    *
-    * A countdown value reserves a writeback slot for a known latency. The dequeue bits are separate because a table can
-    * be updated and consumed in the same cycle. 倒计时值表示已知延迟占用的写回槽；dequeue 位单独存在，因为同一周期 可能同时更新和消费 busy 表。
-    */
+  /** Per-EXU fixed-latency reservations / 各 EXU 已登记的固定延迟写回预约，供中央忙表按物理写口合并。 */
   class WbFuBusyTableWriteBundle(
     val exuParams: ExecutionUnitParams,
     val params:    BundleParams = BundleParams(),
@@ -1351,10 +1356,6 @@ object Bundles {
     /** Slot-reservation vector, indexed by latency; the last bit is never used. */
     val intWbBusyTable = UInt((params.maxLatency + 1).W)
     val fpWbBusyTable  = UInt((params.maxLatency + 1).W)
-
-    /** Latency vector of the instruction dequeued this cycle (one-hot bit at its latency). */
-    val intDeqRespSet = UInt((params.maxLatency + 1).W)
-    val fpDeqRespSet  = UInt((params.maxLatency + 1).W)
   }
 
   /** Busy-table read payload / busy 表读取接口. */
@@ -1364,15 +1365,6 @@ object Bundles {
   ) extends Bundle {
     val intWbBusyTable = UInt((params.maxLatency + 1).W)
     val fpWbBusyTable  = UInt((params.maxLatency + 1).W)
-  }
-
-  /** Writeback conflict flags / 写回冲突标志. */
-  class WbConflictBundle(
-    val exuParams: ExecutionUnitParams,
-    val params:    BundleParams = BundleParams(),
-  ) extends Bundle {
-    val intConflict = Bool()
-    val fpConflict  = Bool()
   }
 
   class ImmInfo(val params: BundleParams = BundleParams()) extends Bundle {
@@ -1415,6 +1407,7 @@ object Bundles {
     val imm          = UInt(ImmPacking.width.W)
     val nextPcOffset = UInt(params.pcWidth.W)
     val robIdx       = UInt(params.robIndexWidth.W)
+    val robUopIdx    = UInt(log2Ceil(params.renameWidth).W)
     val iqIdx        = UInt(params.queueIndexWidth.W)
     val isFirstIssue = Bool()
 
@@ -1491,6 +1484,7 @@ object Bundles {
     )
     val pdest           = UInt(params.physicalRegWidth.W)
     val robIdx          = UInt(params.robIndexWidth.W)
+    val robUopIdx       = UInt(log2Ceil(params.renameWidth).W)
     val fuType          = FuType()
     val intWen          = Bool()
     val fpWen           = Bool()
@@ -1504,6 +1498,9 @@ object Bundles {
     val lqIdx           = UInt(params.queueIndexWidth.W)
     val sqIdx           = UInt(params.queueIndexWidth.W)
     val ftqPtr          = new FtqPtr(params)
+    val ftqOffset       = UInt(params.ftqOffsetWidth.W)
+    val trapValue       = UInt(params.xlen.W)
+    val flushTarget     = Valid(UInt(params.pcWidth.W))
   }
 
   /** Register-file write port / 寄存器堆写端口. */
@@ -1588,6 +1585,24 @@ object Bundles {
     val intWen = Bool()
     val data   = UInt(exuParams.destDataWidth.W)
     val pdest  = UInt(params.physicalRegWidth.W)
+  }
+
+  /** Internal exception bitmap, deliberately distinct from the RISC-V mcause encoding. */
+  object ExceptionBits {
+    val illegalInstruction = 0
+    val fetchMisaligned    = 1
+    val fetchAccessFault   = 2
+    val fetchPageFault     = 3
+    val breakpoint         = 4
+    val loadMisaligned     = 5
+    val loadAccessFault    = 6
+    val loadPageFault      = 7
+    val storeMisaligned    = 8
+    val storeAccessFault   = 9
+    val storePageFault     = 10
+    val ecallU             = 11
+    val ecallS             = 12
+    val ecallM             = 13
   }
 
   /** Commit-time exception information / 提交阶段异常信息. */
@@ -1687,7 +1702,14 @@ object Bundles {
     val flag = Bool()
   }
 
-  /** Per-load cancellation inputs / 每个 load 的取消输入. */
+  /** 每条 load 流水线独立提供的取消信号。
+    *
+    * first/second 对应依赖 bit0/bit1 的两个取消时间位置，不表示失败原因或 load/DCache 总时延。
+    * 对照当前参考香山版本的 mem/pipeline/LoadUnit.scala、HybridUnit.scala：接口保留
+    * ld1Cancel/ld2Cancel，但 ld1Cancel 固定为 0，仅 ld2Cancel 根据失败条件产生取消。
+    * 本接口保留对应的 first/second；即使 LSU 仅使用 second，仍需保留两位依赖年龄，
+    * 通过 01 -> 10 -> 00 对齐同一次 load 的取消窗口，不能据此把依赖缩成一位。
+    */
   class LoadCancel extends Bundle {
     val first  = Bool()
     val second = Bool()
@@ -1695,7 +1717,10 @@ object Bundles {
 
   object LoadShouldCancel {
 
-    /** Combine dependency bits with cancellation reasons. 将依赖位与两个取消原因合并，生成当前 load 是否必须取消的信号。 */
+    /** 对每条 load 流水线同时匹配 first 与依赖 bit0、second 与依赖 bit1，再对所有流水线取 OR。
+      * 是否取消取决于依赖年龄，不按消费者处于 data0/data1 来选择 first/second。
+      * 返回值表示携带这些依赖的源或执行尝试需要取消，消费者也可以是 ALU 等非 load 指令。
+      */
     def apply(loadDependency: Seq[UInt], ldCancel: Seq[LoadCancel]): Bool = {
       require(loadDependency.size == ldCancel.size, "dependency and cancel dimensions differ")
       val cancelSignals = loadDependency.zip(ldCancel).map { case (dependency, cancel) =>

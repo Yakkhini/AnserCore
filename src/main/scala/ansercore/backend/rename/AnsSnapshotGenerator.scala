@@ -43,34 +43,21 @@ class AnsSnapshotGenerator[T <: Data](dataType: T) extends Module {
   io.enqIndex  := enqPtr.value
   io.valids    := valids
 
-  // 正常入队/出队；redirect 周期冻结队列，避免用错误路径上的状态污染快照。
-  when(!io.redirect && !AnsRenameUtil.isFull(enqPtr, deqPtr) && io.enq) {
-    snapshots(enqPtr.value) := io.enqData
-    valids(enqPtr.value)    := true.B
-    enqPtr                  := enqPtr + 1.U
+  // Compute the post-transaction queue before truncating a flushed suffix. This
+  // also covers a delayed RAT snapshot arriving together with its invalidation.
+  val nextValids = WireInit(valids)
+  val dequeue    = !io.redirect && io.deq
+  val enqueue    = !io.redirect && !io.full && io.enq
+  val nextDeq    = Mux(dequeue, deqPtr + 1.U, deqPtr)
+  when(dequeue)(nextValids(deqPtr.value) := false.B)
+  when(enqueue) {
+    snapshots(enqPtr.value)  := io.enqData
+    nextValids(enqPtr.value) := true.B
   }
-  when(!io.redirect && io.deq) {
-    valids(deqPtr.value) := false.B
-    deqPtr               := deqPtr + 1.U
+  for (i <- 0 until numSnapshots) {
+    when(io.flushVec(i))(nextValids(i) := false.B)
   }
-
-  // flush：先作废被冲刷的槽，再把 enqPtr 回退到 deqPtr 起第一个可用槽。
-  valids.zip(io.flushVec).foreach { case (valid, flush) =>
-    when(flush)(valid := false.B)
-  }
-  when((Cat(io.flushVec) & Cat(valids)).orR) {
-    val candidates = (0 until numSnapshots).map(offset => deqPtr + offset.U)
-    val qualified  = Wire(Vec(numSnapshots, Bool()))
-    // 槽 0：deqPtr 处本身空闲或刚被冲刷。
-    qualified.head := !valids(candidates.head.value) || io.flushVec(candidates.head.value)
-    // 槽 k：前一个槽有效(说明队列还没释放到这里)，且当前槽空闲或被冲刷。
-    for (k <- 1 until numSnapshots) {
-      qualified(k) := valids(candidates(k - 1).value) &&
-        (!valids(candidates(k).value) || io.flushVec(candidates(k).value))
-    }
-    enqPtr         := MuxCase(
-      candidates.last,
-      qualified.dropRight(1).zip(candidates).map { case (ok, candidate) => ok -> candidate },
-    )
-  }
+  valids := nextValids
+  deqPtr := nextDeq
+  enqPtr := Mux(io.flushVec.asUInt.orR, nextDeq + PopCount(nextValids), Mux(enqueue, enqPtr + 1.U, enqPtr))
 }

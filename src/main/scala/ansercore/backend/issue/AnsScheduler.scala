@@ -5,10 +5,10 @@
  *   - 汇总 PRF 写回唤醒并分发到每个 IQ；
  *   - 按 exuIdx 连接跨 Scheduler 的 IQ 唤醒；
  *   - 把 DataPath 的 data0/data1 响应、cancel 信号送回对应 IQ；
- *   - MemScheduler 额外负责 STA0 -> STD0 的 uop 复制（将 store data 源搬到 STD 的 slot0）。
+ *   - MemScheduler 额外连接 LSU 反馈与 load 唤醒，并负责 STA0 -> STD0 的 uop 复制。
  *
  * 结构对齐香山的 SchedulerImpBase / SchedulerArithImp / SchedulerMemImp：
- * 公共连线在 Base，Dispatch 入队路径按 Scheduler 类型特化，由工厂选择实现类。
+ * 公共连线在泛型 Base，算术 / 访存子类分别提供公共 IO / 访存扩展 IO，由调用点显式实例化。
  */
 package ansercore.backend.issue
 
@@ -17,14 +17,16 @@ import chisel3.util._
 
 import ansercore.backend.Bundles._
 
-abstract class AnsSchedulerBase(
+abstract class AnsSchedulerBase[I <: AnsSchedulerIO](
   val params: BundleParams = BundleParams(),
   val schd:   AnsSchedulerParams,
+  ioGen:      => I,
 ) extends Module {
   import AnsScheduler.DispatchPort
 
   schd.validate(params)
-  val io = IO(new AnsSchedulerIO(params, schd))
+  // 在基类构造期间创建具体 IO，避免读取尚未初始化的子类 override val。
+  final val io: I = IO(ioGen)
 
   val nExu = AnsIssueParams.nExu
 
@@ -73,7 +75,6 @@ abstract class AnsSchedulerBase(
     iq.io.flush        := io.flush
     iq.io.ldCancel     := io.ldCancel
     iq.io.data0Cancel  := io.fromDataPath.data0Cancel
-    iq.io.data1Cancel  := io.fromDataPath.data1Cancel
     iq.io.wakeUpFromWB := wbWakeups
     iqParams.wakeupSourceExuIdx.zipWithIndex.foreach { case (exuIdx, k) =>
       iq.io.wakeUpFromIQ(k) := io.wakeupIn(exuIdx)
@@ -116,16 +117,40 @@ abstract class AnsSchedulerBase(
 final class AnsSchedulerArith(
   params: BundleParams = BundleParams(),
   schd:   AnsSchedulerParams,
-) extends AnsSchedulerBase(params, schd) {
+) extends AnsSchedulerBase[AnsSchedulerIO](params, schd, new AnsSchedulerIO(params, schd)) {
+  require(
+    schd.schdType == AnsIntScheduler || schd.schdType == AnsFpScheduler,
+    "arithmetic scheduler requires IntScheduler or FpScheduler parameters",
+  )
   protected def connectDispatch(): Unit = bulkConnectDispatch(dispatchFedPorts)
   connectDispatch()
 }
 
-/** Mem Scheduler：在直连口之外，把 STA0 的 uop 复制给 STD0。 */
+/** Mem Scheduler：LSU 反馈 / load 唤醒接线，以及 STA0 -> STD0 的原子分派。 */
 final class AnsSchedulerMem(
   params: BundleParams = BundleParams(),
   schd:   AnsSchedulerParams,
-) extends AnsSchedulerBase(params, schd) {
+) extends AnsSchedulerBase[AnsSchedulerMemIO](params, schd, new AnsSchedulerMemIO(params, schd)) {
+  require(schd.schdType == AnsMemScheduler, "memory scheduler requires MemScheduler parameters")
+  require(params.loadPipelineWidth == AnsIssueParams.loadExus.size)
+
+  schd.iqs.zip(iqs).foreach { case (iqParams, iq) =>
+    iq.io.memFeedback.foreach { feedback =>
+      iqParams.exus.zipWithIndex.foreach { case (exu, d) =>
+        val index = AnsIssueParams.memFeedbackExus.indexWhere(_.exuIdx == exu.exuIdx)
+        require(index >= 0, s"${exu.name} has no LSU feedback port")
+        feedback(d) := io.memFeedback(index)
+      }
+    }
+  }
+
+  for ((exu, lane) <- AnsIssueParams.loadExus.zipWithIndex) {
+    val pipe = Module(new AnsLoadWakeupPipe(params))
+    pipe.io.in               := io.loadWakeup(lane)
+    pipe.io.flush            := io.flush
+    io.wakeupOut(exu.exuIdx) := pipe.io.out
+  }
+
   require(iqByName.contains("STA0"), s"${schd.schdType} must contain STA0")
   require(iqByName.contains("STD0"), s"${schd.schdType} must contain STD0")
   require(
@@ -202,10 +227,4 @@ object AnsScheduler {
 
   /** Elaboration 阶段的端口映射，不增加硬件寄存器。 */
   final case class DispatchPort(iq: AnsIssueQueue, enqSlot: Int, dispatchPort: Int)
-
-  def apply(params: BundleParams, schd: AnsSchedulerParams): AnsSchedulerBase =
-    schd.schdType match {
-      case AnsMemScheduler                  => new AnsSchedulerMem(params, schd)
-      case AnsIntScheduler | AnsFpScheduler => new AnsSchedulerArith(params, schd)
-    }
 }

@@ -33,7 +33,6 @@ class AnsEntries(
       entry.io.wakeUpFromWB    := io.wakeUpFromWB
       entry.io.wakeUpFromIQ    := io.wakeUpFromIQ
       entry.io.data0Cancel     := io.data0Cancel
-      entry.io.data1Cancel     := io.data1Cancel
       entry.io.ldCancel        := io.ldCancel
       entry.io.enqWakeUpWB1    := io.enqWakeUpWB1
       entry.io.enqWakeUpIQ1    := io.enqWakeUpIQ1
@@ -41,6 +40,7 @@ class AnsEntries(
       entry.io.enqData0Cancel1 := io.enqData0Cancel1
       entry.io.data0Resp       := io.data0Resp
       entry.io.data1Resp       := io.data1Resp
+      entry.io.memFeedback.foreach(_ := io.memFeedback.get)
       entry.io.deqSel          := false.B
       entry.io.deqPortIdxWrite := 0.U
       if (idx < numEnq) {

@@ -171,8 +171,6 @@ class AnsDataPath(
   val wbBusy = Module(new AnsWbFuBusyTable(params))
   wbBusy.io.write    := io.wbBusyTableWrite
   io.wbBusyTableRead := wbBusy.io.read
-  io.wbConflict      := wbBusy.io.conflict
-  io.toIq.wbConflict := wbBusy.io.conflict
 
   // ------------------------------------------------------------------
   // data0 / data1
@@ -236,14 +234,14 @@ class AnsDataPath(
       .foldLeft(false.B)(_ || _)
     blocked0Lat(e) := data0Blocked && isFixed0
 
-    io.toIq.data0Resp(e).valid              := data0Blocked
-    io.toIq.data0Resp(e).bits.resp          := IssueRespType.block.U
-    io.toIq.data0Resp(e).bits.robIdx        := data0.bits.common.robIdx
-    io.toIq.data0Resp(e).bits.fuType        := data0.bits.common.fuType
-    io.toIq.data0Cancel(e)                  := data0Blocked
-    io.toIq.data0CancelToDispatch(e).intWen := data0Blocked && data0.bits.common.intWen
-    io.toIq.data0CancelToDispatch(e).fpWen  := data0Blocked && data0.bits.common.fpWen
-    io.toIq.data0CancelToDispatch(e).pdest  := data0.bits.common.pdest
+    io.toIq.data0Resp(e).valid         := data0Blocked
+    io.toIq.data0Resp(e).bits.resp     := IssueRespType.block.U
+    io.toIq.data0Resp(e).bits.robIdx   := data0.bits.common.robIdx
+    io.toIq.data0Resp(e).bits.fuType   := data0.bits.common.fuType
+    io.toIq.data0Cancel(e)             := data0Blocked
+    io.data0CancelToDispatch(e).intWen := data0Blocked && data0.bits.common.intWen
+    io.data0CancelToDispatch(e).fpWen  := data0Blocked && data0.bits.common.fpWen
+    io.data0CancelToDispatch(e).pdest  := data0.bits.common.pdest
 
     // 接收即消费本次尝试；失败由响应通知 IQ 重试，不在 data0/data1 保持等待。
     data0.ready := true.B
@@ -255,6 +253,9 @@ class AnsDataPath(
     }
 
     val data1LoadCancel = LoadShouldCancel(data1Data(e).common.loadDependency, io.ldCancel)
+    // 固定 FU 的 data1 必须按拍接收；data1 失败只可能来自 load cancel，
+    // 已由 wakeup 的 loadDependency、WakeupQueue 的 data1Fail 和 IQ 的 cancelBypass 覆盖。
+    // 因此这里不再向 IQ 广播 data1Cancel。
     when(data1Valid(e) && !data1OutFlush && !data1LoadCancel && exu.isFixedFu(data1Data(e).common.fuType)) {
       assert(io.toBypassNetwork(e).ready, "fixed data1 must be accepted after data0")
     }
@@ -262,7 +263,11 @@ class AnsDataPath(
     data1Resp.resp   := Mux(
       data1OutFlush,
       IssueRespType.success.U,
-      Mux(io.toBypassNetwork(e).ready && !data1LoadCancel, IssueRespType.success.U, IssueRespType.block.U),
+      Mux(
+        io.toBypassNetwork(e).ready && !data1LoadCancel,
+        if (exu.needsMemFeedback) IssueRespType.uncertain.U else IssueRespType.success.U,
+        IssueRespType.block.U,
+      ),
     )
     data1Resp.robIdx := data1Data(e).common.robIdx
     data1Resp.fuType := data1Data(e).common.fuType
@@ -270,7 +275,6 @@ class AnsDataPath(
     io.toIq.data1Resp(e).valid := data1Valid(e)
     io.toIq.data1Resp(e).bits  := data1Resp
     // load cancel 返回 block，确保 IQ 保留条目；redirect 由 IQ 自身清理。
-    io.toIq.data1Cancel(e)     := data1Valid(e) && IssueRespType.isBlocked(data1Resp.resp)
     io.toIq.rcDest(e)          := (if (exu.intWbPort >= 0) rc.io.replaceIdx(exu.intWbPort) else 0.U)
 
     // ---- data1：填 PRF 数据与控制信息；数据源选择交给 BypassNetwork ----

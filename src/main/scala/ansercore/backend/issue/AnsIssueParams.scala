@@ -18,6 +18,12 @@ import chisel3.util._
 
 import ansercore.backend.Bundles._
 
+/** Static IQ/EXU role; store address and data share fuType but are distinct ports. */
+sealed trait AnsMemRole
+case object AnsLoad         extends AnsMemRole
+case object AnsStoreAddress extends AnsMemRole
+case object AnsStoreData    extends AnsMemRole
+
 sealed trait AnsSchedulerType
 case object AnsIntScheduler extends AnsSchedulerType
 case object AnsFpScheduler  extends AnsSchedulerType
@@ -60,19 +66,18 @@ final case class AnsExuParams(
   schdType:           AnsSchedulerType,
   fuConfigs:          Seq[AnsFuConfig],
   intRdPorts:         Seq[Int],
-  intRdPriority:      Seq[Int] = Seq.fill(3)(0),
+  intRdPriority:      Seq[Int]           = Seq.fill(3)(0),
   fpRdPorts:          Seq[Int],
-  fpRdPriority:       Seq[Int] = Seq.fill(3)(0),
-  intWbPort:          Int      = -1,
-  intWbPriority:      Int      = 0,
-  uncertainIntWbPort: Int      = -1,
-  fpWbPort:           Int      = -1,
-  fpWbPriority:       Int      = 0,
-  numRegSrc:          Int      = 3,
-  isLoad:             Boolean  = false,
-  isStore:            Boolean  = false,
-  hasRedirect:        Boolean  = false,
-  needPc:             Boolean  = false,
+  fpRdPriority:       Seq[Int]           = Seq.fill(3)(0),
+  intWbPort:          Int                = -1,
+  intWbPriority:      Int                = 0,
+  uncertainIntWbPort: Int                = -1,
+  fpWbPort:           Int                = -1,
+  fpWbPriority:       Int                = 0,
+  numRegSrc:          Int                = 3,
+  memRole:            Option[AnsMemRole] = None,
+  hasRedirect:        Boolean            = false,
+  needPc:             Boolean            = false,
 ) {
   require(fuConfigs.nonEmpty, s"$name must contain at least one FU")
   require(exuIdx >= 0, s"$name EXU index must be non-negative")
@@ -101,6 +106,8 @@ final case class AnsExuParams(
   }
 
   def validate(params: BundleParams): Unit = {
+    require(memRole.isEmpty || schdType == AnsMemScheduler, s"$name memory role requires MemScheduler")
+    require(memRole.isEmpty || !hasCertainFu, s"$name memory wakeup is driven by LSU, not fixed latency")
     require(exuIdx < params.maxExuCount, s"$name EXU index exceeds source encoding capacity")
     require(numRegSrc == params.numSrc, s"$name source count differs from BundleParams")
     require(fuLatencyMap.values.forall(_ <= params.maxLatency), s"$name latency exceeds busy-table capacity")
@@ -116,6 +123,10 @@ final case class AnsExuParams(
       s"$name read port out of range",
     )
   }
+
+  def isLoad: Boolean           = memRole.contains(AnsLoad)
+  def isStore: Boolean          = memRole.exists(r => r == AnsStoreAddress || r == AnsStoreData)
+  def needsMemFeedback: Boolean = memRole.exists(_ != AnsStoreData)
 
   /** Shared issue owner with independent DIV and CSR/FENCE completion paths. */
   def splitUncertain: Boolean        = uncertainIntWbPort >= 0
@@ -140,7 +151,9 @@ final case class AnsExuParams(
   def hasUncertainFu: Boolean = fuConfigs.exists(_.latency.value.isEmpty)
 
   /** 该 EXU 是否能作为 IQ 推测唤醒源。 */
-  def isIQWakeUpSource: Boolean = hasCertainFu && (intWbPort >= 0 || fpWbPort >= 0)
+  def isIQWakeUpSource: Boolean = hasIssueWakeup || isLoad
+
+  def hasIssueWakeup: Boolean = hasCertainFu && (intWbPort >= 0 || fpWbPort >= 0)
 
   def writesInt: Boolean = intWbPort >= 0
   def writesFp: Boolean  = fpWbPort >= 0
@@ -243,6 +256,8 @@ final case class AnsIssueQueueParams(
     },
     s"$name dequeue ports must use disjoint PRF ports",
   )
+
+  def needsMemFeedback: Boolean = exus.exists(_.needsMemFeedback)
 
   def numDeq: Int = exus.size
 
@@ -353,19 +368,18 @@ object AnsIssueParams {
     exuIdx:                           Int,
     schdType:                         AnsSchedulerType,
     fuConfigs:                        Seq[AnsFuConfig],
-    intRdPorts:                       Seq[Int] = Seq(-1, -1, -1),
-    intRdPriority:                    Seq[Int] = Seq(0, 0, 0),
-    fpRdPorts:                        Seq[Int] = Seq(-1, -1, -1),
-    fpRdPriority:                     Seq[Int] = Seq(0, 0, 0),
-    intWbPort:                        Int      = -1,
-    intWbPriority:                    Int      = 0,
-    uncertainIntWbPort:               Int      = -1,
-    fpWbPort:                         Int      = -1,
-    fpWbPriority:                     Int      = 0,
-    isLoad:                           Boolean  = false,
-    isStore:                          Boolean  = false,
-    hasRedirect:                      Boolean  = false,
-    needPc:                           Boolean  = false,
+    intRdPorts:                       Seq[Int]           = Seq(-1, -1, -1),
+    intRdPriority:                    Seq[Int]           = Seq(0, 0, 0),
+    fpRdPorts:                        Seq[Int]           = Seq(-1, -1, -1),
+    fpRdPriority:                     Seq[Int]           = Seq(0, 0, 0),
+    intWbPort:                        Int                = -1,
+    intWbPriority:                    Int                = 0,
+    uncertainIntWbPort:               Int                = -1,
+    fpWbPort:                         Int                = -1,
+    fpWbPriority:                     Int                = 0,
+    memRole:                          Option[AnsMemRole] = None,
+    hasRedirect:                      Boolean            = false,
+    needPc:                           Boolean            = false,
   ): AnsExuParams =
     AnsExuParams(
       name               = name,
@@ -381,8 +395,7 @@ object AnsIssueParams {
       uncertainIntWbPort = uncertainIntWbPort,
       fpWbPort           = fpWbPort,
       fpWbPriority       = fpWbPriority,
-      isLoad             = isLoad,
-      isStore            = isStore,
+      memRole            = memRole,
       hasRedirect        = hasRedirect,
       needPc             = needPc,
     )
@@ -510,8 +523,8 @@ object AnsIssueParams {
     ),
   )
 
-  // Load/store units live in MemBlock.  Their result path is the LSU feedback,
-  // so they do not enter the PRF write ports of DataPath in this bring-up.
+  // Load/store requests leave Backend through mem.request. LSU result ports are separate
+  // from execution feedback and from the fixed-latency EXU write-port reservations.
   val memExus: Seq[AnsExuParams] = Seq(
     exu(
       "LDU0",
@@ -520,7 +533,7 @@ object AnsIssueParams {
       Seq(uncertain(FuType.ldu, "ldu", writesInt = true, writesFp = true)),
       intRdPorts    = Seq(6, -1, -1),
       intRdPriority = Seq(0, 0, 0),
-      isLoad        = true,
+      memRole       = Some(AnsLoad),
     ),
     exu(
       "LDU1",
@@ -529,7 +542,7 @@ object AnsIssueParams {
       Seq(uncertain(FuType.ldu, "ldu", writesInt = true, writesFp = true)),
       intRdPorts    = Seq(7, -1, -1),
       intRdPriority = Seq(0, 0, 0),
-      isLoad        = true,
+      memRole       = Some(AnsLoad),
     ),
     exu(
       "STA0",
@@ -541,7 +554,7 @@ object AnsIssueParams {
       ),
       intRdPorts    = Seq(3, -1, -1),
       intRdPriority = Seq(2, 0, 0),
-      isStore       = true,
+      memRole       = Some(AnsStoreAddress),
     ),
     exu(
       "STD0",
@@ -555,9 +568,16 @@ object AnsIssueParams {
       intRdPriority = Seq(2, 0, 0),
       fpRdPorts     = Seq(5, -1, -1),
       fpRdPriority  = Seq(0, 0, 0),
-      isStore       = true,
+      memRole       = Some(AnsStoreData),
     ),
   )
+
+  val memFeedbackExus: Seq[AnsExuParams] = memExus.filter(_.needsMemFeedback)
+  val loadExus: Seq[AnsExuParams]        = memExus.filter(_.isLoad)
+  def loadLane(exuIdx: Int): Option[Int] = loadExus.indexWhere(_.exuIdx == exuIdx) match {
+    case -1   => None
+    case lane => Some(lane)
+  }
 
   val allExus: Seq[AnsExuParams] = intExus ++ fpExus ++ memExus
 
@@ -586,11 +606,11 @@ object AnsIssueParams {
     allExus.filter(e => e.isIQWakeUpSource && e.writesInt && e.isIntExeUnit).map(_.exuIdx).sorted
   private val fpWakeSrc: Seq[Int]  =
     allExus.filter(e => e.isIQWakeUpSource && e.writesFp && e.isFpExeUnit).map(_.exuIdx).sorted
-  private val memWakeSrc: Seq[Int] = Seq.empty // load wakeup (LSU) not yet wired
+  private val memWakeSrc: Seq[Int] = memExus.filter(_.isLoad).map(_.exuIdx)
 
-  // 整数目的寄存器只会被 Int ExeUnit 或 load 写；浮点同理。
+  // Load 只提前唤醒整数消费者；浮点 load 等实际 WB。
   private val intWakeAll: Seq[Int] = (intWakeSrc ++ memWakeSrc).distinct.sorted
-  private val fpWakeAll: Seq[Int]  = (fpWakeSrc ++ memWakeSrc).distinct.sorted
+  private val fpWakeAll: Seq[Int]  = fpWakeSrc
   // 访存指令的源可以是整数或浮点，必须接收两类唤醒。
   private val memWakeAll: Seq[Int] = (intWakeSrc ++ fpWakeSrc ++ memWakeSrc).distinct.sorted
 
@@ -737,11 +757,19 @@ object AnsIssueParams {
   require(allExus.count(_.splitUncertain) == 1, "one shared scalar issue owner is supported")
   val uncertainOwner: AnsExuParams = allExus.find(_.splitUncertain).get
   val nUncertainGroups: Int        = uncertainOwner.uncertainGroups.size
-  val nCompletion: Int             = nExu + 1
+  val loadPipelineWidth: Int       = loadExus.size
+  // 每个 STA / STD 出口有独立的 ROB 完成事件，不与 load lane 数量绑定。
+  val storeCompletionWidth: Int    = memExus.count(_.isStore)
   val uncertainCompletionIdx: Int  = nExu
+  val lsuResultCompletionBase: Int = uncertainCompletionIdx + 1
+  val lsuEventCompletionBase: Int  = lsuResultCompletionBase + loadPipelineWidth
+  val nCompletion: Int             = lsuEventCompletionBase + storeCompletionWidth
   val uncertainIntWbPort: Int      = uncertainOwner.uncertainIntWbPort
-  val nIntWb: Int                  = 6
-  val nFpWb: Int                   = 5
+  // LSU 最终结果独占连续写口，排在所有普通 EXU / 不定长完成写口之后。
+  val lsuIntWbBase: Int            = allExus.flatMap(e => Seq(e.intWbPort, e.uncertainIntWbPort)).max + 1
+  val lsuFpWbBase: Int             = allExus.map(_.fpWbPort).max + 1
+  val nIntWb: Int                  = lsuIntWbBase + loadPipelineWidth
+  val nFpWb: Int                   = lsuFpWbBase + loadPipelineWidth
   val nIntRd: Int                  = allExus.flatMap(_.intRdPorts).foldLeft(-1)(_ max _) + 1
   val nFpRd: Int                   = allExus.flatMap(_.fpRdPorts).foldLeft(-1)(_ max _) + 1
   val intWakeUpExuIdx: Seq[Int]    = intWakeSrc
@@ -750,7 +778,6 @@ object AnsIssueParams {
   val nIntWakeUp: Int              = intWakeUpExuIdx.size
   val nFpWakeUp: Int               = fpWakeUpExuIdx.size
   val nMemWakeUp: Int              = memWakeUpExuIdx.size
-  val loadPipelineWidth: Int       = memExus.count(_.isLoad)
 
   val maxEntries: Int      = allIQs.map(_.numEntries).max
   val iqValidNumWidth: Int = log2Ceil(maxEntries + 1)
@@ -766,7 +793,7 @@ object AnsIssueParams {
     val port   = owners.head.uncertainIntWbPort
     require(port >= 0 && port < nIntWb, "uncertain completion port out of range")
     require(exus.forall(_.intWbPort != port), "uncertain completion write port must be globally exclusive")
-    require(!Seq(4, 5).contains(port), "uncertain completion must not use reserved load write ports")
+    require(port < lsuIntWbBase, "uncertain completion must not use reserved load write ports")
   }
   validateCompletionTopology(allExus)
 

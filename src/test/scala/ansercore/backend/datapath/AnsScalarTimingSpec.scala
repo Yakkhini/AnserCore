@@ -9,18 +9,20 @@ import org.scalatest.matchers.should.Matchers
 import scala.collection.mutable.ArrayBuffer
 
 import ansercore.backend.Bundles._
+import ansercore.backend.exu.AnsExuBlockStub
 import ansercore.backend.issue._
 import ansercore.backend.rename.AnsRenameRedirect
+import ansercore.mem._
 import IssueTestUtils.zero
 
 /** Real scalar path with production IQ capacities, arbitration, reservations, migration and actual PRF writes. No
   * modeled wakeup/data delay.
   */
-class AnsScalarTimingHarness extends Module {
-  val p       = BundleParams(loadDependencyWidth = 8)
-  val configs = AnsIssueParams.allIQs
-  val n       = AnsIssueParams.nExu
-  val io      = IO(new Bundle {
+class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
+  val p           = BundleParams(loadDependencyWidth = if (memory) 2 else 8)
+  val configs     = AnsIssueParams.allIQs
+  val n           = AnsIssueParams.nExu
+  val io          = IO(new Bundle {
     val enq                  = Vec(configs.size, Vec(2, Flipped(Decoupled(new DynInst(p)))))
     val flush                = Input(Valid(new AnsRenameRedirect(p)))
     val ldCancel             = Input(Vec(p.loadPipelineWidth, new LoadCancel))
@@ -43,46 +45,106 @@ class AnsScalarTimingHarness extends Module {
     val intWb                = Output(Vec(AnsIssueParams.nIntWb, new RegisterWriteBundle(p.physicalRegWidth, p.xlen)))
     val fpWb                 = Output(Vec(AnsIssueParams.nFpWb, new RegisterWriteBundle(p.physicalRegWidth, p.xlen)))
     val robWb                = Output(Vec(AnsIssueParams.nCompletion, Valid(UInt(p.robIndexWidth.W))))
+    val loadScript           = Input(Vec(p.loadPipelineWidth, new LoadScript(p)))
+    val loadAccept           = Input(Vec(p.loadPipelineWidth, Bool()))
+    val replayAccept         = Input(Vec(p.loadPipelineWidth, Bool()))
+    val replayEnable         = Input(Vec(p.loadPipelineWidth, Bool()))
+    val storeAccept          = Input(Vec(2, Bool()))
+    val storeRetry           = Input(Bool())
+    val memAttempt           = Output(Vec(p.loadPipelineWidth, Valid(new ExuInput(p, ExecutionUnitParams(numRegSrc = p.numSrc)))))
+    val memFeedback          = Output(Vec(3, new AnsMemFeedbackPorts(p)))
+    val memCancel            = Output(Vec(p.loadPipelineWidth, new LoadCancel))
+    val replaying            = Output(Vec(p.loadPipelineWidth, Bool()))
     val counts               = Output(Vec(configs.size, UInt(AnsIssueParams.iqValidNumWidth.W)))
   })
-  val queues  = configs.map(c => Module(new AnsIssueQueue(p, c)))
-  val dp      = Module(new AnsDataPath(p))
-  val bn      = Module(new AnsBypassNetwork(p))
-  val exu     = Module(new AnsExuBlockStub(p))
-  val wb      = Module(new AnsWbDataPath(p))
-  val pipes   = AnsIssueParams.allExus.map(e => Module(new AnsExuInputPipe(p, e)))
-  val wakeups = Wire(Vec(n, Valid(new AnsIqWakeUp(p))))
-  dp.io.flush        := io.flush
-  dp.io.ldCancel     := io.ldCancel
-  dp.io.pcMemWrite   := 0.U.asTypeOf(dp.io.pcMemWrite)
-  exu.io.flush       := io.flush
-  wb.io.flush        := io.flush
-  wb.io.fromLsu      := 0.U.asTypeOf(wb.io.fromLsu)
-  bn.io.rcData       := dp.io.rcData
-  bn.io.fromExu      := exu.io.out
-  dp.io.intWriteBack := wb.io.toIntRf
-  dp.io.fpWriteBack  := wb.io.toFpRf
+  val queues      = configs.map(c => Module(new AnsIssueQueue(p, c)))
+  val dp          = Module(new AnsDataPath(p))
+  val bn          = Module(new AnsBypassNetwork(p))
+  val exu         = Module(new AnsExuBlockStub(p))
+  val wb          = Module(new AnsWbDataPath(p))
+  val pipes       = AnsIssueParams.allExus.map(e => Module(new AnsExuInputPipe(p, e)))
+  val wakeups     = Wire(Vec(n, Valid(new AnsIqWakeUp(p))))
+  val loads       = if (memory) Seq.fill(p.loadPipelineWidth)(Module(new AnsLoadUnitStub(p))) else Seq.empty
+  val store       = if (memory) Some(Module(new AnsStoreUnitStub(p))) else None
+  val loadWakeups = loads.map(_ => Module(new AnsLoadWakeupPipe(p)))
+  val loadCancel  = WireInit(io.ldCancel)
+  io.memAttempt           := 0.U.asTypeOf(io.memAttempt)
+  io.memFeedback          := 0.U.asTypeOf(io.memFeedback)
+  io.replaying            := 0.U.asTypeOf(io.replaying)
+  io.memCancel            := loadCancel
+  dp.io.flush             := io.flush
+  dp.io.ldCancel          := loadCancel
+  dp.io.pcMemWrite        := 0.U.asTypeOf(dp.io.pcMemWrite)
+  exu.io.flush            := io.flush
+  wb.io.flush             := io.flush
+  wb.io.fromLsu           := 0.U.asTypeOf(wb.io.fromLsu)
+  wb.io.fromLsuCompletion := 0.U.asTypeOf(wb.io.fromLsuCompletion)
+  bn.io.rcData            := dp.io.rcData
+  bn.io.fromExu           := exu.io.out
+  dp.io.intWriteBack      := wb.io.toIntRf
+  dp.io.fpWriteBack       := wb.io.toFpRf
   when(io.seedInt.wen)(dp.io.intWriteBack(0) := io.seedInt)
   when(io.seedFp.wen)(dp.io.fpWriteBack(0)   := io.seedFp)
-  io.intWb           := wb.io.toIntRf
-  io.fpWb            := wb.io.toFpRf
-  io.wakeup          := wakeups
-  io.response        := dp.io.toIq
+  io.intWb                := wb.io.toIntRf
+  io.fpWb                 := wb.io.toFpRf
+  io.wakeup               := wakeups
+  io.response             := dp.io.toIq
+  if (memory) {
+    val bridge = Module(new AnsLoadResultBridge(p))
+    bridge.io.flush         := io.flush
+    bridge.io.cancel        := loadCancel
+    for ((load, lane) <- loads.zipWithIndex) {
+      load.io.flush                                       := io.flush
+      load.io.script                                      := io.loadScript(lane)
+      load.io.accept                                      := io.loadAccept(lane)
+      load.io.replayAccept                                := io.replayAccept(lane)
+      load.io.replayEnable                                := io.replayEnable(lane)
+      loadWakeups(lane).io.in                             := load.io.wakeup
+      loadWakeups(lane).io.flush                          := io.flush
+      loadCancel(lane).first                              := io.ldCancel(lane).first || load.io.cancel.first
+      loadCancel(lane).second                             := io.ldCancel(lane).second || load.io.cancel.second
+      wb.io.fromLsu(lane)                                 := load.io.result
+      bridge.io.wakeup(lane)                              := load.io.wakeup
+      bridge.io.result(lane)                              := load.io.result
+      bn.io.fromExu(AnsIssueParams.loadExus(lane).exuIdx) := bridge.io.forward(lane)
+      io.memAttempt(lane)                                 := load.io.attempt
+      io.memFeedback(lane)                                := load.io.feedback
+      io.replaying(lane)                                  := load.io.replaying
+    }
+    val st = store.get
+    st.io.flush             := io.flush
+    st.io.acceptAddress     := io.storeAccept(0)
+    st.io.acceptData        := io.storeAccept(1)
+    st.io.retryAddress      := io.storeRetry
+    io.memFeedback(2)       := st.io.feedback
+    wb.io.fromLsuCompletion := st.io.completion
+  }
 
   for (e <- 0 until n) {
     val ep = AnsIssueParams.exuByIndex(e)
-    io.robWb(e).valid     := wb.io.toRob(e).valid
-    io.robWb(e).bits      := wb.io.toRob(e).bits.robIdx
     bn.io.fromDataPath(e) <> dp.io.toBypassNetwork(e)
     pipes(e).io.flush     := io.flush
     val refuse = io.refuseUncertainData1(e) && ep.isUncertainFu(bn.io.toExu(e).bits.fuType)
     pipes(e).io.in.valid := bn.io.toExu(e).valid && !refuse
     pipes(e).io.in.bits  := bn.io.toExu(e).bits
     bn.io.toExu(e).ready := pipes(e).io.in.ready && !refuse
-    val holdIn = io.holdUncertainInput(e) && ep.isUncertainFu(pipes(e).io.out.bits.fuType)
-    exu.io.in(e).valid    := pipes(e).io.out.valid && !holdIn
-    exu.io.in(e).bits     := pipes(e).io.out.bits
-    pipes(e).io.out.ready := exu.io.in(e).ready && !holdIn
+    val holdIn  = io.holdUncertainInput(e) && ep.isUncertainFu(pipes(e).io.out.bits.fuType)
+    if (memory && ep.memRole.nonEmpty) {
+      val request = ep.memRole.get match {
+        case AnsLoad         => loads(AnsIssueParams.loadLane(e).get).io.request
+        case AnsStoreAddress => store.get.io.address
+        case AnsStoreData    => store.get.io.data
+      }
+      request.valid := pipes(e).io.out.valid && !holdIn
+      request.bits          := pipes(e).io.out.bits
+      pipes(e).io.out.ready := request.ready && !holdIn
+      exu.io.in(e).valid    := false.B
+      exu.io.in(e).bits     := 0.U.asTypeOf(exu.io.in(e).bits)
+    } else {
+      exu.io.in(e).valid    := pipes(e).io.out.valid && !holdIn
+      exu.io.in(e).bits     := pipes(e).io.out.bits
+      pipes(e).io.out.ready := exu.io.in(e).ready && !holdIn
+    }
     val holdOut = io.holdUncertainResult(e) && ep.isUncertainFu(exu.io.out(e).bits.fuType)
     wb.io.fromExu(e)       := exu.io.out(e)
     wb.io.fromExu(e).valid := exu.io.out(e).valid && !holdOut
@@ -91,8 +153,8 @@ class AnsScalarTimingHarness extends Module {
     io.data0(e).bits       := dp.io.fromIQ(e).bits.common
     io.data1(e).valid      := bn.io.toExu(e).fire
     io.data1(e).bits       := bn.io.toExu(e).bits
-    io.execute(e).valid    := exu.io.in(e).fire
-    io.execute(e).bits     := exu.io.in(e).bits
+    io.execute(e).valid    := pipes(e).io.out.fire
+    io.execute(e).bits     := pipes(e).io.out.bits
   }
   val owner = AnsIssueParams.uncertainOwner.exuIdx
   for (i <- 0 until 2) {
@@ -107,8 +169,10 @@ class AnsScalarTimingHarness extends Module {
   wb.io.fromUncertain.valid := exu.io.uncertainOut.valid && !io.holdUncertainResult(owner)
   wb.io.fromUncertain.bits  := exu.io.uncertainOut.bits
   exu.io.uncertainOut.ready := wb.io.fromUncertain.ready && !io.holdUncertainResult(owner)
-  io.robWb(n).valid         := wb.io.toRob(n).valid
-  io.robWb(n).bits          := wb.io.toRob(n).bits.robIdx
+  for ((sink, source) <- io.robWb.zip(wb.io.toRob)) {
+    sink.valid := source.valid
+    sink.bits  := source.bits.robIdx
+  }
   val wbWake = Wire(Vec(AnsIssueParams.nIntWb + AnsIssueParams.nFpWb, Valid(new AnsWbWakeUp(p))))
   for ((w, k) <- wbWake.zipWithIndex) {
     val int  = k < AnsIssueParams.nIntWb
@@ -121,9 +185,14 @@ class AnsScalarTimingHarness extends Module {
   for (((q, config), k) <- queues.zip(configs).zipWithIndex) {
     q.io.enq          <> io.enq(k)
     q.io.flush        := io.flush
-    q.io.ldCancel     := io.ldCancel
+    q.io.memFeedback.foreach { f =>
+      if (memory) {
+        val index = AnsIssueParams.memFeedbackExus.indexWhere(_.exuIdx == config.exus.head.exuIdx)
+        f(0) := io.memFeedback(index)
+      } else f := 0.U.asTypeOf(f)
+    }
+    q.io.ldCancel     := loadCancel
     q.io.data0Cancel  := dp.io.toIq.data0Cancel
-    q.io.data1Cancel  := dp.io.toIq.data1Cancel
     q.io.wakeUpFromWB := wbWake
     io.counts(k)      := q.io.status.validCnt
     config.wakeupSourceExuIdx.zipWithIndex.foreach { case (e, w) => q.io.wakeUpFromIQ(w) := wakeups(e) }
@@ -148,8 +217,10 @@ class AnsScalarTimingHarness extends Module {
           e
         )(l)
       wakeups(e)                                      := q.io.wakeupToIQ(d)
+      if (memory && ep.isLoad) wakeups(e)             := loadWakeups(AnsIssueParams.loadLane(e).get).io.out
       for (l <- 0 until p.loadPipelineWidth)
-        wakeups(e).bits.loadDependency(l)             := q.io.wakeupToIQ(d).bits.loadDependency(l) | io.wakeDependency(e)(l)
+        wakeups(e).bits.loadDependency(l)             := (if (memory && ep.isLoad) 0.U
+                                              else q.io.wakeupToIQ(d).bits.loadDependency(l)) | io.wakeDependency(e)(l)
     }
   }
 }
@@ -224,7 +295,10 @@ class AnsScalarTimingSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
             events += Event("robWb", cycle, e, dut.io.robWb(e).bits.peek().litValue.toInt, 0, 0, 0, 0)
           if (dut.io.response.data0Cancel(e).peek().litToBoolean)
             events += Event("block0", cycle, e, dut.io.data0(e).bits.robIdx.peek().litValue.toInt, 0, 0, 0, 0)
-          if (dut.io.response.data1Cancel(e).peek().litToBoolean)
+          if (
+            dut.io.response.data1Resp(e).valid.peek().litToBoolean &&
+            dut.io.response.data1Resp(e).bits.resp.peek().litValue.toInt == IssueRespType.block
+          )
             events += Event(
               "block1",
               cycle,

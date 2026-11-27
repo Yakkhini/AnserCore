@@ -17,16 +17,8 @@ class AnsWbFuBusyTableSpec extends AnyFlatSpec with ChiselScalatestTester with M
       // IntWB2：ALU2（idx4）lat0 与 MUL1（idx3）lat2 共享。
       dut.io.write(4).intWbBusyTable.poke(2.U)
       dut.io.write(3).intWbBusyTable.poke(8.U)
-      dut.io.write(4).intDeqRespSet.poke(4.U)
-      dut.io.write(3).intDeqRespSet.poke(4.U)
       dut.io.read(4).intWbBusyTable.expect(10.U)
       dut.io.read(3).intWbBusyTable.expect(10.U)
-      dut.io.conflict(4).intConflict.expect(true.B)
-      dut.io.conflict(3).intConflict.expect(true.B)
-
-      dut.io.write(3).intDeqRespSet.poke(8.U)
-      dut.io.conflict(4).intConflict.expect(false.B)
-      dut.io.conflict(3).intConflict.expect(false.B)
 
       // IntWB0 不做中央合并。
       dut.io.write(0).intWbBusyTable.poke(16.U)

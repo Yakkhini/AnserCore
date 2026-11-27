@@ -5,12 +5,14 @@ import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
+import ansercore.backend.Bundles.BundleParams
+import ansercore.mem.AnsLoadWakeup
 import IssueTestUtils.zero
 
 class AnsWakeupQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  behavior of "AnsWakeupPipe"
+  behavior of "AnsIqWakeupPipe"
 
-  private def init(dut: AnsWakeupPipe): Unit = {
+  private def init(dut: AnsIqWakeupPipe): Unit = {
     zero(dut.io.flush)
     dut.io.enq.valid.poke(false.B)
     zero(dut.io.enq.bits)
@@ -20,7 +22,7 @@ class AnsWakeupQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
     dut.clock.step(2)
   }
 
-  private def enqueue(dut: AnsWakeupPipe): Unit = {
+  private def enqueue(dut: AnsIqWakeupPipe): Unit = {
     dut.io.enq.valid.poke(true.B)
     dut.io.enq.bits.robIdx.poke(3.U)
     dut.io.enq.bits.pdest.poke(7.U)
@@ -31,7 +33,7 @@ class AnsWakeupQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "cancel a depth-1 wakeup when data0Fail is asserted" in {
-    test(new AnsWakeupPipe(1)) { dut =>
+    test(new AnsIqWakeupPipe(1)) { dut =>
       init(dut)
       enqueue(dut)
       dut.io.deq.valid.expect(true.B)
@@ -41,7 +43,7 @@ class AnsWakeupQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "keep a depth-2 wakeup when data0/data1 do not fail" in {
-    test(new AnsWakeupPipe(2)) { dut =>
+    test(new AnsIqWakeupPipe(2)) { dut =>
       init(dut)
       enqueue(dut)
       dut.io.deq.valid.expect(false.B)
@@ -51,7 +53,7 @@ class AnsWakeupQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "cancel a depth-2 wakeup when data1Fail is asserted at the output stage" in {
-    test(new AnsWakeupPipe(2)) { dut =>
+    test(new AnsIqWakeupPipe(2)) { dut =>
       init(dut)
       enqueue(dut)
       dut.io.deq.valid.expect(false.B)
@@ -62,13 +64,76 @@ class AnsWakeupQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "cancel a depth-3 wakeup when data1Fail is asserted at stage 2" in {
-    test(new AnsWakeupPipe(3)) { dut =>
+    test(new AnsIqWakeupPipe(3)) { dut =>
       init(dut)
       enqueue(dut)
       dut.clock.step()
       dut.io.flush.data1Fail.poke(true.B)
       dut.clock.step()
       dut.io.deq.valid.expect(false.B)
+    }
+  }
+}
+
+class AnsLoadWakeupPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  behavior of "load wakeup wrappers over AnsWakeupPipe"
+
+  private val params = BundleParams()
+
+  it should "preserve load identity through a configurable three-stage generic pipe" in {
+    test(
+      new AnsWakeupPipe(
+        depth  = 3,
+        gen    = new AnsLoadWakeup(params),
+        policy = AnsLoadWakeupPipePolicy(),
+        params = params,
+      )
+    ) { dut =>
+      zero(dut.io.flush)
+      zero(dut.io.enq)
+      dut.reset.poke(true.B)
+      dut.clock.step(2)
+      dut.reset.poke(false.B)
+
+      dut.io.enq.valid.poke(true.B)
+      dut.io.enq.bits.robIdx.poke(5.U)
+      dut.io.enq.bits.robUopIdx.poke(2.U)
+      dut.io.enq.bits.pdest.poke(19.U)
+      dut.clock.step()
+      dut.io.enq.valid.poke(false.B)
+      dut.io.deq.valid.expect(false.B)
+      dut.clock.step(2)
+
+      dut.io.deq.valid.expect(true.B)
+      dut.io.deq.bits.robIdx.expect(5.U)
+      dut.io.deq.bits.robUopIdx.expect(2.U)
+      dut.io.deq.bits.pdest.expect(19.U)
+
+      dut.io.flush.redirect.valid.poke(true.B)
+      dut.io.flush.redirect.bits.robIdx.poke(5.U)
+      dut.io.flush.redirect.bits.flushItself.poke(true.B)
+      dut.io.deq.valid.expect(false.B)
+    }
+  }
+
+  it should "adapt the one-cycle load notification to an integer IQ wakeup" in {
+    test(new AnsLoadWakeupPipe(params)) { dut =>
+      zero(dut.io.flush)
+      zero(dut.io.in)
+      dut.reset.poke(true.B)
+      dut.clock.step(2)
+      dut.reset.poke(false.B)
+
+      dut.io.in.valid.poke(true.B)
+      dut.io.in.bits.robIdx.poke(7.U)
+      dut.io.in.bits.robUopIdx.poke(1.U)
+      dut.io.in.bits.pdest.poke(23.U)
+      dut.clock.step()
+      dut.io.out.valid.expect(true.B)
+      dut.io.out.bits.robIdx.expect(7.U)
+      dut.io.out.bits.pdest.expect(23.U)
+      dut.io.out.bits.intWen.expect(true.B)
+      dut.io.out.bits.fpWen.expect(false.B)
     }
   }
 }

@@ -13,6 +13,20 @@ class AnsIssueParamsSpec extends AnyFlatSpec with Matchers {
 
   behavior of "Issue parameter validation"
 
+  it should "route LSU wakeups to integer and memory queues without creating fixed-latency reservations" in {
+    val loads = AnsIssueParams.loadExus.map(_.exuIdx).toSet
+    loads.size shouldBe params.loadPipelineWidth
+    for (q <- AnsIssueParams.intScheduler.iqs ++ AnsIssueParams.memScheduler.iqs)
+      loads.subsetOf(q.wakeupSourceExuIdx.toSet) shouldBe true
+    for (q <- AnsIssueParams.fpScheduler.iqs)
+      (loads.intersect(q.wakeupSourceExuIdx.toSet)) shouldBe empty
+    for (load <- AnsIssueParams.loadExus) {
+      load.isIQWakeUpSource shouldBe true
+      load.hasIssueWakeup shouldBe false
+      load.fuLatencyMap shouldBe empty
+    }
+  }
+
   it should "accept the current topology and reject duplicate FU mappings before toMap" in {
     noException should be thrownBy AnsIssueParams.validate(params)
     val error = intercept[IllegalArgumentException] {
@@ -116,7 +130,7 @@ class AnsIssueParamsSpec extends AnyFlatSpec with Matchers {
     intercept[IllegalArgumentException](iq.copy(wakeupSourceExuIdx = Seq(0, 0)))
     intercept[IllegalArgumentException](iq.copy(wakeupSourceExuIdx = Seq(AnsIssueParams.nExu)).validate(params))
     intercept[IllegalArgumentException] {
-      iq.copy(wakeupSourceExuIdx = Seq(AnsIssueParams.memExus.head.exuIdx)).validate(params)
+      iq.copy(wakeupSourceExuIdx = Seq(AnsIssueParams.memExus.last.exuIdx)).validate(params)
     }
     intercept[IllegalArgumentException](iq.copy(numEntries = AnsIssueParams.maxEntries + 1).validate(params))
   }

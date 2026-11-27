@@ -67,13 +67,14 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
   val intBusyTable = Module(
     new AnsBusyTable(
       params,
-      numReadPorts = width * numIntSrc,
-      numEntries   = AnsRenameParams.intPhyRegs,
-      nWb          = AnsDispatchParams.nIntWb,
-      nWakeUp      = AnsDispatchParams.nIntWakeUp + AnsDispatchParams.nMemWakeUp,
-      nAlloc       = width,
-      nCancel      = AnsDispatchParams.nExu,
-      isInt        = true,
+      numReadPorts    = width * numIntSrc,
+      numEntries      = AnsRenameParams.intPhyRegs,
+      nWb             = AnsDispatchParams.nIntWb,
+      nWakeUp         = AnsDispatchParams.nIntWakeUp + AnsDispatchParams.nMemWakeUp,
+      nAlloc          = width,
+      nCancel         = AnsDispatchParams.nExu,
+      isInt           = true,
+      wakeupLoadLanes = (AnsIssueParams.intWakeUpExuIdx ++ AnsIssueParams.memWakeUpExuIdx).map(AnsIssueParams.loadLane),
     )
   )
   val fpBusyTable  = Module(
@@ -82,7 +83,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
       numReadPorts = width * numFpSrc,
       numEntries   = AnsRenameParams.fpPhyRegs,
       nWb          = AnsDispatchParams.nFpWb,
-      nWakeUp      = AnsDispatchParams.nFpWakeUp + AnsDispatchParams.nMemWakeUp,
+      nWakeUp      = AnsDispatchParams.nFpWakeUp,
       nAlloc       = width,
       nCancel      = AnsDispatchParams.nExu,
       isInt        = false,
@@ -109,7 +110,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
   fpBusyTable.io.allocPregs := allocFp
   fpBusyTable.io.ldCancel   := io.ldCancel
   fpBusyTable.io.cancel     := io.data0CancelToDispatch
-  fpBusyTable.io.wakeUp     := VecInit(io.wakeUpAll.wakeUpFp ++ io.wakeUpAll.wakeUpMem)
+  fpBusyTable.io.wakeUp     := io.wakeUpAll.wakeUpFp
 
   // ---- RegCacheTagTable ----
   val rcTagTable = Module(
@@ -127,7 +128,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
   rcTagTable.io.cancel   := io.data0CancelToDispatch
   for ((port, k) <- rcTagTable.io.write.zipWithIndex) {
     val wake = (io.wakeUpAll.wakeUpInt ++ io.wakeUpAll.wakeUpMem)(k)
-    port.wen            := wake.valid && wake.bits.rfWen
+    port.wen            := wake.valid && wake.bits.rfWen && (k < AnsDispatchParams.nIntWakeUp).B
     port.addr           := wake.bits.rcDest
     port.tag            := wake.bits.pdest
     port.is0Lat         := wake.bits.is0Lat

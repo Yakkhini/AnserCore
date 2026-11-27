@@ -38,32 +38,24 @@ object AnsDataPathParams {
   val fpRdGroups: Map[Int, Seq[AnsReadPortMember]]  = readPortGroups(_.fpRdPorts, _.fpRdPriority)
 
   /** 按物理写回口分组的 EXU；组内按 (priority, exuIdx) 固定优先级。 */
-  def wbGroups(isInt: Boolean): Map[Int, Seq[AnsExuParams]] =
+  def wbGroups(
+    portOf:     AnsExuParams => Int,
+    priorityOf: AnsExuParams => Int,
+  ): Map[Int, Seq[AnsExuParams]] =
     AnsIssueParams.allExus
-      .filter(exu => (if (isInt) exu.intWbPort else exu.fpWbPort) >= 0)
-      .groupBy(exu => if (isInt) exu.intWbPort else exu.fpWbPort)
+      .filter(exu => portOf(exu) >= 0)
+      .groupBy(portOf)
       .view
-      .mapValues(_.sortBy(exu => (if (isInt) exu.intWbPriority else exu.fpWbPriority, exu.exuIdx)))
+      .mapValues(_.sortBy(exu => (priorityOf(exu), exu.exuIdx)))
       .toMap
 
-  val intWbGroups: Map[Int, Seq[AnsExuParams]] = wbGroups(isInt = true)
-  val fpWbGroups: Map[Int, Seq[AnsExuParams]]  = wbGroups(isInt = false)
+  val intWbGroups: Map[Int, Seq[AnsExuParams]] = wbGroups(_.intWbPort, _.intWbPriority)
+  val fpWbGroups: Map[Int, Seq[AnsExuParams]]  = wbGroups(_.fpWbPort, _.fpWbPriority)
 
   val nIntRd: Int = AnsIssueParams.nIntRd
   val nFpRd: Int  = AnsIssueParams.nFpRd
   val nIntWb: Int = AnsIssueParams.nIntWb
   val nFpWb: Int  = AnsIssueParams.nFpWb
-}
-
-/** LSU 返回的 load 结果预留接口；V0.3 只 tie-off，不接真实 LSU。 */
-class AnsLsuResult(val params: BundleParams = BundleParams()) extends Bundle {
-  val robIdx        = UInt(params.robIndexWidth.W)
-  val pdest         = UInt(params.physicalRegWidth.W)
-  val data          = UInt(params.xlen.W)
-  val intWen        = Bool()
-  val fpWen         = Bool()
-  val exceptionBits = UInt(params.exceptionBits.W)
-  val replayInst    = Bool()
 }
 
 /** DataPath 的只读性能计数器；仅用于 bring-up/调参，不参与功能握手。 */
@@ -81,12 +73,8 @@ class AnsDataPathToIqIO(val params: BundleParams = BundleParams()) extends Bundl
   val data0Resp   = Vec(AnsIssueParams.nExu, Valid(new IssueEntryResponse(params)))
   val data1Resp   = Vec(AnsIssueParams.nExu, Valid(new IssueEntryResponse(params)))
   val data0Cancel = Vec(AnsIssueParams.nExu, Bool())
-  val data1Cancel = Vec(AnsIssueParams.nExu, Bool())
 
-  /** 携带目的寄存器信息，供 Dispatch 过滤同拍 0-lat 唤醒；已有依赖由 load cancel 撤回。 */
-  val data0CancelToDispatch = Vec(AnsIssueParams.nExu, new CancelSignal(params))
-  val wbConflict            = Vec(AnsIssueParams.nExu, new WbConflictBundle(ExecutionUnitParams(), params))
-  val rcDest                = Vec(AnsIssueParams.nExu, UInt(params.regCacheIndexWidth.W))
+  val rcDest = Vec(AnsIssueParams.nExu, UInt(params.regCacheIndexWidth.W))
 }
 
 /** DataPath 的 PC/target 查询接口（PcTargetMem 由 CtrlBlock 维护副本）。 */
@@ -125,14 +113,15 @@ class AnsDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
   val intWriteBack = Vec(AnsIssueParams.nIntWb, Flipped(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
   val fpWriteBack  = Vec(AnsIssueParams.nFpWb, Flipped(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
 
-  val wbConflict = Vec(AnsIssueParams.nExu, Output(new WbConflictBundle(ExecutionUnitParams(), params)))
-
   val wbBusyTableWrite = Vec(AnsIssueParams.nExu, Input(new WbFuBusyTableWriteBundle(ExecutionUnitParams(), params)))
   val wbBusyTableRead  = Vec(AnsIssueParams.nExu, Output(new WbFuBusyTableReadBundle(ExecutionUnitParams(), params)))
 
   val pcMemWrite = Input(new AnsPcMemWrite(params))
 
   val toIq = new AnsDataPathToIqIO(params)
+
+  /** 携带目的寄存器信息，经 Backend / CtrlBlock 送往 Dispatch，过滤同拍 0-lat 唤醒。 */
+  val data0CancelToDispatch = Output(Vec(AnsIssueParams.nExu, new CancelSignal(params)))
 
   /** data1 输出：只填 PRF 数据与控制信息，数据源选择由 BypassNetwork 完成。 */
   val toBypassNetwork =

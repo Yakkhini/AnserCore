@@ -25,6 +25,11 @@ final case class AnsRobParams(
   require(writebackPorts > 0, "ROB needs at least one writeback port")
   require(robSize > 3 * renameWidth, "ROB must leave room for dispatch reservations")
 
+  val rabSize: Int              = robSize * renameWidth
+  val rabPtrWidth: Int          = log2Ceil(rabSize) + 1
+  val completionBits: Int       = 2 * renameWidth
+  val completionCountWidth: Int = log2Ceil(completionBits + 1)
+
   val rabCommitWidth: Int    = AnsRenameParams.rabCommitWidth
   val valueWidth: Int        = log2Ceil(robSize)
   val ptrWidth: Int          = valueWidth + 1

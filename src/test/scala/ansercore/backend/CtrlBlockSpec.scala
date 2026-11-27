@@ -2,6 +2,7 @@ package ansercore.backend
 
 import chisel3._
 import chiseltest._
+import chiseltest.simulator.VerilatorBackendAnnotation
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -166,7 +167,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   behavior of "AnsCtrlBlock"
 
   it should "accept a group at T0 and expose the T1 result at T1" in {
-    test(new AnsCtrlBlock(params)) { dut =>
+    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       val addi = iType(11, 0, 0, 1, 0x13)
       drive(dut, 0, addi, pc = 0x2000)
@@ -185,7 +186,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "drive both RAT banks and the FMA third source from the decoded group" in {
-    test(new AnsCtrlBlock(params)) { dut =>
+    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       drive(dut, 0, fma(13, 0, 12, 11, 0, 10, 0x43))
       dut.io.debug.intRat(0)(0).addr.expect(11.U)
@@ -202,7 +203,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "hold the T1 group under renamePipe backpressure and release it" in {
-    test(new AnsCtrlBlock(params)) { dut =>
+    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       val addi = iType(1, 0, 0, 1, 0x13)
 
@@ -229,7 +230,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "fuse a safe same-block pair and expose fusion metadata" in {
-    test(new AnsCtrlBlock(params)) { dut =>
+    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       drive(dut, 0, iType(1, 6, 1, 5, 0x13))    // slli x5, x6, 1
       drive(dut, 1, rType(0, 7, 5, 0, 5, 0x33)) // add x5, x5, x7
@@ -247,7 +248,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "disable fusion and flush T1 on redirect" in {
-    test(new AnsCtrlBlock(params)) { dut =>
+    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       dut.io.disableFusion.poke(true.B)
       drive(dut, 0, iType(1, 6, 1, 5, 0x13))
@@ -273,7 +274,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "hold RAT requests while a group is stalled" in {
-    test(new AnsCtrlBlock(params)) { dut =>
+    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       dut.io.enqRob.canAcceptForDispatch.poke(false.B)
 
@@ -296,7 +297,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "propagate exceptions and report the oldest firing trap" in {
-    test(new AnsCtrlBlock(params)) { dut =>
+    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       dut.io.enqRob.canAcceptForDispatch.poke(false.B)
 
@@ -319,7 +320,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "carry a frontend exception through decode into T1" in {
-    test(new AnsCtrlBlock(params)) { dut =>
+    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       drive(dut, 0, iType(1, 0, 0, 1, 0x13))
       dut.io.in(0).bits.exceptionBits.poke((BigInt(1) << FetchExceptionBits.misaligned).U)
@@ -333,7 +334,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "rename a decode group end to end and bypass a same-group producer" in {
-    test(new AnsCtrlBlock(params)) { dut =>
+    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       drive(dut, 0, iType(1, 0, 0, 1, 0x13), pc = 0x1000) // addi x1, x0, 1
       drive(dut, 1, iType(2, 1, 0, 2, 0x13), pc = 0x1004) // addi x2, x1, 2

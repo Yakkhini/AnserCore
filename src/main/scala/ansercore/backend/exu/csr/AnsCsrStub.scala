@@ -8,9 +8,13 @@ package ansercore.backend.exu.csr
 import chisel3._
 import chisel3.util._
 
-import ansercore.backend.Bundles.{BundleParams, TrapInstInfo}
+import ansercore.backend.Bundles.{BundleParams, ExceptionInfo, TrapInstInfo}
 
 class AnsCsrStubIO(val params: BundleParams = BundleParams()) extends Bundle {
+  val robException  = Input(Valid(new ExceptionInfo(params)))
+  val retiredInstr  = Input(UInt(7.W))
+  val fflags        = Input(Valid(UInt(5.W)))
+  val dirtyFs       = Input(Bool())
   val decodeState   = Output(new AnsCsrDecodeState)
   val singleStep    = Output(Bool())
   val disableFusion = Output(Bool())
@@ -26,4 +30,8 @@ class AnsCsrStub(val params: BundleParams = BundleParams()) extends Module {
 
   // Keep the report visible in waveforms until the real CSR consumes it.
   dontTouch(io.trapInstInfo)
+  dontTouch(io.robException)
+  dontTouch(io.retiredInstr)
+  dontTouch(io.fflags)
+  dontTouch(io.dirtyFs)
 }

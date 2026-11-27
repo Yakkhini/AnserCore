@@ -61,7 +61,6 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
     for (i <- 0 until AnsIssueParams.nExu) {
       dut.io.data0Cancel(i).poke(false.B)
-      dut.io.data1Cancel(i).poke(false.B)
     }
     for (i <- 0 until params.loadPipelineWidth) {
       dut.io.ldCancel(i).first.poke(false.B)
