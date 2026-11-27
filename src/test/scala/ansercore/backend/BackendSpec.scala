@@ -42,6 +42,17 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   private def idle(dut: AnsBackend): Unit = {
+    import ansercore.backend.issue.IssueTestUtils.zero
+    Seq(
+      dut.io.mem.feedback,
+      dut.io.mem.loadWakeup,
+      dut.io.mem.loadCancel,
+      dut.io.mem.loadResult,
+      dut.io.mem.storeCompletion,
+      dut.io.mem.release,
+      dut.io.mem.commit.mmioBusy,
+    ).foreach(zero)
+    dut.io.mem.request.foreach(_.ready.poke(false.B))
     for (lane <- 0 until params.renameWidth) {
       dut.io.in(lane).valid.poke(false.B)
       clearStatic(dut.io.in(lane).bits)
@@ -107,8 +118,8 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   it should "fuse a safe same-block pair and expose fusion metadata" in {
     test(new AnsBackend(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
-      drive(dut, 0, iType(1, 6, 1, 5, 0x13))    // slli x5, x6, 1
-      drive(dut, 1, rType(0, 7, 5, 0, 5, 0x33)) // add x5, x5, x7
+      drive(dut, 0, iType(1, 6, 1, 5, 0x13)) // slli x5, x6, 1
+      drive(dut, 1, rType(0, 7, 5, 0, 5, 0x33), pc = 0x1004) // add x5, x5, x7
       dut.clock.step()
       dut.io.in.foreach(_.valid.poke(false.B))
 
@@ -119,6 +130,15 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.debug.renameIn(0).logicalSrc(1).expect(7.U)
       dut.io.debug.renameIn(0).srcType(1).expect(SrcType.integer.U)
       dut.io.debug.fusionInfo(0).rs2FromRs2.expect(true.B)
+      dut.io.debug.renameIn(0).retireCount.expect(2.U)
+      dut.io.debug.renameIn(0).nextPc.expect(0x1008.U)
+      var cycles = 0
+      while (!dut.io.ftqCommit.valid.peek().litToBoolean && cycles < 100) {
+        dut.clock.step(); cycles += 1
+      }
+      cycles should be < 100
+      dut.io.debug.robCommits.info(0).retireCount.expect(2.U)
+      dut.io.ftqCommit.bits.ftqOffset.expect(1.U)
     }
   }
 
@@ -143,11 +163,24 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.clock.step()
       dut.io.in(0).valid.poke(false.B)
 
-      val bits     = dut.io.debug.renameIn(0).exceptionBits.peek().litValue
-      val expected = BigInt(1) << AnsDecodeExceptionBits.illegalInstruction
+      val bits      = dut.io.debug.renameIn(0).exceptionBits.peek().litValue
+      val expected  = BigInt(1) << AnsDecodeExceptionBits.illegalInstruction
       (bits & expected) shouldBe expected
       dut.io.debug.trapInstInfo.valid.expect(true.B)
       dut.io.debug.trapInstInfo.bits.instr.expect(0.U)
+      var redirects = 0
+      for (_ <- 0 until 45) {
+        dut.io.debug.robCommits.commitValid.foreach(_.expect(false.B))
+        if (dut.io.frontendRedirect.valid.peek().litToBoolean) {
+          redirects += 1
+          dut.io.frontendRedirect.bits.flushItself.expect(true.B)
+          dut.io.frontendRedirect.bits.robIdx.expect(0.U)
+        }
+        dut.clock.step()
+      }
+      redirects shouldBe 1
+      dut.io.debug.rob.recovering.expect(false.B)
+      dut.io.debug.rob.occupancy.expect(0.U)
     }
   }
 
@@ -167,4 +200,29 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.debug.iqEnq(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ1)).bits.pdest.expect(2.U)
     }
   }
+  it should "retire a stream beyond ROB capacity and pointer wrap without leaking rename resources" in {
+    test(new AnsBackend(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+      resetBackend(dut)
+      var accepted = 0
+      var retired  = 0
+      var cycles   = 0
+      while ((accepted < 300 || retired < 300) && cycles < 2000) {
+        idle(dut)
+        if (accepted < 300) drive(dut, 0, iType(17, 0, 0, 1, 0x13), pc = 0x1000 + accepted * 4)
+        if (accepted < 300 && dut.io.in(0).ready.peek().litToBoolean) accepted += 1
+        for (lane <- 0 until 4 if dut.io.debug.robCommits.commitValid(lane).peek().litToBoolean)
+          retired += dut.io.debug.robCommits.info(lane).retireCount.peek().litValue.toInt
+        dut.io.frontendRedirect.valid.expect(false.B)
+        dut.clock.step()
+        cycles += 1
+      }
+      accepted shouldBe 300
+      retired shouldBe 300
+      idle(dut)
+      dut.clock.step(5)
+      dut.io.debug.rob.occupancy.expect(0.U)
+      dut.io.debug.rob.rabOccupancy.expect(0.U)
+    }
+  }
+
 }

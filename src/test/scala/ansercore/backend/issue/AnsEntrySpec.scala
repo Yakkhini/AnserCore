@@ -25,7 +25,6 @@ class AnsEntrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.enqWakeUpWB1,
       dut.io.enqWakeUpIQ1,
       dut.io.data0Cancel,
-      dut.io.data1Cancel,
       dut.io.enqData0Cancel1,
       dut.io.enqLdCancel1,
       dut.io.ldCancel,
@@ -170,7 +169,6 @@ class AnsEntrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.clock.step()
       zero(dut.io.data0Resp)
       dut.io.data0Cancel(iq.wakeupSourceExuIdx.head).poke(true.B)
-      dut.io.data1Cancel(iq.wakeupSourceExuIdx.head).poke(true.B)
       dut.io.canIssue.expect(true.B)
       dut.io.dataSources(0).expect(DataSource.registerFile.U)
       for (_ <- 0 until 3) {

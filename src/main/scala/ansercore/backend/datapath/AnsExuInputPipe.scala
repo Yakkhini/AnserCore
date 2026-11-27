@@ -56,10 +56,12 @@ class AnsExuInputPipe(
     out.bits  := bits
     when(selected)(io.in.ready := !valid || flushed)
     when(io.in.fire && selected && !inFlushed) {
-      valid := true.B
-      bits  := io.in.bits
-    }.elsewhen(flushed || out.fire) {
-      valid := false.B
+      valid                                         := true.B
+      bits                                          := io.in.bits
+      if (exu.memRole.nonEmpty) bits.loadDependency := AnsIssueUtils.shiftLoadDependency(io.in.bits.loadDependency)
+    }.otherwise {
+      if (exu.memRole.nonEmpty) bits.loadDependency := AnsIssueUtils.shiftLoadDependency(bits.loadDependency)
+      when(flushed || out.fire)(valid := false.B)
     }
     Mux(valid && !flushed, fus.reduce(_ | _).U(FuType.width.W), 0.U(FuType.width.W))
   }

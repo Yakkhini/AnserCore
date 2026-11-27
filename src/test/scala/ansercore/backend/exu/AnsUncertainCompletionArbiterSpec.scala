@@ -1,11 +1,11 @@
-package ansercore.backend.issue
+package ansercore.backend.exu
 
 import chisel3._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import ansercore.backend.Bundles._
-import IssueTestUtils.zero
+import ansercore.backend.issue.IssueTestUtils.zero
 
 class AnsUncertainCompletionArbiterSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   behavior of "single uncertain completion port"

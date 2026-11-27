@@ -11,6 +11,7 @@ import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles._
+import ansercore.mem._
 import ansercore.backend.rename.AnsRenameRedirect
 
 class AnsEntryIO(
@@ -26,7 +27,6 @@ class AnsEntryIO(
   val wakeUpFromWB = Vec(iq.wbWakeUpCount, Flipped(Valid(new AnsWbWakeUp(params))))
   val wakeUpFromIQ = Vec(iq.wakeupSourceExuIdx.size, Flipped(Valid(new AnsIqWakeUp(params))))
   val data0Cancel  = Input(Vec(AnsIssueParams.nExu, Bool()))
-  val data1Cancel  = Input(Vec(AnsIssueParams.nExu, Bool()))
   val ldCancel     = Vec(params.loadPipelineWidth, Flipped(new LoadCancel))
 
   // 入队第一拍补查：唤醒和取消都来自前一拍
@@ -35,8 +35,9 @@ class AnsEntryIO(
   val enqLdCancel1    = Input(Vec(params.loadPipelineWidth, new LoadCancel))
   val enqData0Cancel1 = Input(Vec(AnsIssueParams.nExu, Bool()))
 
-  val data0Resp = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
-  val data1Resp = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
+  val data0Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
+  val data1Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
+  val memFeedback = Option.when(iq.needsMemFeedback)(Input(Vec(iq.numDeq, new AnsMemFeedbackPorts(params))))
 
   val deqSel          = Input(Bool())
   val deqPortIdxWrite = Input(UInt(log2Ceil(2).W))
@@ -61,11 +62,12 @@ class AnsEntryIO(
 
 /** 组合命中：原始 IQ 命中用于选择，过滤后的命中用于更新状态。 */
 class AnsSrcWakeupInfo(val params: BundleParams) extends Bundle {
-  val iqRaw      = Bool()
-  val iqValid    = Bool()
-  val wb         = Bool()
-  val dependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
-  val exuSource  = UInt(log2Ceil(params.maxExuCount + 1).W)
+  val iqRaw          = Bool()
+  val iqValid        = Bool()
+  val wb             = Bool()
+  val dependency     = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
+  val nextDependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
+  val exuSource      = UInt(log2Ceil(params.maxExuCount + 1).W)
 }
 
 class AnsEntry(
@@ -105,10 +107,16 @@ class AnsEntry(
       val validHit  = any(effective)
       val winner    = PriorityEncoderOH(Mux(validHit, VecInit(effective).asUInt, VecInit(raw).asUInt))
       val w         = Mux1H(winner, ws.map(_.bits))
-      result.iqRaw      := any(raw)
-      result.iqValid    := validHit
-      result.dependency := w.loadDependency
-      result.exuSource  := Mux1H(winner, iq.wakeupSourceExuIdx.map(e => (e + 1).U))
+      result.iqRaw          := any(raw)
+      result.iqValid        := validHit
+      result.dependency     := w.loadDependency
+      result.nextDependency := Mux1H(
+        winner,
+        ws.zip(iq.wakeupSourceExuIdx).map { case (wake, e) =>
+          AnsIssueUtils.wakeupDependency(wake.bits.loadDependency, AnsIssueParams.loadLane(e))
+        },
+      )
+      result.exuSource      := Mux1H(winner, iq.wakeupSourceExuIdx.map(e => (e + 1).U))
     }
     result.wb := any(wb.map(w => w.valid && srcMatch(src, w.bits.pdest, w.bits.intWen, w.bits.fpWen)))
     result
@@ -119,7 +127,7 @@ class AnsEntry(
   for (s <- 0 until params.numSrc) {
     val src     = status.srcStatus(s)
     val hist    = wakeupInfo(src, io.enqWakeUpIQ1, io.enqWakeUpWB1, io.enqData0Cancel1, io.enqLdCancel1)
-    val histDep = shift(hist.dependency)
+    val histDep = hist.nextDependency
     when(isEnq.B && firstCycle) {
       when(hist.wb) {
         currentStatus.srcStatus(s).srcState          := SourceState.ready.U
@@ -143,6 +151,33 @@ class AnsEntry(
       selResp := (if (iq.numDeq == 1) io.data1Resp(0) else io.data1Resp(status.deqPortIdx))
     }
   }
+  io.memFeedback.foreach { ports =>
+    val responses = ports.flatMap(_.responses)
+    val hits      = responses.map { r =>
+      val feedback = r.bits
+      r.valid && feedback.robIdx === entryReg.payload.robIdx &&
+      feedback.robUopIdx === entryReg.payload.robUopIdx && feedback.lqIdx === entryReg.payload.lqIdx &&
+      feedback.sqIdx === entryReg.payload.sqIdx
+    }
+    val waiting   = validReg && status.issued && status.issueTimer >= AnsIssueTimer.afterDataPath.U && !flushed
+    when(waiting) {
+      assert(PopCount(VecInit(hits)) <= 1.U, "multiple terminal LSU feedbacks for one IQ attempt")
+      when(VecInit(hits).asUInt.orR) {
+        val feedback = Mux1H(hits, responses.map(_.bits))
+        selResp.valid       := true.B
+        selResp.bits.robIdx := status.robIdx
+        selResp.bits.fuType := status.fuType
+        selResp.bits.resp   := Mux(
+          feedback.action === AnsMemFeedbackAction.releaseIq,
+          IssueRespType.success.U,
+          IssueRespType.block.U,
+        )
+      }
+    }
+    when(validReg && !flushed && VecInit(hits).asUInt.orR) {
+      assert(waiting, "LSU feedback must terminate a pending IQ attempt exactly once")
+    }
+  }
   val respSuccess  = selResp.valid && IssueRespType.isSuccess(selResp.bits.resp)
   val respBlock    = selResp.valid && IssueRespType.isBlocked(selResp.bits.resp)
   val entryUpdate  = WireInit(entryReg)
@@ -164,7 +199,11 @@ class AnsEntry(
     // 当拍原始命中保留 forward 的生产者身份；0-lat 失败由消费者 data0 拦截。
     out.dataSources       := Mux(wake.iqRaw, DataSource.forward.U, src.dataSources)
     out.exuSources        := Mux(wake.iqRaw, wake.exuSource, src.exuSources)
-    out.srcLoadDependency := Mux(inherentReady, 0.U.asTypeOf(issueDep), shift(issueDep))
+    out.srcLoadDependency := Mux(
+      inherentReady,
+      0.U.asTypeOf(issueDep),
+      Mux(wake.iqRaw, wake.nextDependency, shift(issueDep)),
+    )
 
     next                   := src
     next.useRegCache       := false.B
@@ -190,7 +229,7 @@ class AnsEntry(
     next.srcLoadDependency := Mux(
       inherentReady || wake.wb,
       0.U.asTypeOf(issueDep),
-      shift(Mux(wake.iqValid, wake.dependency, src.srcLoadDependency)),
+      Mux(wake.iqValid, wake.nextDependency, shift(src.srcLoadDependency)),
     )
   }
   val anyLoadCancel = cancelSource.asUInt.orR
@@ -214,7 +253,7 @@ class AnsEntry(
     validReg := true.B
   }.otherwise {
     entryReg := entryUpdate
-    when(flushed || respSuccess || io.transSel)(validReg := false.B)
+    when(flushed || (respSuccess && !anyLoadCancel) || io.transSel)(validReg := false.B)
   }
 
   io.valid  := validReg

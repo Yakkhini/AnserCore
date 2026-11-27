@@ -1,8 +1,9 @@
-package ansercore.backend.issue
+package ansercore.backend.exu
 
 import chisel3._
 import chisel3.util._
 import ansercore.backend.Bundles._
+import ansercore.backend.issue.{AnsIssueParams, AnsIssueUtils}
 import ansercore.backend.rename.AnsRenameRedirect
 
 /** One completion per cycle. DIV wins after reset; only a successful transfer rotates priority. A stalled selection

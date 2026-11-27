@@ -1,0 +1,184 @@
+package ansercore.backend.rob
+
+import chisel3._
+import chiseltest._
+import chiseltest.simulator.VerilatorBackendAnnotation
+import org.scalatest.flatspec.AnyFlatSpec
+import org.scalatest.matchers.should.Matchers
+import ansercore.backend.Bundles._
+import ansercore.backend.rename.AnsSnapshotGenerator
+import ansercore.backend.issue.IssueTestUtils.zero
+
+class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
+  private val p = BundleParams()
+  private val c = AnsRobParams.from(p)
+
+  behavior of "AnsRobRab"
+  it should "apply destination credits independently of ROB width, reserve capacity and replay forwards" in {
+    test(new AnsRobRab(p, c)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+      zero(d.io.enq); zero(d.io.startWalk)
+      d.io.demand.poke(4.U); d.io.commitSize.poke(0.U)
+      d.io.walkSize.poke(0.U); d.io.walkLast.poke(false.B)
+      d.io.redirect.poke(false.B); d.io.recovering.poke(false.B); d.io.finish.poke(false.B)
+      for (base <- 0 until 504 by 4) {
+        d.io.canAccept.expect(true.B)
+        for (lane <- 0 until 4) {
+          val e = d.io.enq(lane)
+          e.valid.poke(true.B); e.bits.intWen.poke(true.B)
+          e.bits.logicalDest.poke((lane + 1).U)
+          e.bits.pdest.poke(((base + lane) % 128 + 1).U)
+        }
+        d.clock.step()
+      }
+      zero(d.io.enq)
+      d.io.canAccept.expect(false.B)
+      d.io.commitSize.poke(16.U)
+      d.clock.step()
+      d.io.commitSize.poke(0.U)
+      d.io.pending.expect(16.U)
+      // A redirect preserves committed-but-not-yet-applied mappings.
+      d.io.redirect.poke(true.B); d.io.recovering.poke(true.B)
+      d.io.rabCommits.commitValid.foreach(_.expect(false.B))
+      d.clock.step()
+      d.io.redirect.poke(false.B)
+      for (base <- 0 until 16 by 4) {
+        d.io.rabCommits.isWalk.expect(false.B)
+        for (lane <- 0 until 4) {
+          d.io.rabCommits.commitValid(lane).expect(true.B)
+          d.io.rabCommits.info(lane).pdest.expect((base + lane + 1).U)
+        }
+        d.clock.step()
+      }
+      d.io.commitEnd.expect(true.B)
+      d.io.startWalk.valid.poke(true.B); d.io.startWalk.bits.poke(16.U)
+      d.clock.step()
+      d.io.startWalk.valid.poke(false.B)
+      d.io.walkSize.poke(9.U); d.io.walkLast.poke(true.B)
+      d.clock.step()
+      d.io.walkSize.poke(0.U); d.io.walkLast.poke(false.B)
+      for (base <- Seq(0, 4, 8)) {
+        d.io.rabCommits.isCommit.expect(false.B)
+        for (lane <- 0 until 4) {
+          d.io.rabCommits.walkValid(lane).expect((base + lane < 9).B)
+          if (base + lane < 9) d.io.rabCommits.info(lane).pdest.expect((17 + base + lane).U)
+        }
+        d.clock.step()
+      }
+      d.io.walkEnd.expect(true.B)
+      d.io.finish.poke(true.B); d.clock.step(); d.io.finish.poke(false.B)
+      d.io.occupancy.expect(9.U)
+      d.io.enqPtr.expect(25.U)
+    }
+  }
+
+  behavior of "AnsRobSnapshot"
+  it should "select only captured mature checkpoints, release committed slots and reuse a flushed suffix" in {
+    test(new AnsRobSnapshot(p, c)) { d =>
+      zero(d.io.create); zero(d.io.capture); zero(d.io.redirect); zero(d.io.deqPtr)
+      d.io.recovering.poke(false.B)
+      for (slot <- 0 until 4) {
+        d.io.create.valid.poke(true.B)
+        d.io.create.bits.slot.poke(slot.U); d.io.create.bits.robIdx.poke((slot * 16).U)
+        d.clock.step(); d.io.create.valid.poke(false.B)
+        d.io.capture.valid.poke(true.B); d.io.capture.bits.slot.poke(slot.U)
+        d.io.capture.bits.robIdx.poke((slot * 16).U); d.io.capture.bits.rabPtr.poke((slot * 30).U)
+        d.clock.step(); d.io.capture.valid.poke(false.B)
+      }
+      d.io.full.expect(true.B)
+      d.io.redirect.valid.poke(true.B); d.io.redirect.bits.robIdx.poke(49.U)
+      d.clock.step(); d.io.redirect.valid.poke(false.B)
+      // Slot 3 has been captured, but its delayed RAT snapshot is not mature yet.
+      d.io.selection.valid.expect(true.B); d.io.selection.bits.slot.expect(2.U)
+      d.clock.step(2)
+      d.io.redirect.valid.poke(true.B); d.io.redirect.bits.robIdx.poke(40.U)
+      d.clock.step(); d.io.redirect.valid.poke(false.B)
+      d.io.selection.bits.robIdx.expect(32.U); d.io.selection.bits.rabPtr.expect(60.U)
+      d.io.full.expect(false.B)
+      d.io.create.valid.poke(true.B); d.io.create.bits.slot.poke(3.U); d.io.create.bits.robIdx.poke(40.U)
+      d.clock.step(); d.io.create.valid.poke(false.B)
+      d.io.full.expect(true.B)
+      d.io.deqPtr.value.poke(17.U)
+      d.io.control.snptDeq.expect(true.B)
+      d.clock.step(2)
+      d.io.control.snptDeq.expect(false.B)
+      d.io.redirect.valid.poke(true.B); d.io.redirect.bits.robIdx.poke(32.U)
+      d.io.redirect.bits.flushItself.poke(true.B)
+      d.clock.step(); d.io.redirect.valid.poke(false.B)
+      d.io.selection.valid.expect(false.B)
+    }
+  }
+
+  behavior of "AnsSnapshotGenerator"
+  it should "truncate a snapshot invalidated on the same cycle as delayed creation" in {
+    test(new AnsSnapshotGenerator(UInt(8.W))) { d =>
+      d.io.deq.poke(false.B); d.io.redirect.poke(false.B)
+      d.io.enq.poke(true.B); d.io.enqData.poke(3.U)
+      zero(d.io.flushVec); d.io.flushVec(0).poke(true.B)
+      d.clock.step()
+      d.io.enq.poke(false.B); zero(d.io.flushVec)
+      d.io.empty.expect(true.B); d.io.enqIndex.expect(0.U)
+      d.io.enq.poke(true.B); d.io.enqData.poke(4.U)
+      d.clock.step(); d.io.enq.poke(false.B)
+      d.io.enqIndex.expect(1.U); d.io.valids(0).expect(true.B)
+    }
+  }
+
+  behavior of "AnsRobRedirect"
+  it should "broadcast the oldest candidate, prefer precise traps on ties and reject stale branches" in {
+    test(new AnsRobRedirect(p, c, 2)) { d =>
+      zero(d.io.rob); zero(d.io.branches); zero(d.io.head); zero(d.io.tail)
+      d.io.head.value.poke(120.U); d.io.tail.flag.poke(true.B); d.io.tail.value.poke(12.U)
+      d.io.branches(0).valid.poke(true.B); d.io.branches(0).bits.robIdx.poke(132.U)
+      d.io.branches(1).valid.poke(true.B); d.io.branches(1).bits.robIdx.poke(125.U)
+      d.io.rob.valid.poke(true.B); d.io.rob.bits.robIdx.poke(125.U)
+      d.io.rob.bits.flushItself.poke(true.B); d.io.rob.bits.target.poke(0x8000.U)
+      d.clock.step()
+      d.io.out.valid.expect(true.B); d.io.out.bits.target.expect(0x8000.U)
+      d.io.control.bits.flushItself.expect(true.B)
+      zero(d.io.rob)
+      d.clock.step()
+      d.io.out.valid.expect(false.B)
+      d.io.branches(0).bits.robIdx.poke(119.U)
+      d.io.branches(1).bits.robIdx.poke(141.U)
+      d.clock.step()
+      d.io.out.valid.expect(false.B)
+    }
+  }
+  behavior of "AnsRobCommit"
+  it should "preserve the local exception bitmap and apply serializing and floating retirement boundaries" in {
+    test(new AnsRobCommit(p, c)) { d =>
+      zero(d.io.candidates); zero(d.io.oldestException)
+      d.io.blocked.poke(false.B); d.io.mmioBusy.poke(false.B)
+      d.io.interruptPending.poke(false.B); d.io.hasWaitForward.poke(false.B)
+      d.io.wfiEvent.poke(false.B); d.io.criticalError.poke(false.B)
+      d.io.trapTarget.poke(0x8000.U)
+      val head = d.io.candidates(0)
+      head.valid.poke(true.B); head.received.poke(1.U); head.instrSize.poke(1.U)
+      head.exceptionBits.poke((1 << ExceptionBits.fetchPageFault).U)
+      d.io.exception.valid.expect(true.B)
+      d.io.exception.bits.isFetchFault.expect(true.B)
+      d.io.exception.bits.isBreakpoint.expect(false.B)
+      d.io.commits.commitValid(0).expect(false.B)
+      head.exceptionBits.poke((1 << ExceptionBits.breakpoint).U)
+      d.io.exception.bits.isFetchFault.expect(false.B)
+      d.io.exception.bits.isBreakpoint.expect(true.B)
+      head.exceptionBits.poke(0.U)
+      head.interruptSafe.poke(true.B)
+      d.io.interruptPending.poke(true.B); d.io.hasWaitForward.poke(true.B)
+      d.io.exception.valid.expect(false.B)
+      d.io.hasWaitForward.poke(false.B)
+      d.io.exception.valid.expect(true.B)
+      d.io.interruptPending.poke(false.B)
+      head.flushPipe.poke(true.B); head.flushTarget.valid.poke(true.B)
+      head.flushTarget.bits.poke(0x5000.U)
+      val next = d.io.candidates(1)
+      next.valid.poke(true.B); next.robIdx.poke(1.U)
+      next.received.poke(1.U); next.instrSize.poke(1.U)
+      d.io.commits.commitValid(0).expect(true.B)
+      d.io.commits.commitValid(1).expect(false.B)
+      d.io.flush.bits.target.expect(0x5000.U)
+      d.io.flush.bits.flushItself.expect(false.B)
+    }
+  }
+
+}

@@ -13,18 +13,21 @@ import ansercore.backend.Bundles._
 import ansercore.backend.issue.AnsIssueUtils
 
 class AnsBusyTable(
-  val params:       BundleParams = BundleParams(),
-  val numReadPorts: Int,
-  val numEntries:   Int,
-  val nWb:          Int,
-  val nWakeUp:      Int,
-  val nAlloc:       Int,
-  val nCancel:      Int,
-  val isInt:        Boolean,
+  val params:          BundleParams     = BundleParams(),
+  val numReadPorts:    Int,
+  val numEntries:      Int,
+  val nWb:             Int,
+  val nWakeUp:         Int,
+  val nAlloc:          Int,
+  val nCancel:         Int,
+  val isInt:           Boolean,
+  val wakeupLoadLanes: Seq[Option[Int]] = Seq.empty,
 ) extends Module {
   require(numReadPorts > 0 && numEntries > 0, "BusyTable needs ports and entries")
   require(nAlloc > 0 && nCancel > 0, "BusyTable needs allocation and cancel ports")
 
+  require(wakeupLoadLanes.isEmpty || wakeupLoadLanes.size == nWakeUp)
+  val loadLanes = if (wakeupLoadLanes.isEmpty) Seq.fill(nWakeUp)(None) else wakeupLoadLanes
   val addrWidth = params.physicalRegWidth
 
   val busy  = true.B
@@ -52,22 +55,25 @@ class AnsBusyTable(
   val allocMask = toMask(io.allocPregs)
   val wbMask    = toMask(io.wbPregs)
 
-  val table        = RegInit(VecInit(Seq.fill(numEntries)(ready)))
-  val dependencies = RegInit(
+  val table                = RegInit(VecInit(Seq.fill(numEntries)(ready)))
+  val dependencies         = RegInit(
     VecInit(Seq.fill(numEntries)(0.U.asTypeOf(Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W)))))
   )
-  val wakes        = io.wakeUp.map { w =>
+  val wakes                = io.wakeUp.map { w =>
     val wen         = if (isInt) w.bits.rfWen else w.bits.fpWen
     val data0Cancel = io.cancel
       .map(c => (if (isInt) c.intWen else c.fpWen) && c.pdest === w.bits.pdest)
       .reduce(_ || _)
     w.valid && wen && !(w.bits.is0Lat && data0Cancel) && !LoadShouldCancel(w.bits.loadDependency, io.ldCancel)
   }
+  val nextWakeDependencies = io.wakeUp.zip(loadLanes).map { case (w, lane) =>
+    AnsIssueUtils.wakeupDependency(w.bits.loadDependency, lane)
+  }
   for (idx <- 0 until numEntries) {
     val hits = wakes.zip(io.wakeUp).map { case (valid, w) => valid && w.bits.pdest === idx.U }
     val hit  = hits.foldLeft(false.B)(_ || _)
     val dep  =
-      if (hits.nonEmpty) Mux1H(PriorityEncoderOH(VecInit(hits).asUInt), io.wakeUp.map(_.bits.loadDependency))
+      if (hits.nonEmpty) Mux1H(PriorityEncoderOH(VecInit(hits).asUInt), nextWakeDependencies)
       else 0.U.asTypeOf(dependencies(idx))
     dependencies(idx) := AnsIssueUtils.shiftLoadDependency(dependencies(idx))
     when(allocMask(idx)) {
@@ -78,7 +84,7 @@ class AnsBusyTable(
       dependencies(idx) := 0.U.asTypeOf(dep)
     }.elsewhen(hit) {
       table(idx)        := ready
-      dependencies(idx) := AnsIssueUtils.shiftLoadDependency(dep)
+      dependencies(idx) := dep
     }.elsewhen(LoadShouldCancel(dependencies(idx), io.ldCancel)) {
       table(idx) := busy
     }

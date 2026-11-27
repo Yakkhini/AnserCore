@@ -36,7 +36,7 @@ class AnsBypassNetwork(val params: BundleParams = BundleParams()) extends Module
   private val forwardData  = VecInit(io.fromExu.map(_.bits.data(0)))
   private val forwardValid = VecInit(io.fromExu.map(_.valid))
   private val bypass1Data  = RegNext(forwardData)
-  private val bypass1Valid = RegNext(forwardValid)
+  private val bypass1Valid = RegNext(forwardValid, 0.U.asTypeOf(forwardValid))
 
   for (e <- 0 until nExu) {
     val in  = io.fromDataPath(e)
@@ -53,6 +53,12 @@ class AnsBypassNetwork(val params: BundleParams = BundleParams()) extends Module
       def selectSource(data: Vec[UInt], valid: Vec[Bool]): UInt =
         Mux1H(producerOH, (0 until nExu).map(p => Mux(valid(p), data(p), 0.U(params.xlen.W))))
 
+      when(out.fire && DataSource.readForward(dataSource)) {
+        assert((producerOH.asUInt & forwardValid.asUInt).orR, "forward source must be valid")
+      }
+      when(out.fire && DataSource.readBypass(dataSource)) {
+        assert((producerOH.asUInt & bypass1Valid.asUInt).orR, "bypass source must be valid")
+      }
       val forward = selectSource(forwardData, forwardValid)
       val bypass1 = selectSource(bypass1Data, bypass1Valid)
       val imm     = ImmPacking.extend(in.bits.imm, in.bits.immType, params.xlen)

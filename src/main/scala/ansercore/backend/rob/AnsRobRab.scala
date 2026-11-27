@@ -2,35 +2,102 @@ package ansercore.backend.rob
 
 import chisel3._
 import chisel3.util._
-
 import ansercore.backend.Bundles._
-import ansercore.backend.rename.{AnsRabCommitIO, AnsRenameRedirect, AnsSnapshotPort}
+import ansercore.backend.rename.AnsRabCommitIO
 
 class AnsRobRabIO(val params: BundleParams, val config: AnsRobParams) extends Bundle {
-  val enq         = Input(Vec(config.renameWidth, Valid(new DynInst(params))))
-  val robCommits  = Input(new AnsRobCommitIO(params, config))
-  val redirect    = Input(Valid(new AnsRenameRedirect(params)))
-  val canAccept   = Output(Bool())
-  val walkEnd     = Output(Bool())
-  val rabCommits  = Output(new AnsRabCommitIO(params))
-  val snpt        = Output(new AnsSnapshotPort(params))
-  val snptLastEnq = Output(Valid(UInt(params.robIndexWidth.W)))
-  val snptIsFull  = Output(Bool())
+  val enq        = Input(Vec(config.renameWidth, Valid(new DynInst(params))))
+  val demand     = Input(UInt(config.enqueueCountWidth.W))
+  val commitSize = Input(UInt(log2Ceil(config.commitWidth * config.renameWidth + 1).W))
+  val redirect   = Input(Bool())
+  val recovering = Input(Bool())
+  val startWalk  = Input(Valid(UInt(config.rabPtrWidth.W)))
+  val walkSize   = Input(UInt(log2Ceil(config.walkWidth * config.renameWidth + 1).W))
+  val walkLast   = Input(Bool())
+  val finish     = Input(Bool())
+  val canAccept  = Output(Bool())
+  val commitEnd  = Output(Bool())
+  val walkEnd    = Output(Bool())
+  val enqPtr     = Output(UInt(config.rabPtrWidth.W))
+  val deqPtr     = Output(UInt(config.rabPtrWidth.W))
+  val occupancy  = Output(UInt(config.rabPtrWidth.W))
+  val pending    = Output(UInt(config.rabPtrWidth.W))
+  val rabCommits = Output(new AnsRabCommitIO(params))
 }
 
-/** RAB owns ordered destination mappings and RAT/FreeList retirement, including moves. */
+/** Destination FIFO. ROB retirement grants credits; RAB retirement consumes up to four. */
 class AnsRobRab(val params: BundleParams, val config: AnsRobParams) extends Module {
-  val io = IO(new AnsRobRabIO(params, config))
+  val io                     = IO(new AnsRobRabIO(params, config))
+  val entries                = Reg(Vec(config.rabSize, chiselTypeOf(io.rabCommits.info.head)))
+  val enqPtr                 = RegInit(0.U(config.rabPtrWidth.W))
+  val deqPtr                 = RegInit(0.U(config.rabPtrWidth.W))
+  val commitBudget           = RegInit(0.U(config.rabPtrWidth.W))
+  val walkPtr                = RegInit(0.U(config.rabPtrWidth.W))
+  val walkBudget             = RegInit(0.U(config.rabPtrWidth.W))
+  val walking                = RegInit(false.B)
+  val lastSeen               = RegInit(false.B)
+  def index(ptr: UInt): UInt = ptr(config.rabPtrWidth - 2, 0)
 
-  // TODO(ROB-RAB): allocate one mapping per destination and consume realDestSize budgets.
-  // TODO(ROB-SNAPSHOT): save/restore RAB pointers alongside Rename's snapshot selection.
-  val recovering = io.redirect.valid || io.robCommits.isWalk
-  io.canAccept         := !recovering
-  io.walkEnd           := !recovering
-  io.rabCommits        := 0.U.asTypeOf(io.rabCommits)
-  io.rabCommits.isWalk := io.robCommits.isWalk
-  io.snpt              := 0.U.asTypeOf(io.snpt)
-  io.snptLastEnq       := 0.U.asTypeOf(io.snptLastEnq)
-  // Disable snapshot creation until matching ROB/RAB snapshots can be maintained.
-  io.snptIsFull        := true.B
+  val allocate      = io.enq.map(r => r.valid && r.bits.needWriteRf)
+  val allocateCount = PopCount(allocate)
+  for (lane <- 0 until config.renameWidth) {
+    when(allocate(lane)) {
+      val slot = index(enqPtr + PopCount(allocate.take(lane)))
+      val req  = io.enq(lane).bits
+      entries(slot).ldest  := req.logicalDest
+      entries(slot).pdest  := req.pdest
+      entries(slot).rfWen  := req.intWen
+      entries(slot).fpWen  := req.fpWen
+      entries(slot).isMove := req.eliminatedMove
+    }
+  }
+
+  val commitCount =
+    Mux(walking || io.redirect, 0.U, Mux(commitBudget > config.rabCommitWidth.U, config.rabCommitWidth.U, commitBudget))
+  val walkCount   =
+    Mux(!walking || io.redirect, 0.U, Mux(walkBudget > config.rabCommitWidth.U, config.rabCommitWidth.U, walkBudget))
+  io.rabCommits          := 0.U.asTypeOf(io.rabCommits)
+  io.rabCommits.isCommit := !walking && !io.redirect && commitCount.orR
+  io.rabCommits.isWalk   := walking && !io.redirect
+  for (lane <- 0 until config.rabCommitWidth) {
+    io.rabCommits.commitValid(lane) := lane.U < commitCount
+    io.rabCommits.walkValid(lane)   := lane.U < walkCount
+    io.rabCommits.info(lane)        := entries(index(Mux(walking, walkPtr, deqPtr) + lane.U))
+  }
+
+  enqPtr       := enqPtr + allocateCount
+  deqPtr       := deqPtr + commitCount
+  commitBudget := commitBudget + io.commitSize - commitCount
+  when(io.redirect) {
+    walking    := false.B
+    lastSeen   := false.B
+    walkBudget := 0.U
+  }.elsewhen(io.startWalk.valid) {
+    assert(commitBudget === 0.U, "RAB restore before committed mappings drained")
+    walking    := true.B
+    walkPtr    := io.startWalk.bits
+    walkBudget := 0.U
+    lastSeen   := false.B
+  }.elsewhen(walking) {
+    walkPtr    := walkPtr + walkCount
+    walkBudget := walkBudget + io.walkSize - walkCount
+    when(io.walkLast)(lastSeen := true.B)
+    when(io.finish) {
+      assert(io.walkEnd, "RAB truncated before replay finished")
+      enqPtr  := walkPtr
+      walking := false.B
+    }
+  }
+
+  val occupancy = enqPtr - deqPtr
+  io.canAccept := !io.recovering && occupancy +& io.demand <= (config.rabSize - 2 * config.renameWidth).U
+  io.commitEnd := commitBudget === 0.U && !io.commitSize.orR
+  io.walkEnd   := walking && lastSeen && walkBudget === 0.U
+  io.enqPtr    := enqPtr
+  io.deqPtr    := deqPtr
+  io.occupancy := occupancy
+  io.pending   := commitBudget
+  assert(occupancy <= config.rabSize.U, "RAB overflow")
+  assert(commitBudget <= occupancy, "RAB commit budget exceeds allocated destinations")
+  when(io.recovering)(assert(!allocateCount.orR, "RAB allocation during recovery"))
 }

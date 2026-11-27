@@ -2,8 +2,8 @@
  *
  * 负责 Decode 到 Dispatch 的边界：组合译码 -> T1 保持寄存器（含融合补丁）-> Rename
  * -> renamePipeDispatch -> Dispatch。Dispatch 之后连接 IQ / ROB / LSQ。
- * ROB / RedirectGenerator / SnapshotGenerator 尚未实现，因此 CtrlBlock 在 AnsCtrlBlockIO 中保留这些内部边界；
- * AnsBackend 作为后端组合根连接它们（CSR/ROB 由 stub 模块占位），不把这些信号暴露到 Backend 顶层。
+ * integratedRob 模式内置重定向仲裁和快照目录，由 AnsBackend 接通 ROB 提交及恢复握手。
+ * 独立测试模式仍可从外部驱动 redirect 和快照端口。
  */
 package ansercore.backend
 
@@ -16,6 +16,7 @@ import ansercore.backend.dispatch._
 import ansercore.backend.exu.csr.AnsCsrDecodeState
 import ansercore.backend.issue.AnsIssueParams
 import ansercore.backend.rename._
+import ansercore.backend.rob._
 
 /** CtrlBlock 的调试镜像，覆盖 decode-to-rename 边界。 */
 class AnsCtrlBlockDebugIO(val params: BundleParams = BundleParams()) extends Bundle {
@@ -43,6 +44,20 @@ class AnsCtrlBlockDebugIO(val params: BundleParams = BundleParams()) extends Bun
 
 /** CtrlBlock 顶层端口。 */
 class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
+  private val robConfig = AnsRobParams.from(params)
+  val robFlush          = Input(Valid(new AnsRobFlushInfo(params)))
+  val branchRedirects   = Input(Vec(AnsIssueParams.nExu + 1, Valid(new AnsRobFlushInfo(params))))
+  val robHead           = Input(new AnsRobPtr(robConfig))
+  val robTail           = Input(new AnsRobPtr(robConfig))
+  val robRecovering     = Input(Bool())
+  val robRestore        = Input(Bool())
+  val snapshotCapture   = Input(Valid(new AnsRobSnapshotPoint(params, robConfig)))
+  val snapshotRestore   = Output(Valid(new AnsRobSnapshotPoint(params, robConfig)))
+  val restoreDone       = Output(Bool())
+  val walkApplied       = Output(Bool())
+  val redirectOut       = Output(Valid(new AnsRenameRedirect(params)))
+  val frontendRedirect  = Output(Valid(new AnsRobFlushInfo(params)))
+
   // Frontend -> CtrlBlock.
   val in            = Vec(params.renameWidth, Flipped(Decoupled(new StaticInst(params))))
   val redirect      = Input(Valid(new AnsRenameRedirect(params)))
@@ -52,13 +67,13 @@ class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   val trapInstInfo = Output(Valid(new TrapInstInfo(params)))
   val stallReason  = Output(new AnsRenameStallReason)
 
-  // Temporary top-level inputs until the ROB exists.
+  // RAB commit is always external; snapshot inputs are used by standalone mode.
   val rabCommits  = Input(new AnsRabCommitIO(params))
   val snpt        = Input(new AnsSnapshotPort(params))
   val snptLastEnq = Input(Valid(UInt(params.robIndexWidth.W)))
   val snptIsFull  = Input(Bool())
 
-  // Dispatch -> IQ / ROB / LSQ 边界；对端模块尚未实现。
+  // Dispatch -> IQ / ROB / LSQ 边界。
   val toIssueQueues = Vec(AnsDispatchParams.IQEnqSum, Decoupled(new DynInst(params)))
   val enqRob        = Flipped(new AnsRobEnqIO(params))
   val lsqEnq        = Flipped(new AnsLsqEnqIO(params))
@@ -77,16 +92,56 @@ class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   val debug = Output(new AnsCtrlBlockDebugIO(params))
 }
 
-class AnsCtrlBlock(val params: BundleParams = BundleParams()) extends Module {
+class AnsCtrlBlock(val params: BundleParams = BundleParams(), val integratedRob: Boolean = false) extends Module {
   val width = params.renameWidth
   require(width >= 2, "fusion needs at least two rename lanes")
   require(params.numSrc >= 3, "RVB23 FMA needs three source slots")
 
   val io = IO(new AnsCtrlBlockIO(params))
 
-  val decode     = Module(new AnsDecodeGroup(params))
-  val fusion     = Module(new AnsFusionDecoder(params))
-  val rename     = Module(new AnsRename(params))
+  val controlRedirect = Wire(Valid(new AnsRenameRedirect(params)))
+  val snapshotControl = Wire(new AnsSnapshotPort(params))
+  val snapshotFull    = Wire(Bool())
+  val snapshotLast    = Wire(Valid(UInt(params.robIndexWidth.W)))
+  val snapshotCreate  = Wire(Valid(new AnsRobSnapshotCreate(params)))
+  io.snapshotRestore  := 0.U.asTypeOf(io.snapshotRestore)
+  io.frontendRedirect := 0.U.asTypeOf(io.frontendRedirect)
+  if (integratedRob) {
+    val config    = AnsRobParams.from(params)
+    val redirects = Module(new AnsRobRedirect(params, config, AnsIssueParams.nExu + 1))
+    redirects.io.rob      := io.robFlush
+    redirects.io.branches := io.branchRedirects
+    redirects.io.head     := io.robHead
+    redirects.io.tail     := io.robTail
+    controlRedirect       := redirects.io.control
+    io.frontendRedirect   := redirects.io.out
+    val snapshots = Module(new AnsRobSnapshot(params, config))
+    snapshots.io.create     := snapshotCreate
+    snapshots.io.capture    := io.snapshotCapture
+    snapshots.io.redirect   := controlRedirect
+    snapshots.io.deqPtr     := io.robHead
+    snapshots.io.recovering := io.robRecovering
+    snapshotControl         := snapshots.io.control
+    snapshotFull            := snapshots.io.full
+    snapshotLast            := snapshots.io.lastEnq
+    io.snapshotRestore      := snapshots.io.selection
+  } else {
+    controlRedirect := io.redirect
+    snapshotControl := io.snpt
+    snapshotFull    := io.snptIsFull
+    snapshotLast    := io.snptLastEnq
+  }
+  io.redirectOut      := controlRedirect
+
+  val decode = Module(new AnsDecodeGroup(params))
+  val fusion = Module(new AnsFusionDecoder(params))
+  val rename = Module(new AnsRename(params, phasedRecovery = integratedRob))
+  rename.io.recovering := io.robRecovering
+  rename.io.restore    := io.robRestore
+  snapshotCreate       := rename.io.snapshotCreated
+  io.restoreDone       := rename.io.restoreDone
+  io.walkApplied       := rename.io.walkApplied
+
   val renamePipe = Module(new AnsRenamePipeDispatch(params))
   val dispatch   = Module(new AnsDispatch(params))
 
@@ -107,7 +162,7 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams()) extends Module {
     .zip(rename.io.in.map(_.ready))
     .map { case (valid, ready) => !valid || ready } // only when no fuse should be valid
     .reduce(_ && _)
-  val accept       = fired && !io.redirect.valid
+  val accept       = fired && !controlRedirect.valid
   decode.io.accept := accept
 
   // Fusion samples the same accepted transaction as decodedT1.
@@ -118,7 +173,7 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams()) extends Module {
     fusion.io.in(lane).bits  := decode.io.out(lane)
   }
 
-  when(io.redirect.valid) {
+  when(controlRedirect.valid) {
     t1Valid := VecInit(Seq.fill(width)(false.B))
   }.elsewhen(fired) {
     decodedT1 := decode.io.out
@@ -136,13 +191,18 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   renameBits := decodedT1
   for (lane <- 0 until width - 1) {
     fusion.io.out(lane).bits.update(renameBits(lane))
+    when(fusion.io.clear(lane + 1)) {
+      renameBits(lane).retireCount     := 2.U
+      renameBits(lane).nextPc          := decodedT1(lane + 1).nextPc
+      renameBits(lane).commitFtqOffset := decodedT1(lane + 1).ftqOffset
+    }
     rename.io.fusionInfo(lane).rs2FromRs1  := fusion.io.info(lane).rs2FromRs1
     rename.io.fusionInfo(lane).rs2FromRs2  := fusion.io.info(lane).rs2FromRs2
     rename.io.fusionInfo(lane).rs2FromZero := fusion.io.info(lane).rs2FromZero
   }
 
   for (lane <- 0 until width) {
-    rename.io.in(lane).valid := visibleValid(lane) && !io.redirect.valid
+    rename.io.in(lane).valid := visibleValid(lane) && !controlRedirect.valid
     rename.io.in(lane).bits  := renameBits(lane)
   }
 
@@ -161,11 +221,11 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   }
 
   // ---- rename external ports ----
-  rename.io.redirect    := io.redirect
+  rename.io.redirect    := controlRedirect
   rename.io.rabCommits  := io.rabCommits
-  rename.io.snpt        := io.snpt
-  rename.io.snptLastEnq := io.snptLastEnq
-  rename.io.snptIsFull  := io.snptIsFull
+  rename.io.snpt        := snapshotControl
+  rename.io.snptLastEnq := snapshotLast
+  rename.io.snptIsFull  := snapshotFull
 
   // ---- Rename -> renamePipeDispatch -> Dispatch ----
   for (lane <- 0 until width) {
@@ -177,16 +237,16 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams()) extends Module {
     dispatch.io.fromRename(lane).bits  := renamePipe.io.out(lane).bits
     renamePipe.io.out(lane).ready      := dispatch.io.fromRename(lane).ready
   }
-  renamePipe.io.flush      := io.redirect.valid
+  renamePipe.io.flush      := controlRedirect.valid
   renamePipe.io.outAllFire := dispatch.io.toRenameAllFire
 
   // IQ 预选使用同拍的 T1 组（融合补丁后），比 fromRename 早一拍。
   for (lane <- 0 until width) {
-    dispatch.io.renameIn(lane).valid := visibleValid(lane) && !io.redirect.valid
+    dispatch.io.renameIn(lane).valid := visibleValid(lane) && !controlRedirect.valid
     dispatch.io.renameIn(lane).bits  := renameBits(lane)
   }
 
-  dispatch.io.redirect              := io.redirect
+  dispatch.io.redirect              := controlRedirect
   dispatch.io.IQValidNumVec         := io.IQValidNumVec
   dispatch.io.wbPregsInt            := io.wbPregsInt
   dispatch.io.wbPregsFp             := io.wbPregsFp

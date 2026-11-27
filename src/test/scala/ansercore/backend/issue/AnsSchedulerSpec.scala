@@ -7,10 +7,13 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import ansercore.backend.Bundles._
+import ansercore.mem.AnsMemFeedbackAction
 
-/** MemScheduler 的 Dispatch -> IQ 入队路径测试。
+/** MemScheduler 的 Dispatch -> IQ 入队路径及 LSU 专用接口测试。
   *
-  * 覆盖三件事：
+  * 覆盖：
+  *   - LSU load 唤醒延迟一拍，并在输入 / 输出拍过滤 redirect；
+  *   - early / late feedback 按 EXU 路由，只重发或释放对应 IQ 的尝试；
   *   - STA 不等待 store data（slot1 在 Scheduler 入口被清空）；
   *   - STD 从原始 Dispatch slot1 复制 store data 到 slot0；
   *   - Dispatch ready 是 STA/STD 两个 IQ ready 的与。
@@ -68,7 +71,9 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     }
   }
 
-  private def idle(dut: AnsSchedulerBase): Unit = {
+  private def idle(dut: AnsSchedulerMem): Unit = {
+    IssueTestUtils.zero(dut.io.memFeedback)
+    IssueTestUtils.zero(dut.io.loadWakeup)
     dut.io.flush.valid.poke(false.B)
     dut.io.flush.bits.robIdx.poke(0.U)
     dut.io.flush.bits.flushItself.poke(false.B)
@@ -108,12 +113,6 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.fromDataPath.data1Resp(p).bits.fuType.poke(0.U)
       dut.io.fromDataPath.data1Resp(p).bits.resp.poke(IssueRespType.block.U)
       dut.io.fromDataPath.data0Cancel(p).poke(false.B)
-      dut.io.fromDataPath.data1Cancel(p).poke(false.B)
-      dut.io.fromDataPath.data0CancelToDispatch(p).intWen.poke(false.B)
-      dut.io.fromDataPath.data0CancelToDispatch(p).fpWen.poke(false.B)
-      dut.io.fromDataPath.data0CancelToDispatch(p).pdest.poke(0.U)
-      dut.io.fromDataPath.wbConflict(p).intConflict.poke(false.B)
-      dut.io.fromDataPath.wbConflict(p).fpConflict.poke(false.B)
       dut.io.fromDataPath.rcDest(p).poke(0.U)
       dut.io.wbBusyTableRead(p).intWbBusyTable.poke(0.U)
       dut.io.wbBusyTableRead(p).fpWbBusyTable.poke(0.U)
@@ -140,7 +139,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   }
 
   private def enqueueStore(
-    dut:       AnsSchedulerBase,
+    dut:       AnsSchedulerMem,
     port:      Int,
     addrReady: Boolean,
     dataReady: Boolean,
@@ -152,7 +151,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   }
 
   /** 模拟 DataPath：data0 通过时静默；把上一拍观察到的 deq 在 data1 回 success。 */
-  private def answerDeq(dut: AnsSchedulerBase, pending: Array[Boolean]): Unit = {
+  private def answerDeq(dut: AnsSchedulerMem, pending: Array[Boolean]): Unit = {
     val ports = Seq(staDeq -> "STA0", stdDeq -> "STD0")
     ports.zipWithIndex.foreach { case ((_, exuName), idx) =>
       val resp = dut.io.fromDataPath.data1Resp(AnsIssueParams.exuIdxOf(exuName))
@@ -168,7 +167,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
 
   /** 在 cycles 拍内等待某个出队口发射，返回 (psrc(0), srcType(0))。 */
   private def firstIssue(
-    dut:    AnsSchedulerBase,
+    dut:    AnsSchedulerMem,
     port:   Int,
     cycles: Int = 10,
   ): Option[(Int, Int)] = {
@@ -188,8 +187,146 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
 
   behavior of "AnsScheduler"
 
+  it should "broadcast each LSU load wakeup after one cycle and filter redirects at input and output" in {
+    test(new AnsSchedulerMem(params, schd)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+      idle(dut)
+      dut.reset.poke(true.B)
+      dut.clock.step(2)
+      dut.reset.poke(false.B)
+
+      for ((exu, lane) <- AnsIssueParams.loadExus.zipWithIndex) {
+        val wake = dut.io.loadWakeup(lane)
+        wake.valid.poke(true.B)
+        wake.bits.robIdx.poke((10 + lane).U)
+        wake.bits.robUopIdx.poke(lane.U)
+        wake.bits.pdest.poke((20 + lane).U)
+        dut.io.wakeupOut(exu.exuIdx).valid.expect(false.B)
+      }
+      dut.clock.step()
+      IssueTestUtils.zero(dut.io.loadWakeup)
+      for ((exu, lane) <- AnsIssueParams.loadExus.zipWithIndex) {
+        val wake = dut.io.wakeupOut(exu.exuIdx)
+        wake.valid.expect(true.B)
+        wake.bits.robIdx.expect((10 + lane).U)
+        wake.bits.pdest.expect((20 + lane).U)
+        wake.bits.intWen.expect(true.B)
+        wake.bits.fpWen.expect(false.B)
+      }
+      for (exu <- AnsIssueParams.allExus if !exu.isLoad) dut.io.wakeupOut(exu.exuIdx).valid.expect(false.B)
+
+      // 输出拍 redirect 只撤销较年轻的 lane，不能撤销更老的有效唤醒。
+      dut.io.flush.valid.poke(true.B)
+      dut.io.flush.bits.robIdx.poke(11.U)
+      dut.io.flush.bits.flushItself.poke(true.B)
+      for ((exu, lane) <- AnsIssueParams.loadExus.zipWithIndex) {
+        dut.io.wakeupOut(exu.exuIdx).valid.expect((lane == 0).B)
+      }
+      dut.clock.step()
+      IssueTestUtils.zero(dut.io.flush)
+      for (exu <- AnsIssueParams.loadExus) dut.io.wakeupOut(exu.exuIdx).valid.expect(false.B)
+
+      // 输入拍已被撤销的通知不能在下一拍或 redirect 撤销后重新出现。
+      for ((_, lane) <- AnsIssueParams.loadExus.zipWithIndex) {
+        dut.io.loadWakeup(lane).valid.poke(true.B)
+        dut.io.loadWakeup(lane).bits.robIdx.poke((10 + lane).U)
+      }
+      dut.io.flush.valid.poke(true.B)
+      dut.io.flush.bits.robIdx.poke(10.U)
+      dut.io.flush.bits.flushItself.poke(true.B)
+      dut.clock.step()
+      IssueTestUtils.zero(dut.io.loadWakeup)
+      IssueTestUtils.zero(dut.io.flush)
+      for (_ <- 0 until 2) {
+        for (exu <- AnsIssueParams.loadExus) dut.io.wakeupOut(exu.exuIdx).valid.expect(false.B)
+        dut.clock.step()
+      }
+    }
+  }
+
+  it should "route LSU feedback to its own IQ and retry only the requested load attempt" in {
+    test(new AnsSchedulerMem(params, schd)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+      idle(dut)
+      dut.reset.poke(true.B)
+      dut.clock.step(2)
+      dut.reset.poke(false.B)
+
+      val loads   = AnsIssueParams.loadExus
+      val issued  = Array.fill(loads.size)(0)
+      val pending = Array.fill(loads.size)(false)
+
+      def tick(): Unit = {
+        for ((exu, lane) <- loads.zipWithIndex) {
+          val response = dut.io.fromDataPath.data1Resp(exu.exuIdx)
+          response.valid.poke(pending(lane).B)
+          response.bits.resp.poke(IssueRespType.uncertain.U)
+          val out      = dut.io.deq(schd.deqExuIdx.indexOf(exu.exuIdx))
+          pending(lane) = out.valid.peek().litToBoolean
+          if (pending(lane)) {
+            out.bits.common.robIdx.expect((20 + lane).U)
+            out.bits.common.isFirstIssue.expect((issued(lane) == 0).B)
+            issued(lane) += 1
+          }
+        }
+        dut.clock.step()
+      }
+
+      def feedback(portLane: Int, instructionLane: Int, release: Boolean, late: Boolean): Unit = {
+        val index    = AnsIssueParams.memFeedbackExus.indexWhere(_.exuIdx == loads(portLane).exuIdx)
+        val ports    = dut.io.memFeedback(index)
+        val response = if (late) ports.late else ports.early
+        response.valid.poke(true.B)
+        response.bits.robIdx.poke((20 + instructionLane).U)
+        response.bits.robUopIdx.poke(instructionLane.U)
+        response.bits.lqIdx.poke((4 + instructionLane).U)
+        response.bits.sqIdx.poke((6 + instructionLane).U)
+        response.bits.action.poke(if (release) AnsMemFeedbackAction.releaseIq else AnsMemFeedbackAction.retryIq)
+      }
+
+      for ((exu, lane) <- loads.zipWithIndex) {
+        val input = dut.io.fromDispatch(schd.dispatchPortOf(exu.name, 0))
+        input.valid.poke(true.B)
+        input.bits.fuType.poke(FuType.ldu.U)
+        input.bits.robIdx.poke((20 + lane).U)
+        input.bits.robUopIdx.poke(lane.U)
+        input.bits.lqIdx.poke((4 + lane).U)
+        input.bits.sqIdx.poke((6 + lane).U)
+        input.ready.expect(true.B)
+      }
+      tick()
+      dut.io.fromDispatch.foreach(_.valid.poke(false.B))
+      for (_ <- 0 until 8) tick()
+      issued.toSeq shouldBe Seq.fill(loads.size)(1)
+      for (exu <- loads) dut.io.IQValidNumVec(exu.exuIdx).expect(1.U)
+
+      // 错误 lane 上的反馈即便携带正确身份，也不能释放另一个 IQ 的 entry。
+      feedback(portLane = 1, instructionLane = 0, release = true, late = false)
+      tick()
+      IssueTestUtils.zero(dut.io.memFeedback)
+      for (exu <- loads) dut.io.IQValidNumVec(exu.exuIdx).expect(1.U)
+
+      feedback(portLane = 0, instructionLane = 0, release = false, late = true)
+      tick()
+      IssueTestUtils.zero(dut.io.memFeedback)
+      for (_ <- 0 until 8) tick()
+      issued(0) shouldBe 2
+      issued(1) shouldBe 1
+
+      feedback(portLane = 0, instructionLane = 0, release = true, late = false)
+      tick()
+      IssueTestUtils.zero(dut.io.memFeedback)
+      dut.io.IQValidNumVec(loads(0).exuIdx).expect(0.U)
+      dut.io.IQValidNumVec(loads(1).exuIdx).expect(1.U)
+      feedback(portLane = 1, instructionLane = 1, release = true, late = true)
+      tick()
+      IssueTestUtils.zero(dut.io.memFeedback)
+      for (exu <- loads) dut.io.IQValidNumVec(exu.exuIdx).expect(0.U)
+      dut.io.IQValidNumVec(AnsIssueParams.exuIdxOf("STA0")).expect(0.U)
+      dut.io.IQValidNumVec(AnsIssueParams.exuIdxOf("STD0")).expect(0.U)
+    }
+  }
+
   it should "issue STA without waiting for store data and feed store data to STD" in {
-    test(AnsScheduler(params, schd)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new AnsSchedulerMem(params, schd)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       idle(dut)
 
       enqueueStore(dut, staEnq, addrReady = true, dataReady = false)
@@ -209,7 +346,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   }
 
   it should "backpressure Dispatch until both STA and STD have room" in {
-    test(AnsScheduler(params, schd)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new AnsSchedulerMem(params, schd)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       idle(dut)
 
       // 两个源都 waiting，队列会填满而不会发射。
@@ -252,7 +389,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   }
 
   it should "accept a held store exactly once on both sides after asymmetric backpressure" in {
-    test(AnsScheduler(params, schd)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new AnsSchedulerMem(params, schd)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       val sta = AnsIssueParams.exuIdxOf("STA0")
       val std = AnsIssueParams.exuIdxOf("STD0")
       // Both directions and both input lanes; upstream valid stays high while blocked.

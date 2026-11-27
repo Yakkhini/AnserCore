@@ -65,9 +65,9 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
         dut.io.toIq.data0Resp(second).bits.resp.expect(IssueRespType.block.U)
         dut.io.toIq.data0Cancel(first).expect(false.B)
         dut.io.toIq.data0Cancel(second).expect(true.B)
-        dut.io.toIq.data0CancelToDispatch(second).pdest.expect(12.U)
-        dut.io.toIq.data0CancelToDispatch(second).intWen.expect((!floating).B)
-        dut.io.toIq.data0CancelToDispatch(second).fpWen.expect(floating.B)
+        dut.io.data0CancelToDispatch(second).pdest.expect(12.U)
+        dut.io.data0CancelToDispatch(second).intWen.expect((!floating).B)
+        dut.io.data0CancelToDispatch(second).fpWen.expect(floating.B)
 
         dut.clock.step()
         dut.io.fromIQ(first).valid.poke(false.B)
@@ -91,7 +91,6 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
           dut.io.toBypassNetwork(second).ready.poke(false.B)
           dut.io.toIq.data1Resp(second).valid.expect(true.B)
           dut.io.toIq.data1Resp(second).bits.resp.expect(IssueRespType.block.U)
-          dut.io.toIq.data1Cancel(second).expect(true.B)
         }
         dut.clock.step()
         dut.io.toBypassNetwork(second).valid.expect(false.B)

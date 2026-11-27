@@ -9,6 +9,7 @@ import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles._
+import ansercore.mem._
 import ansercore.backend.datapath.AnsDataPathToIqIO
 import ansercore.backend.rename.AnsRenameRedirect
 
@@ -44,15 +45,16 @@ class AnsSrcStatus(val params: BundleParams = BundleParams()) extends Bundle {
   val regCacheIdx = UInt(params.regCacheIndexWidth.W)
 }
 
-/** 发射后的 2 位饱和计数器编码；仅 data0/data1 选择响应。
+/** 发射后的 2 位饱和计数器；data0/data1 按出口选响应，之后 Mem-IQ 按请求身份匹配反馈。
   *
-  * 计数仍经过 2（已超过响应窗口），到 saturated 停止；未发射时也使用 saturated。
+  * 计数经过 afterDataPath（等待 LSU 终结反馈），到 saturated 停止；未发射时也使用 saturated。
   */
 object AnsIssueTimer {
-  final val width     = 2
-  final val data0     = 0
-  final val data1     = 1
-  final val saturated = 3
+  final val width         = 2
+  final val data0         = 0
+  final val data1         = 1
+  final val afterDataPath = 2
+  final val saturated     = 3
 }
 
 /** 条目状态。 */
@@ -100,21 +102,6 @@ class AnsSelectedEntry(val params: BundleParams, val iq: AnsIssueQueueParams) ex
   val cancel         = Bool()
 }
 
-/** 访存 final resp 与 Issue 响应共用同一套三值编码。 */
-object AnsRespType {
-  val width     = IssueRespType.width
-  val block     = IssueRespType.block
-  val uncertain = IssueRespType.uncertain
-  val success   = IssueRespType.success
-}
-
-/** 出队响应（用于 memory 的 final resp，本版只用到 robIdx）。 */
-class AnsEntryDeqResp(val params: BundleParams = BundleParams()) extends Bundle {
-  val robIdx = UInt(params.robIndexWidth.W)
-  val fuType = FuType()
-  val resp   = UInt(AnsRespType.width.W)
-}
-
 class AnsIssueQueueStatus(
   val params: BundleParams = BundleParams(),
   val iq:     AnsIssueQueueParams,
@@ -137,7 +124,6 @@ class AnsEntriesIO(
   val wakeUpFromWB = Vec(iq.wbWakeUpCount, Flipped(Valid(new AnsWbWakeUp(params))))
   val wakeUpFromIQ = Vec(iq.wakeupSourceExuIdx.size, Flipped(Valid(new AnsIqWakeUp(params))))
   val data0Cancel  = Input(Vec(AnsIssueParams.nExu, Bool()))
-  val data1Cancel  = Input(Vec(AnsIssueParams.nExu, Bool()))
   val ldCancel     = Vec(params.loadPipelineWidth, Flipped(new LoadCancel))
 
   val enqWakeUpWB1    = Vec(iq.wbWakeUpCount, Flipped(Valid(new AnsWbWakeUp(params))))
@@ -145,8 +131,9 @@ class AnsEntriesIO(
   val enqLdCancel1    = Input(Vec(params.loadPipelineWidth, new LoadCancel))
   val enqData0Cancel1 = Input(Vec(AnsIssueParams.nExu, Bool()))
 
-  val data0Resp = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
-  val data1Resp = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
+  val data0Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
+  val data1Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
+  val memFeedback = Option.when(iq.needsMemFeedback)(Input(Vec(iq.numDeq, new AnsMemFeedbackPorts(params))))
 
   val deqReady             = Vec(iq.numDeq, Input(Bool()))
   val deqSelOH             = Vec(iq.numDeq, Flipped(Valid(UInt(iq.numEntries.W))))
@@ -174,11 +161,11 @@ class AnsIssueQueueIO(
   val wakeUpFromWB = Vec(iq.wbWakeUpCount, Flipped(Valid(new AnsWbWakeUp(params))))
   val wakeUpFromIQ = Vec(iq.wakeupSourceExuIdx.size, Flipped(Valid(new AnsIqWakeUp(params))))
   val data0Cancel  = Input(Vec(AnsIssueParams.nExu, Bool()))
-  val data1Cancel  = Input(Vec(AnsIssueParams.nExu, Bool()))
   val ldCancel     = Vec(params.loadPipelineWidth, Flipped(new LoadCancel))
 
-  val data0Resp = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
-  val data1Resp = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
+  val data0Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
+  val data1Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
+  val memFeedback = Option.when(iq.needsMemFeedback)(Input(Vec(iq.numDeq, new AnsMemFeedbackPorts(params))))
 
   val wbBusyTableRead  = Vec(iq.numDeq, Input(new WbFuBusyTableReadBundle(ExecutionUnitParams(), params)))
   val wbBusyTableWrite = Vec(iq.numDeq, Output(new WbFuBusyTableWriteBundle(ExecutionUnitParams(), params)))
@@ -195,7 +182,7 @@ class AnsIssueQueueIO(
   val deq = Vec(iq.numDeq, Decoupled(new IssueQueueIssueBundle(iq.issueBundleParams, ExecutionUnitParams(), params)))
 }
 
-/** Scheduler 对外接口。所有 exu 维度都按全局 exuIdx 展平。 */
+/** Scheduler 公共接口。所有 exu 维度都按全局 exuIdx 展平；访存专用输入由子类扩展。 */
 class AnsSchedulerIO(
   val params: BundleParams = BundleParams(),
   val schd:   AnsSchedulerParams,
@@ -232,6 +219,17 @@ class AnsSchedulerIO(
       )
     ),
   )
+}
+
+/** MemScheduler 专用接口：LSU 终结反馈与 load 提前唤醒。 */
+class AnsSchedulerMemIO(
+  params: BundleParams,
+  schd:   AnsSchedulerParams,
+) extends AnsSchedulerIO(params, schd) {
+  require(schd.schdType == AnsMemScheduler, "memory scheduler IO requires MemScheduler parameters")
+
+  val memFeedback = Input(Vec(AnsIssueParams.memFeedbackExus.size, new AnsMemFeedbackPorts(params)))
+  val loadWakeup  = Input(Vec(params.loadPipelineWidth, Valid(new AnsLoadWakeup(params))))
 }
 
 /* DataPath 的 IO/bundle 已迁移到 `ansercore.backend.datapath.AnsDataPathBundles`。 */

@@ -72,7 +72,7 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
   io.snapshotEnqIndex := snapshotGen.io.enqIndex
 
   // redirect / 快照恢复作用到 headPtr 需要两拍(与昆明湖一致)。
-  val lastCycleRedirect = RegNext(RegNext(io.redirect))
+  val lastCycleRedirect = RegNext(RegNext(io.redirect, false.B), false.B)
   val lastCycleSnpt     = RegNext(RegNext(io.snpt, 0.U.asTypeOf(io.snpt)))
 
   val walkCount           = PopCount(io.walkReq)
@@ -108,7 +108,7 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
   numAllocate := Mux(io.walk, PopCount(io.walkReq), PopCount(io.allocateReq))
   val headPtrAllocate   = Mux(lastCycleRedirect, redirectedHeadPtr, headPtr + numAllocate)
   val headPtrOHAllocate = Mux(lastCycleRedirect, redirectedHeadPtrOH, headPtrOHVec(numAllocate))
-  val realDoAllocate    = !io.redirect && doAllocate
+  val realDoAllocate    = lastCycleRedirect || (!io.redirect && doAllocate)
   headPtr   := Mux(realDoAllocate, headPtrAllocate, headPtr)
   headPtrOH := Mux(realDoAllocate, headPtrOHAllocate, headPtrOH)
 

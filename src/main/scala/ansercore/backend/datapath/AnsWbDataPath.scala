@@ -15,11 +15,14 @@ import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles._
-import ansercore.backend.issue.{AnsIssueParams, AnsIssueUtils}
+import ansercore.backend.issue.{AnsExuParams, AnsIssueParams, AnsIssueUtils}
 import ansercore.backend.rename.AnsRenameRedirect
-import ansercore.backend.rob.AnsRobWriteback
+import ansercore.backend.rob.{AnsRobFlushInfo, AnsRobWriteback}
+import ansercore.mem.AnsLsuResult
 
 class AnsWbDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
+  require(params.loadPipelineWidth == AnsIssueParams.loadPipelineWidth, "LSU result lanes differ from load topology")
+
   val flush = Flipped(Valid(new AnsRenameRedirect(params)))
 
   val fromExu = Vec(AnsIssueParams.nExu, Flipped(Valid(new ExuOutput(params, ExecutionUnitParams()))))
@@ -28,8 +31,10 @@ class AnsWbDataPathIO(val params: BundleParams = BundleParams()) extends Bundle 
   val fromExuReady  = Vec(AnsIssueParams.nExu, Output(Bool()))
   val fromUncertain = Flipped(Decoupled(new ExuOutput(params, ExecutionUnitParams())))
 
-  /** LSU load 结果预留接口；当前由 Backend tie-off。 */
-  val fromLsu = Vec(2, Flipped(Valid(new AnsLsuResult(params))))
+  /** LSU load 最终结果与独立 Store 完成事件；不接收 IQ 释放反馈。 */
+  val fromLsu           = Vec(params.loadPipelineWidth, Flipped(Valid(new AnsLsuResult(params))))
+  val fromLsuCompletion = Vec(AnsIssueParams.storeCompletionWidth, Flipped(Valid(new AnsRobWriteback(params))))
+  val redirects         = Vec(AnsIssueParams.nExu + 1, Output(Valid(new AnsRobFlushInfo(params))))
 
   val toIntRf = Vec(AnsIssueParams.nIntWb, Output(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
   val toFpRf  = Vec(AnsIssueParams.nFpWb, Output(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
@@ -37,17 +42,19 @@ class AnsWbDataPathIO(val params: BundleParams = BundleParams()) extends Bundle 
   /** RegCache 写口：与 int PRF 写口同源，由 DataPath 内部接到 RegCache。 */
   val rcWrite = Vec(AnsIssueParams.nIntWb, Output(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
 
-  /** 原 EXU 索引保持不变，末尾为单不定长完成口；ROB 按 robIdx 过滤。 */
+  /** EXU 索引后依次为不定长完成口、各 load lane 的结果口、各 STA / STD 的完成事件口。 */
   val toRob = Vec(AnsIssueParams.nCompletion, Output(Valid(new AnsRobWriteback(params))))
 }
 
 class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
   val io = IO(new AnsWbDataPathIO(params))
 
-  private val nExu      = AnsIssueParams.nExu
-  private val nIntWb    = AnsIssueParams.nIntWb
-  private val nFpWb     = AnsIssueParams.nFpWb
-  private val stdExuIdx = AnsIssueParams.exuIdxOf("STD0")
+  io.toRob     := 0.U.asTypeOf(io.toRob)
+  io.redirects := 0.U.asTypeOf(io.redirects)
+
+  private val nExu   = AnsIssueParams.nExu
+  private val nIntWb = AnsIssueParams.nIntWb
+  private val nFpWb  = AnsIssueParams.nFpWb
 
   private val flushed = VecInit((0 until nExu).map { e =>
     AnsIssueUtils.needFlush(io.fromExu(e).bits.robIdx, io.flush)
@@ -56,35 +63,34 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
 
   private val intEn = VecInit((0 until nExu).map { e =>
     val exu = AnsIssueParams.exuByIndex(e)
-    valid(e) && exu.writesInt.B && io.fromExu(e).bits.intWen
+    valid(e) && !exu.isLoad.B && !exu.isStore.B && exu.writesInt.B && io
+      .fromExu(e)
+      .bits
+      .intWen && !io.fromExu(e).bits.exceptionBits.orR && !io.fromExu(e).bits.replayInst
   })
   private val fpEn  = VecInit((0 until nExu).map { e =>
     val exu = AnsIssueParams.exuByIndex(e)
-    valid(e) && exu.writesFp.B && io.fromExu(e).bits.fpWen
+    valid(e) && !exu.isLoad.B && !exu.isStore.B && exu.writesFp.B && io
+      .fromExu(e)
+      .bits
+      .fpWen && !io.fromExu(e).bits.exceptionBits.orR && !io.fromExu(e).bits.replayInst
   })
   private val held  = VecInit((0 until nExu).map { e =>
     val exu = AnsIssueParams.exuByIndex(e)
     (exu.hasUncertainFu && !exu.splitUncertain).B
   })
 
-  // IntWB4/5 完整留给 LSU。原 EXU 整数出口只承载固定结果。
-  private val allIntWbExus = AnsIssueParams.allExus
-    .filter(_.writesInt)
-    .sortBy(e => (e.intWbPriority, e.exuIdx))
-
   private val intGrant = Wire(Vec(nExu, Bool()))
   private val fpGrant  = Wire(Vec(nExu, Bool()))
   intGrant.foreach(_ := true.B)
   fpGrant.foreach(_ := true.B)
 
-  def connectWritePorts(
+  def connectFpWritePort(
     port:    Int,
-    members: Seq[ansercore.backend.issue.AnsExuParams],
-    isInt:   Boolean,
+    members: Seq[AnsExuParams],
   ): Unit = {
-    val enabled  = VecInit(members.map(e => if (isInt) intEn(e.exuIdx) else fpEn(e.exuIdx)))
-    // 仅 FP 写口使用本函数（FEX0/FEX1/FEX2 各占一个 FpWB）；若同口有 fixed 与
-    // held，fixed 优先。整数固定/不定长结果使用独立静态写口。
+    val enabled  = VecInit(members.map(e => fpEn(e.exuIdx)))
+    // 同口若同时有固定结果与保持结果，固定结果优先，保持结果等待下一次仲裁。
     val fixedReq = VecInit(members.indices.map { i =>
       enabled(i) && !held(members(i).exuIdx)
     })
@@ -96,57 +102,73 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
     val winnerOH = Mux(fixedReq.asUInt.orR, fixedOH, heldOH)
     val addr     = Mux1H(winnerOH, members.map(exu => io.fromExu(exu.exuIdx).bits.pdest))
     val data     = Mux1H(winnerOH, members.map(exu => io.fromExu(exu.exuIdx).bits.data(0)))
-    val sink     = if (isInt) io.toIntRf(port) else io.toFpRf(port)
+    val sink     = io.toFpRf(port)
 
     sink.wen  := enabled.asUInt.orR
     sink.addr := addr
     sink.data := data
 
-    if (isInt) {
-      io.rcWrite(port).wen  := sink.wen
-      io.rcWrite(port).addr := sink.addr
-      io.rcWrite(port).data := sink.data
-    }
-
     members.zipWithIndex.foreach { case (exu, i) =>
-      val grant = !enabled(i) || winnerOH(i)
-      if (isInt) intGrant(exu.exuIdx) := grant
-      else fpGrant(exu.exuIdx)        := grant
+      fpGrant(exu.exuIdx) := !enabled(i) || winnerOH(i)
     }
   }
 
-  def connectIntWritePorts(port: Int): Unit = {
-    val targetPorts = VecInit(allIntWbExus.map(_.intWbPort.U))
-    val requests    = VecInit(allIntWbExus.indices.map { i =>
-      intEn(allIntWbExus(i).exuIdx) && targetPorts(i) === port.U
-    })
-    val winnerOH    = PriorityEncoderOH(requests.asUInt)
-    val addr        = Mux1H(winnerOH, allIntWbExus.map(e => io.fromExu(e.exuIdx).bits.pdest))
-    val data        = Mux1H(winnerOH, allIntWbExus.map(e => io.fromExu(e.exuIdx).bits.data(0)))
-    val sink        = io.toIntRf(port)
+  def connectIntWritePort(port: Int, members: Seq[AnsExuParams]): Unit = {
+    val requests = VecInit(members.map(e => intEn(e.exuIdx)))
+    val winnerOH = PriorityEncoderOH(requests.asUInt)
+    val addr     = Mux1H(winnerOH, members.map(e => io.fromExu(e.exuIdx).bits.pdest))
+    val data     = Mux1H(winnerOH, members.map(e => io.fromExu(e.exuIdx).bits.data(0)))
+    val sink     = io.toIntRf(port)
 
     sink.wen         := requests.asUInt.orR
     sink.addr        := addr
     sink.data        := data
     io.rcWrite(port) := sink
 
-    allIntWbExus.indices.foreach { i =>
-      val e = allIntWbExus(i)
-      when(intEn(e.exuIdx) && targetPorts(i) === port.U) {
-        intGrant(e.exuIdx) := winnerOH(i)
-      }
+    members.zipWithIndex.foreach { case (exu, i) =>
+      intGrant(exu.exuIdx) := !requests(i) || winnerOH(i)
     }
   }
 
+  // 普通 EXU 只参与所属写口的仲裁；独立不定长和 LSU 写口在下方连接。
   for (p <- 0 until nIntWb) {
-    connectIntWritePorts(p)
+    AnsDataPathParams.intWbGroups.get(p) match {
+      case Some(members) => connectIntWritePort(p, members)
+      case None          =>
+        io.toIntRf(p) := 0.U.asTypeOf(io.toIntRf(p))
+        io.rcWrite(p) := 0.U.asTypeOf(io.rcWrite(p))
+    }
   }
 
   for (p <- 0 until nFpWb) {
     AnsDataPathParams.fpWbGroups.get(p) match {
-      case Some(members) => connectWritePorts(p, members, isInt = false)
+      case Some(members) => connectFpWritePort(p, members)
       case None          => io.toFpRf(p) := 0.U.asTypeOf(io.toFpRf(p))
     }
+  }
+
+  /** 只构造完成载荷；是否接收、是否被 flush 仍由各写回路径决定。 */
+  def makeRobWriteback(out: ExuOutput): AnsRobWriteback = {
+    val wb = WireInit(0.U.asTypeOf(new AnsRobWriteback(params)))
+    wb.robIdx        := out.robIdx
+    wb.robUopIdx     := out.robUopIdx
+    wb.trapValue     := out.trapValue
+    wb.flushTarget   := out.flushTarget
+    wb.exceptionBits := out.exceptionBits
+    wb.replayInst    := out.replayInst
+    wb.flushPipe     := out.commitSelfFlush
+    wb.writeFflags   := out.writeFpFlags
+    wb.fflags        := out.fpFlags
+    wb
+  }
+
+  def makeRedirect(out: ExuOutput): AnsRobFlushInfo = {
+    val redirect = WireInit(0.U.asTypeOf(new AnsRobFlushInfo(params)))
+    redirect.robIdx    := out.robIdx
+    redirect.ftqPtr    := out.ftqPtr
+    redirect.ftqOffset := out.ftqOffset
+    redirect.target    := out.redirect.bits.target
+    redirect
   }
 
   // ---- 接受语义与 ROB 写回 ----
@@ -166,14 +188,11 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
 
     val accepted = valid(e) && io.fromExuReady(e)
     val rob      = io.toRob(e)
-    rob.valid              := accepted
-    rob.bits.robIdx        := out.robIdx
-    rob.bits.exceptionBits := out.exceptionBits
-    rob.bits.replayInst    := out.replayInst
-    rob.bits.flushPipe     := out.hasException || out.commitSelfFlush
-    rob.bits.stdWriteback  := accepted && (e == stdExuIdx).B
-    rob.bits.writeFflags   := out.writeFpFlags
-    rob.bits.fflags        := out.fpFlags
+    rob.valid             := accepted && (!AnsIssueParams.exuByIndex(e).isLoad && !AnsIssueParams.exuByIndex(e).isStore).B
+    rob.bits              := makeRobWriteback(out)
+    io.redirects(e).valid := accepted && out.redirect.valid
+    io.redirects(e).bits  := makeRedirect(out)
+
   }
   // IntWB3 belongs exclusively to the merged uncertain completion channel. A
   // non-writing operation still handshakes and completes at ROB exactly once.
@@ -184,18 +203,49 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
     assert(!u.fpWen, "uncertain scalar completion cannot write the FP register file")
   }
   val port     = io.toIntRf(AnsIssueParams.uncertainIntWbPort)
-  port.wen                                      := accepted && u.intWen
+  port.wen                                      := accepted && u.intWen && !u.exceptionBits.orR && !u.replayInst
   port.addr                                     := u.pdest
   port.data                                     := u.data(0)
   io.rcWrite(AnsIssueParams.uncertainIntWbPort) := port
   val completion = io.toRob(AnsIssueParams.uncertainCompletionIdx)
-  completion.valid              := accepted
-  completion.bits.robIdx        := u.robIdx
-  completion.bits.exceptionBits := u.exceptionBits
-  completion.bits.replayInst    := u.replayInst
-  completion.bits.flushPipe     := u.hasException || u.commitSelfFlush
-  completion.bits.stdWriteback  := false.B
-  completion.bits.writeFflags   := u.writeFpFlags
-  completion.bits.fflags        := u.fpFlags
+  completion.valid := accepted
+  completion.bits  := makeRobWriteback(u)
+
+  val redirect = io.redirects(AnsIssueParams.nExu)
+  redirect.valid := accepted && u.redirect.valid
+  redirect.bits  := makeRedirect(u)
+
+  // Load 最终结果：正常结果写 PRF / RegCache；异常或 replayInst 只上报 ROB。
+  for (lane <- io.fromLsu.indices) {
+    val result   = io.fromLsu(lane)
+    val accepted = result.valid && !AnsIssueUtils.needFlush(result.bits.robIdx, io.flush)
+    val writes   = accepted && !result.bits.exceptionBits.orR && !result.bits.replayInst
+    val intPort  = io.toIntRf(AnsIssueParams.lsuIntWbBase + lane)
+    val fpPort   = io.toFpRf(AnsIssueParams.lsuFpWbBase + lane)
+    intPort.wen                                    := writes && result.bits.intWen
+    intPort.addr                                   := result.bits.pdest
+    intPort.data                                   := result.bits.data
+    fpPort.wen                                     := writes && result.bits.fpWen
+    fpPort.addr                                    := result.bits.pdest
+    fpPort.data                                    := result.bits.data
+    io.rcWrite(AnsIssueParams.lsuIntWbBase + lane) := intPort
+    val wb = io.toRob(AnsIssueParams.lsuResultCompletionBase + lane)
+    wb.valid              := accepted
+    wb.bits.robIdx        := result.bits.robIdx
+    wb.bits.robUopIdx     := result.bits.robUopIdx
+    wb.bits.exceptionBits := result.bits.exceptionBits
+    wb.bits.trapValue     := result.bits.trapValue
+    wb.bits.replayInst    := result.bits.replayInst
+    wb.bits.mmio          := result.bits.mmio
+    when(accepted)(assert(!(result.bits.intWen && result.bits.fpWen), "LSU result writes two register files"))
+  }
+
+  // Store 地址 / 数据完成事件独立上报 ROB，不占 PRF 写口，也不与 load lane 配对。
+  for (lane <- io.fromLsuCompletion.indices) {
+    val event = io.fromLsuCompletion(lane)
+    io.toRob(AnsIssueParams.lsuEventCompletionBase + lane)       := event
+    io.toRob(AnsIssueParams.lsuEventCompletionBase + lane).valid :=
+      event.valid && !AnsIssueUtils.needFlush(event.bits.robIdx, io.flush)
+  }
 
 }

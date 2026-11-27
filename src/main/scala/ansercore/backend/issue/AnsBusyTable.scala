@@ -26,7 +26,6 @@ class AnsFuBusyTableWrite(
     val data0Resp = Flipped(Valid(new IssueEntryResponse()))
     val data1Resp = Flipped(Valid(new IssueEntryResponse()))
     val busyTable = Output(UInt(tableSize.W))
-    val deqSet    = Output(UInt(tableSize.W))
   })
 
   val latMapped: Map[Int, Seq[Int]] =
@@ -54,7 +53,6 @@ class AnsFuBusyTableWrite(
   table := shift & (~data0ClearShift).asUInt & (~data1ClearShift).asUInt | deqSetShift
 
   io.busyTable := table
-  io.deqSet    := Mux(io.deqValid, deqMatch, 0.U(tableSize.W))
 }
 
 /** 读侧：把忙表翻译成"哪些条目不能发射"的掩码。 */

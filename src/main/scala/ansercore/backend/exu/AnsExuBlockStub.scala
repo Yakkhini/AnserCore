@@ -8,12 +8,13 @@
  *
  * 写回仲裁已迁到 `ansercore.backend.datapath.AnsWbDataPath`。
  */
-package ansercore.backend.issue
+package ansercore.backend.exu
 
 import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles._
+import ansercore.backend.issue.{AnsIssueParams, AnsIssueUtils}
 import ansercore.backend.rename.AnsRenameRedirect
 
 class AnsExuDelayPipe(val depth: Int, gen: ExuInput, val params: BundleParams = BundleParams()) extends Module {
@@ -69,6 +70,8 @@ class AnsExuBlockStub(val params: BundleParams = BundleParams()) extends Module 
     out.data(0)         := uop.src(0) + uop.src(1)
     out.pdest           := uop.pdest
     out.robIdx          := uop.robIdx
+    out.robUopIdx       := uop.robUopIdx
+    out.ftqOffset       := uop.ftqOffset
     out.fuType          := uop.fuType
     out.intWen          := uop.intWen
     out.fpWen           := uop.fpWen
@@ -95,7 +98,7 @@ class AnsExuBlockStub(val params: BundleParams = BundleParams()) extends Module 
     }
     valid && !flushed
   }
-  val arb                                                                      = Module(new AnsUncertainCompletionArbiter(params))
+  val arb = Module(new AnsUncertainCompletionArbiter(params))
   arb.io.flush    := io.flush
   io.uncertainOut <> arb.io.out
   val splitBusy = io.uncertainIn.zipWithIndex

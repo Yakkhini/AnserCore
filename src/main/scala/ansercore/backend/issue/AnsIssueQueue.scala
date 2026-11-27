@@ -95,7 +95,6 @@ class AnsIssueQueue(
   entries.io.wakeUpFromWB    := io.wakeUpFromWB
   entries.io.wakeUpFromIQ    := io.wakeUpFromIQ
   entries.io.data0Cancel     := io.data0Cancel
-  entries.io.data1Cancel     := io.data1Cancel
   entries.io.ldCancel        := io.ldCancel
   entries.io.enqWakeUpWB1    := wakeUpWBD1
   entries.io.enqWakeUpIQ1    := wakeUpIQD1
@@ -103,6 +102,7 @@ class AnsIssueQueue(
   entries.io.enqData0Cancel1 := data0CancelD1
   entries.io.data0Resp       := io.data0Resp
   entries.io.data1Resp       := io.data1Resp
+  entries.io.memFeedback.foreach(_ := io.memFeedback.get)
   for (i <- 0 until numEnq) {
     entries.io.enq(i).valid := io.enq(i).fire
     entries.io.enq(i).bits  := enqEntryBundles(i)
@@ -166,10 +166,9 @@ class AnsIssueQueue(
 
     // ---- WbFuBusyTable：int ----
     // 写回口可能被多个 EXU 共享；即使本 EXU 只有一种延迟，也要输出预约向量，
-    // 供中央忙表做同拍冲突检测。
+    // 供中央忙表合并后屏蔽跨周期写回冲突；同拍候选由 data0 仲裁。
     val intWbTableEn = exu.writesInt && exu.intWbLatencyMap.nonEmpty
     val intTable     = Wire(UInt(latWidth.W))
-    val intSet       = Wire(UInt(latWidth.W))
     if (intWbTableEn) {
       val write = makeBusyTableWrite(
         exu.intWbLatencyMap,
@@ -177,18 +176,15 @@ class AnsIssueQueue(
         deqBeforeDly(d).valid && deqBeforeDly(d).bits.common.intWen,
       )
       intTable        := write.io.busyTable
-      intSet          := write.io.deqSet
       intWbMaskVec(d) := makeBusyMask(exu.intWbLatencyMap, io.wbBusyTableRead(d).intWbBusyTable)
     } else {
       intTable        := 0.U
-      intSet          := 0.U
       intWbMaskVec(d) := 0.U
     }
 
     // ---- WbFuBusyTable：fp ----
     val fpWbTableEn = exu.writesFp && exu.fpWbLatencyMap.nonEmpty
     val fpTable     = Wire(UInt(latWidth.W))
-    val fpSet       = Wire(UInt(latWidth.W))
     if (fpWbTableEn) {
       val write = makeBusyTableWrite(
         exu.fpWbLatencyMap,
@@ -196,18 +192,14 @@ class AnsIssueQueue(
         deqBeforeDly(d).valid && deqBeforeDly(d).bits.common.fpWen,
       )
       fpTable        := write.io.busyTable
-      fpSet          := write.io.deqSet
       fpWbMaskVec(d) := makeBusyMask(exu.fpWbLatencyMap, io.wbBusyTableRead(d).fpWbBusyTable)
     } else {
       fpTable        := 0.U
-      fpSet          := 0.U
       fpWbMaskVec(d) := 0.U
     }
 
     io.wbBusyTableWrite(d).intWbBusyTable := intTable
-    io.wbBusyTableWrite(d).intDeqRespSet  := intSet
     io.wbBusyTableWrite(d).fpWbBusyTable  := fpTable
-    io.wbBusyTableWrite(d).fpDeqRespSet   := fpSet
 
     // ---- 合并忙表 + 端口 fuType 过滤 ----
     val acceptVec   = VecInit((0 until numEntries).map(e => iq.portAccepts(d, fuTypeVec(e))))
@@ -292,8 +284,9 @@ class AnsIssueQueue(
     common.srcType           := payload.srcType
     common.src               := 0.U.asTypeOf(common.src)
     common.imm               := entry.bits.entry.imm
-    common.nextPcOffset      := 4.U
+    common.nextPcOffset      := payload.nextPc - payload.pc
     common.robIdx            := status.robIdx
+    common.robUopIdx         := payload.robUopIdx
     common.iqIdx             := OHToUInt(entries.io.deqSelOH(d).bits)
     common.isFirstIssue      := entry.bits.isFirstIssue
     common.pdest             := payload.pdest
@@ -335,7 +328,7 @@ class AnsIssueQueue(
   // ------------------------------------------------------------------
   for (d <- 0 until numDeq) {
     val exu = iq.exus(d)
-    if (exu.isIQWakeUpSource) {
+    if (exu.hasIssueWakeup) {
       val latPairs = exu.fuLatencyMap.toSeq
       val latSel   = latPairs.map { case (fu, lat) => (deqBeforeDly(d).bits.common.fuType === fu.U, lat.U) }
       val hasLat   = VecInit(latSel.map(_._1)).asUInt.orR
@@ -347,6 +340,8 @@ class AnsIssueQueue(
       flush.ldCancel  := io.ldCancel
       flush.data0Fail := io.data0Resp(d).valid && IssueRespType.isBlocked(io.data0Resp(d).bits.resp)
       flush.data1Fail := io.data1Resp(d).valid && IssueRespType.isBlocked(io.data1Resp(d).bits.resp)
+      // data1Fail 在唤醒队列内部撤销推测唤醒，是消费者取消 data1 结果的唯一来源；
+      // 不再向 IQ 广播 data1Cancel。
       // FEX 的 F2I 整数结果只走实际 WB，不产生整数 IQ 推测唤醒；
       // FEX 写 FP PRF 的结果（fpWen）仍进入唤醒队列，继续唤醒 FP IQ。
       val iqWakeupEligible = !(exu.isFpExeUnit.B && deqBeforeDly(d).bits.common.intWen)
