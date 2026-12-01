@@ -321,7 +321,7 @@ MmuResp Mmu::walk(const Access &access, uint64_t vaddr) const {
     }
     uint64_t ppn = (pte >> 10) & kPpnMask;
 
-    // 进行 non-leaf pte 的检查 如果是 non-leaf pte 的话 跳过
+    // Follow a valid non-leaf PTE to the next page table.
     if ((pte & (kPteR | kPteX)) == 0) {
       if (level == 0 || (pte & (kPteU | kPteA | kPteD)) != 0) {
         return fault(1, 0);
@@ -329,7 +329,7 @@ MmuResp Mmu::walk(const Access &access, uint64_t vaddr) const {
       table = ppn << 12;
       continue;
     }
-    // leaf-pte 的检查
+    // Check whether the effective privilege mode can access this leaf page.
     bool user_page = (pte & kPteU) != 0;
 
     if (priv == Priv::kUser) {
@@ -340,7 +340,7 @@ MmuResp Mmu::walk(const Access &access, uint64_t vaddr) const {
                (access.kind == AccessType::kFetch || !access.sum)) {
       return fault(1, 0);
     }
-    // 权限检查
+    // Check the leaf PTE permissions for the requested access type.
     bool permitted = false;
     if (access.kind == AccessType::kFetch) {
       permitted = (pte & kPteX) != 0;
@@ -352,7 +352,7 @@ MmuResp Mmu::walk(const Access &access, uint64_t vaddr) const {
     if (!permitted) {
       return fault(1, 0);
     }
-    // ppn 检查。包括大页检查
+    // For a superpage, the low PPN fields must be zero.
     unsigned dropped = static_cast<unsigned>(level) * kVpnBits;
     uint64_t low_mask = dropped == 0 ? 0 : (1ull << dropped) - 1;
     if ((ppn & low_mask) != 0) {
