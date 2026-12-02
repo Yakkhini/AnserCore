@@ -927,9 +927,13 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
   // The critical beat does not wait for the Victim writeback: it needs the
   // reverse Snoop acknowledged, not the victim way released.
   val earlyCandidates = VecInit((0 until p.mshrCount).map { i =>
-    val criticalMask = UIntToOH(taskReg(i).off(5), p.beatCount)
+    val criticalMask    = UIntToOH(taskReg(i).off(5), p.beatCount)
+    val writableDemand  =
+      p.writableRequesters.toSeq.sorted.map(id => taskReg(i).srcID === id.U).foldLeft(false.B)(_ || _)
+    val awaitCleanGrant = taskReg(i).opcode === InternalOpcode.ReadShared && !dirReg(i).hit &&
+      writableDemand && cleanUniqueDataReg(i) && !refillDirtyReg(i) && !corruptReg(i)
     validReg(i) && !earlySentReg(i) && !pendingWbf(i) && !io.nestedSnoopPending(i) &&
-    InternalOpcode.isRead(taskReg(i).opcode) &&
+    InternalOpcode.isRead(taskReg(i).opcode) && !awaitCleanGrant &&
     !CompactChiTransaction.readUniqueWithoutData(taskReg(i), dirReg(i), p) &&
     !deniedReg(i) && stateReg(i).w_comp &&
     stateReg(i).w_replResp && stateReg(i).w_rsnoopacklast && !stateReg(i).s_refill &&
@@ -999,27 +1003,43 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask.stashRefillUnique := p.writableRequesters.nonEmpty.B &&
     taskReg(replayId).opcode === InternalOpcode.StashShared &&
     dataMaskReg(replayId).andR && cleanUniqueDataReg(replayId)
-  replayTask.earlyRefill       := false.B
-  replayTask.partialData       := false.B
-  replayTask.beatMask          := Mux(
+  val writableRefillRequester = p.writableRequesters.toSeq.sorted
+    .map(id => taskReg(replayId).srcID === id.U)
+    .foldLeft(false.B)(_ || _)
+  // A critical beat already dispatched as SC fixes the capability for the whole response.
+  replayTask.readSharedRefillUnique := replayTask.refill &&
+    taskReg(replayId).opcode === InternalOpcode.ReadShared && !dirReg(replayId).hit &&
+    writableRefillRequester && !earlySentReg(replayId) && dataMaskReg(replayId).andR &&
+    cleanUniqueDataReg(replayId) && !refillDirtyReg(replayId) && !corruptReg(replayId)
+  replayTask.earlyRefill            := false.B
+  replayTask.partialData            := false.B
+  replayTask.beatMask               := Mux(
     earlySentReg(replayId),
     Fill(p.beatCount, 1.U(1.W)) & ~UIntToOH(taskReg(replayId).off(5), p.beatCount),
     Fill(p.beatCount, 1.U(1.W)),
   )
   // A miss can also own freshly recalled Victim bytes in its low WBB slot.
   // Keep that source after the high receive slot's mask is retired.
-  replayTask.replaceData       := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)) ||
+  replayTask.replaceData            := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)) ||
     victimDataReadyReg(replayId)
-  replayTask.writeBackId       := Mux(
+  replayTask.writeBackId            := Mux(
     victimDataReadyReg(replayId) &&
       snoopDataMaskReg(replayId) =/= Fill(p.beatCount, 1.U(1.W)),
     replayId,
     snoopDataIdReg(replayId),
   )
-  replayTask.victimComplete    := victimCompleteReg(replayId)
-  replayTask.denied            := deniedReg(replayId)
-  replayTask.corrupt           := corruptReg(replayId)
-  replayTask.wayMask           := retryWaysReg(replayId)
+  replayTask.victimComplete         := victimCompleteReg(replayId)
+  replayTask.denied                 := deniedReg(replayId)
+  replayTask.corrupt                := corruptReg(replayId)
+  replayTask.wayMask                := retryWaysReg(replayId)
+  // The completed probe already reserved this empty way through blockRefill.
+  // Installation uses the same snapshot that Directory would return for the owner.
+  replayTask.refillUseReservedWay   := replayTask.refill &&
+    (replayTask.opcode === InternalOpcode.ReadShared || replayTask.opcode === InternalOpcode.ReadUnique) &&
+    !dirReg(replayId).hit && stateReg(replayId).w_replResp &&
+    dirReg(replayId).meta.state === CacheState.I && !dirReg(replayId).meta.client &&
+    !victimPendingReg(replayId) && !io.nestedSnoopPending(replayId) &&
+    !replayTask.replaceData && !replayTask.corrupt && !mergeReg(replayId)
   val metaCandidates = VecInit((0 until p.mshrCount).map(i => validReg(i) && !stateReg(i).s_cmometaw))
   val metaValid      = metaCandidates.asUInt.orR
   val metaId         = PriorityEncoder(metaCandidates)
@@ -1173,18 +1193,25 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
   }
 
   for (i <- 0 until p.mshrCount) {
-    io.msInfo(i).valid                    := validReg(i)
-    io.msInfo(i).bits.valid               := validReg(i)
-    io.msInfo(i).bits.set                 := taskReg(i).set
-    io.msInfo(i).bits.way                 := dirReg(i).way
-    io.msInfo(i).bits.tag                 := taskReg(i).tag
-    io.msInfo(i).bits.metaTag             := dirReg(i).tag
-    io.msInfo(i).bits.meta                := dirReg(i).meta
-    io.msInfo(i).bits.dirHit              := dirReg(i).hit
-    io.msInfo(i).bits.blockRefill         := !dirReg(i).hit && stateReg(i).w_replResp
-    io.msInfo(i).bits.willFree            := retireNow(i)
-    io.msInfo(i).bits.aliasTask           := aliasMismatchReg(i)
-    io.msInfo(i).bits.isPrefetch          := taskReg(i).fromL2pft
+    io.msInfo(i).valid            := validReg(i)
+    io.msInfo(i).bits.valid       := validReg(i)
+    io.msInfo(i).bits.set         := taskReg(i).set
+    io.msInfo(i).bits.way         := dirReg(i).way
+    io.msInfo(i).bits.tag         := taskReg(i).tag
+    io.msInfo(i).bits.metaTag     := dirReg(i).tag
+    io.msInfo(i).bits.meta        := dirReg(i).meta
+    io.msInfo(i).bits.dirHit      := dirReg(i).hit
+    io.msInfo(i).bits.blockRefill := !dirReg(i).hit && stateReg(i).w_replResp
+    io.msInfo(i).bits.willFree    := retireNow(i)
+    io.msInfo(i).bits.aliasTask   := aliasMismatchReg(i)
+    io.msInfo(i).bits.isPrefetch  := taskReg(i).fromL2pft
+    val owner      = taskReg(i)
+    val usable     = owner.channel === TaskChannel.Req && !deniedReg(i) && !corruptReg(i)
+    val uniqueLine = owner.fromL2pft && owner.opcode === InternalOpcode.StashUnique ||
+      owner.opcode === InternalOpcode.ReadUnique && owner.expCompData
+    io.msInfo(i).bits.coversUniqueHint    := usable && uniqueLine
+    io.msInfo(i).bits.coversSharedHint    := usable && (uniqueLine || owner.opcode === InternalOpcode.ReadShared ||
+      owner.fromL2pft && owner.opcode === InternalOpcode.StashShared)
     io.msInfo(i).bits.prefetchMerge       := mergeReg(i)
     // A complete prefetch may have handed its task to the replay queue.
     io.msInfo(i).bits.prefetchMergeClosed := stateReg(i).w_complast || stateReg(i).s_refill ||

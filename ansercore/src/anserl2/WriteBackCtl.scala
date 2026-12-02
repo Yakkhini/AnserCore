@@ -18,6 +18,7 @@ class SnoopAllocation(p: CacheParams) extends Bundle {
 
 /** One reservation allocator for WBF and reverse-Snoop receive data. */
 class WriteBackCtl(c: CompactCHIParams, p: CacheParams) extends Module {
+  require(p.wbbReserved > 0, "WriteBackCtl needs at least one reserved writeback entry")
   require((BigInt(1) << c.dbidBits) >= p.wbbEntries)
   val io = IO(new Bundle {
     val alloc           = Input(Valid(new TaskBundle(p)))

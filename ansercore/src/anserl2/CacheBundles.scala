@@ -73,6 +73,8 @@ class MSHRInfo(p: CacheParams) extends Bundle {
   val willFree            = Bool()
   val aliasTask           = Bool()
   val isPrefetch          = Bool()
+  val coversSharedHint    = Bool()
+  val coversUniqueHint    = Bool()
   val prefetchMerge       = Bool()
   val prefetchMergeClosed = Bool()
   val wCompFirst          = Bool()

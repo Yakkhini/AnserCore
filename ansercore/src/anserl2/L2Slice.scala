@@ -17,11 +17,17 @@ import chisel3.util._
   * lookup, and MSHR broadcasts. MainPipe and transaction completion are intentionally separate stages.
   */
 class L2Slice(c: CompactCHIParams, d: ChiParams, p: CacheParams, trackVirtualAddress: Boolean = false) extends Module {
+  require(d.addrBits == p.addrBits, "downstream CHI address width must match the cache address width")
+  require(p.mshrCount >= 2, "L2Slice needs at least two MSHRs to reserve one for snoops")
+
   val io = IO(new Bundle {
     val req                  = Flipped(Decoupled(new CompactCHIReqFlit(c, p.wayBits)))
     val vaddr                = Input(UInt(ProtocolWidths.vaddr.W))
     val vaddrValid           = Option.when(trackVirtualAddress)(Input(Bool()))
     val prefetchTask         = Flipped(Decoupled(new PrefetchReq(p)))
+    val queuedPrefetchHit    = Output(Bool())
+    val mayCancelHint        = Input(Bool())
+    val canceledHint         = Output(Bool())
     val evt                  = Flipped(Decoupled(new CompactCHIEvtFlit(c, p.wayBits)))
     val sliceId              = Input(UInt(p.sliceBits.W))
     val l2NodeId             = Input(UInt(d.nodeIdBits.W))
@@ -113,11 +119,15 @@ class L2Slice(c: CompactCHIParams, d: ChiParams, p: CacheParams, trackVirtualAdd
     mshrFree_q(mainPipe.io.mshrDone.bits) := true.B
   }
 
-  rxreq.io.req          <> io.req
-  rxreq.io.vaddr        := io.vaddr
+  rxreq.io.req                <> io.req
+  rxreq.io.vaddr              := io.vaddr
   rxreq.io.vaddrValid.foreach(_ := io.vaddrValid.get)
-  rxreq.io.prefetchTask <> io.prefetchTask
-  reqBuffer.io.in       <> rxreq.io.task
+  rxreq.io.prefetchTask       <> io.prefetchTask
+  reqBuffer.io.prefetchLookup := io.prefetchTask.bits
+  reqBuffer.io.mayCancelHint  := io.mayCancelHint
+  io.canceledHint             := reqBuffer.io.canceledHint
+  io.queuedPrefetchHit        := reqBuffer.io.queuedPrefetchHit
+  reqBuffer.io.in             <> rxreq.io.task
 
   rxevt.io.evt            <> io.evt
   requestArb.io.evtTask   <> rxevt.io.task
@@ -285,8 +295,12 @@ class L2Slice(c: CompactCHIParams, d: ChiParams, p: CacheParams, trackVirtualAdd
   reqBuffer.io.mshrInfo       := mshrCtl.io.msInfo
   reqBuffer.io.mainPipeBlock  := VecInit(Seq.fill(2)(false.B))
   reqBuffer.io.taskFromArb_s2 := requestArb.io.taskToPipe_s2
-  reqBuffer.io.s1Entrance     := requestArb.io.s1Entrance
-  mshrCtl.io.aMergeTask       := reqBuffer.io.aMergeTask
+  val pendingTask = requestArb.io.pending_s2
+  reqBuffer.io.pendingPrefetchLine.valid := pendingTask.valid && !pendingTask.bits.mshrTask &&
+    pendingTask.bits.fromL2pft && pendingTask.bits.channel === TaskChannel.Req
+  reqBuffer.io.pendingPrefetchLine.bits  := Cat(pendingTask.bits.tag, pendingTask.bits.set)
+  reqBuffer.io.s1Entrance                := requestArb.io.s1Entrance
+  mshrCtl.io.aMergeTask                  := reqBuffer.io.aMergeTask
 
   directory.io.observeSet   := io.directorySet
   directory.io.observeWay   := io.directoryWay
@@ -520,7 +534,6 @@ class L2Slice(c: CompactCHIParams, d: ChiParams, p: CacheParams, trackVirtualAdd
       flushCtl.io.busy,
       upstreamRespCtl.io.held,
       reqBuffer.io.held,
-      rxreq.io.held,
       reqEntranceArb.io.held,
       mshrTaskArb.io.held,
       downDatArb.io.held,
