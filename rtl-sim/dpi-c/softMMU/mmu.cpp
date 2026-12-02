@@ -16,7 +16,7 @@ extern "C" uint64_t memory_read(uint64_t offset);
 
 namespace {
 
-constexpr uint64_t kRamBase = 0x80000000ull;
+constexpr uint64_t kRAMBase = 0x80000000ull;
 
 template <int Lo, int Hi> uint64_t bits(uint64_t value) {
   static_assert(Lo >= 0 && Hi >= Lo && Hi < 64, "bit range");
@@ -28,22 +28,22 @@ template <int Lo, int Hi> uint64_t bits(uint64_t value) {
   return (value >> Lo) & mask;
 }
 
-MmuConfig config;
-SoftMmu *current = nullptr;
+MMUConfig config;
+SoftMMU *current = nullptr;
 
-constexpr uint64_t kPteV = 1ull << 0;
-constexpr uint64_t kPteR = 1ull << 1;
-constexpr uint64_t kPteW = 1ull << 2;
-constexpr uint64_t kPteX = 1ull << 3;
-constexpr uint64_t kPteU = 1ull << 4;
-constexpr uint64_t kPteA = 1ull << 6;
-constexpr uint64_t kPteD = 1ull << 7;
-constexpr uint64_t kPteReserved = ((1ull << 7) - 1) << 54;
-constexpr uint64_t kPtePbmt = 3ull << 61;
-constexpr uint64_t kPteN = 1ull << 63;
-constexpr uint64_t kPpnMask = (1ull << 44) - 1;
+constexpr uint64_t kPTEV = 1ull << 0;
+constexpr uint64_t kPTER = 1ull << 1;
+constexpr uint64_t kPTEW = 1ull << 2;
+constexpr uint64_t kPTEX = 1ull << 3;
+constexpr uint64_t kPTEU = 1ull << 4;
+constexpr uint64_t kPTEA = 1ull << 6;
+constexpr uint64_t kPTED = 1ull << 7;
+constexpr uint64_t kPTEReserved = ((1ull << 7) - 1) << 54;
+constexpr uint64_t kPTEPBMT = 3ull << 61;
+constexpr uint64_t kPTEN = 1ull << 63;
+constexpr uint64_t kPPNMask = (1ull << 44) - 1;
 
-constexpr unsigned kVpnBits = 9;
+constexpr unsigned kVPNBits = 9;
 
 void require_priv(uint8_t raw, Priv *priv) {
   switch (raw) {
@@ -87,21 +87,21 @@ bool canonical(uint64_t vaddr, int bits) {
 
 } // namespace
 
-Satp::Satp() : mode_(SatpMode::kBare), ppn_(0), asid_(0) {}
+SATP::SATP() : mode_(SATPMode::kBare), ppn_(0), asid_(0) {}
 
-Satp::Satp(uint64_t raw) {
+SATP::SATP(uint64_t raw) {
   switch (bits<60, 63>(raw)) {
-  case static_cast<unsigned>(SatpMode::kBare):
-    mode_ = SatpMode::kBare;
+  case static_cast<unsigned>(SATPMode::kBare):
+    mode_ = SATPMode::kBare;
     break;
-  case static_cast<unsigned>(SatpMode::kSv39):
-    mode_ = SatpMode::kSv39;
+  case static_cast<unsigned>(SATPMode::kSv39):
+    mode_ = SATPMode::kSv39;
     break;
-  case static_cast<unsigned>(SatpMode::kSv48):
-    mode_ = SatpMode::kSv48;
+  case static_cast<unsigned>(SATPMode::kSv48):
+    mode_ = SATPMode::kSv48;
     break;
-  case static_cast<unsigned>(SatpMode::kSv57):
-    mode_ = SatpMode::kSv57;
+  case static_cast<unsigned>(SATPMode::kSv57):
+    mode_ = SATPMode::kSv57;
     break;
   default:
     std::fprintf(stderr, "satp mode %u is not bare, sv39, sv48, or sv57\n",
@@ -112,21 +112,21 @@ Satp::Satp(uint64_t raw) {
   asid_ = static_cast<uint16_t>(bits<44, 59>(raw));
 }
 
-int Satp::levels() const {
+int SATP::levels() const {
   switch (mode_) {
-  case SatpMode::kSv39:
+  case SATPMode::kSv39:
     return 3;
-  case SatpMode::kSv48:
+  case SATPMode::kSv48:
     return 4;
-  case SatpMode::kSv57:
+  case SATPMode::kSv57:
     return 5;
-  case SatpMode::kBare:
+  case SATPMode::kBare:
     return 0;
   }
   return 0;
 }
 
-Pmp::Pmp(const uint64_t *cfg, const uint64_t *addr) {
+PMP::PMP(const uint64_t *cfg, const uint64_t *addr) {
   constexpr uint64_t kAddrMask = (1ull << 54) - 1;
   for (unsigned i = 0; i < kNumEntries; i++) {
     uint64_t word = cfg[i / 8];
@@ -136,16 +136,16 @@ Pmp::Pmp(const uint64_t *cfg, const uint64_t *addr) {
     if ((raw & 1u) == 0) {
       raw = static_cast<uint8_t>(raw & ~2u);
     }
-    PmpMatch match = static_cast<PmpMatch>((raw >> 3) & 0x03u);
+    PMPMatch match = static_cast<PMPMatch>((raw >> 3) & 0x03u);
     // G == 0 is 4-byte grain and may be NA4. A coarser grain cannot.
-    if (granule != 0 && match == PmpMatch::kNa4) {
-      match = PmpMatch::kOff;
+    if (granule != 0 && match == PMPMatch::kNA4) {
+      match = PMPMatch::kOff;
     }
     uint64_t pmpaddr = (addr[i] & kAddrMask);
-    if (granule != 0 && (match == PmpMatch::kOff || match == PmpMatch::kTor)) {
+    if (granule != 0 && (match == PMPMatch::kOff || match == PMPMatch::kTOR)) {
       pmpaddr &= ~((uint64_t{1} << granule) - 1);
     }
-    if (granule >= 2 && match == PmpMatch::kNapot) {
+    if (granule >= 2 && match == PMPMatch::kNAPOT) {
       pmpaddr |= (uint64_t{1} << (granule - 1)) - 1;
       pmpaddr &= kAddrMask;
     }
@@ -159,7 +159,7 @@ Pmp::Pmp(const uint64_t *cfg, const uint64_t *addr) {
   }
 }
 
-bool Pmp::check(uint64_t addr, unsigned len, AccessType access,
+bool PMP::check(uint64_t addr, unsigned len, AccessType access,
                 Priv priv) const {
   if (len == 0 || addr > ~uint64_t{0} - (len - 1u)) {
     return false;
@@ -176,25 +176,25 @@ bool Pmp::check(uint64_t addr, unsigned len, AccessType access,
   uint64_t napot_fill = granule == 0 ? 0 : (uint64_t{1} << granule) - 1;
 
   for (unsigned i = 0; i < numEntries; i++) {
-    const PmpEntry &item = entries_[i];
-    PmpMatch match = item.cfg.a;
+    const PMPEntry &item = entries_[i];
+    PMPMatch match = item.cfg.a;
     uint64_t low = 0;
     uint64_t high = 0;
     bool covered = false;
 
     switch (match) {
-    case PmpMatch::kOff:
+    case PMPMatch::kOff:
       break;
-    case PmpMatch::kTor:
+    case PMPMatch::kTOR:
       low = (prev_pmpaddr & tor_mask) << 2;
       high = (item.addr & tor_mask) << 2;
       covered = low < high;
       break;
-    case PmpMatch::kNa4:
-    case PmpMatch::kNapot: {
+    case PMPMatch::kNA4:
+    case PMPMatch::kNAPOT: {
       constexpr unsigned kEncodedBits = 55;
       uint64_t encoded = (item.addr << 1) | napot_fill;
-      if (match == PmpMatch::kNapot) {
+      if (match == PMPMatch::kNAPOT) {
         encoded |= 1u;
       }
       unsigned ones = static_cast<unsigned>(
@@ -230,7 +230,7 @@ bool Pmp::check(uint64_t addr, unsigned len, AccessType access,
   return priv == Priv::kMachine;
 }
 
-MmuResp Mmu::translate(const MmuReq &req) const {
+MMUResp MMU::translate(const MMUReq &req) const {
   Priv priv;
   Priv mpp;
   require_priv(req.priv, &priv);
@@ -244,12 +244,12 @@ MmuResp Mmu::translate(const MmuReq &req) const {
                 require_bit(req.sum, "sum"),
                 require_bit(req.mxr, "mxr"),
                 kind,
-                Satp(req.satp),
-                Pmp(cfg, req.pmpaddr)};
+                SATP(req.satp),
+                PMP(cfg, req.pmpaddr)};
   return translate(access, req.vaddr);
 }
 
-bool Mmu::check_pmp(uint8_t priv, uint8_t mpp, uint8_t mprv, uint8_t kind,
+bool MMU::check_pmp(uint8_t priv, uint8_t mpp, uint8_t mprv, uint8_t kind,
                     uint64_t addr, unsigned len, const uint64_t cfg[2],
                     const uint64_t pmpaddr[16]) const {
   Priv current_priv;
@@ -258,79 +258,79 @@ bool Mmu::check_pmp(uint8_t priv, uint8_t mpp, uint8_t mprv, uint8_t kind,
   require_priv(mpp, &effective_mpp);
   AccessType access;
   require_access(kind, &access);
-  Pmp pmp(cfg, pmpaddr);
+  PMP pmp(cfg, pmpaddr);
   Priv effective_priv =
       effective(current_priv, effective_mpp, require_bit(mprv, "mprv"), access);
   return pmp_ok(pmp, addr, len, access, effective_priv);
 }
 
-Priv Mmu::effective(Priv priv, Priv mpp, bool mprv, AccessType access) const {
+Priv MMU::effective(Priv priv, Priv mpp, bool mprv, AccessType access) const {
   if (access != AccessType::kFetch && mprv && priv == Priv::kMachine) {
     return mpp;
   }
   return priv;
 }
 
-bool Mmu::pmp_ok(const Pmp &pmp, uint64_t addr, unsigned len, AccessType access,
+bool MMU::pmp_ok(const PMP &pmp, uint64_t addr, unsigned len, AccessType access,
                  Priv priv) const {
   return pmp.check(addr, len, access, priv);
 }
 
-bool Mmu::read_pte(const Pmp &pmp, uint64_t addr, uint64_t *pte) const {
+bool MMU::read_pte(const PMP &pmp, uint64_t addr, uint64_t *pte) const {
   if (!pmp_ok(pmp, addr, 8, AccessType::kLoad, Priv::kSuper)) {
     return false;
   }
-  *pte = memory_read(addr - kRamBase);
+  *pte = memory_read(addr - kRAMBase);
   return true;
 }
 
-MmuResp Mmu::physical(uint64_t addr) const {
-  MmuResp resp;
+MMUResp MMU::physical(uint64_t addr) const {
+  MMUResp resp;
   resp.paddr = addr;
   resp.page_fault = 0;
   resp.access_fault = 0;
   return resp;
 }
 
-MmuResp Mmu::fault(uint8_t page, uint8_t access) const {
-  MmuResp resp;
+MMUResp MMU::fault(uint8_t page, uint8_t access) const {
+  MMUResp resp;
   resp.paddr = 0;
   resp.page_fault = page;
   resp.access_fault = access;
   return resp;
 }
 
-MmuResp Mmu::walk(const Access &access, uint64_t vaddr) const {
+MMUResp MMU::walk(const Access &access, uint64_t vaddr) const {
   Priv priv = effective(access.priv, access.mpp, access.mprv, access.kind);
   uint64_t table = access.satp.ppn() << 12;
   int levels = access.satp.levels();
 
   for (int level = levels - 1; level >= 0; level--) {
-    unsigned shift = 12u + static_cast<unsigned>(level) * kVpnBits;
+    unsigned shift = 12u + static_cast<unsigned>(level) * kVPNBits;
     uint64_t vpn = (vaddr >> shift) & 0x1ffu;
     uint64_t pte_addr = table + vpn * 8;
     uint64_t pte = 0;
     if (!read_pte(access.pmp, pte_addr, &pte)) {
       return fault(0, 1);
     }
-    bool reserved = (pte & kPteV) == 0 ||
-                    ((pte & kPteR) == 0 && (pte & kPteW) != 0) ||
-                    (pte & (kPteReserved | kPtePbmt | kPteN)) != 0;
+    bool reserved = (pte & kPTEV) == 0 ||
+                    ((pte & kPTER) == 0 && (pte & kPTEW) != 0) ||
+                    (pte & (kPTEReserved | kPTEPBMT | kPTEN)) != 0;
     if (reserved) {
       return fault(1, 0);
     }
-    uint64_t ppn = (pte >> 10) & kPpnMask;
+    uint64_t ppn = (pte >> 10) & kPPNMask;
 
     // Follow a valid non-leaf PTE to the next page table.
-    if ((pte & (kPteR | kPteX)) == 0) {
-      if (level == 0 || (pte & (kPteU | kPteA | kPteD)) != 0) {
+    if ((pte & (kPTER | kPTEX)) == 0) {
+      if (level == 0 || (pte & (kPTEU | kPTEA | kPTED)) != 0) {
         return fault(1, 0);
       }
       table = ppn << 12;
       continue;
     }
     // Check whether the effective privilege mode can access this leaf page.
-    bool user_page = (pte & kPteU) != 0;
+    bool user_page = (pte & kPTEU) != 0;
 
     if (priv == Priv::kUser) {
       if (!user_page) {
@@ -343,22 +343,22 @@ MmuResp Mmu::walk(const Access &access, uint64_t vaddr) const {
     // Check the leaf PTE permissions for the requested access type.
     bool permitted = false;
     if (access.kind == AccessType::kFetch) {
-      permitted = (pte & kPteX) != 0;
+      permitted = (pte & kPTEX) != 0;
     } else if (access.kind == AccessType::kLoad) {
-      permitted = (pte & kPteR) != 0 || (access.mxr && (pte & kPteX) != 0);
+      permitted = (pte & kPTER) != 0 || (access.mxr && (pte & kPTEX) != 0);
     } else {
-      permitted = (pte & kPteW) != 0;
+      permitted = (pte & kPTEW) != 0;
     }
     if (!permitted) {
       return fault(1, 0);
     }
     // For a superpage, the low PPN fields must be zero.
-    unsigned dropped = static_cast<unsigned>(level) * kVpnBits;
+    unsigned dropped = static_cast<unsigned>(level) * kVPNBits;
     uint64_t low_mask = dropped == 0 ? 0 : (1ull << dropped) - 1;
     if ((ppn & low_mask) != 0) {
       return fault(1, 0);
     }
-    uint64_t needed = kPteA | (access.kind == AccessType::kStore ? kPteD : 0);
+    uint64_t needed = kPTEA | (access.kind == AccessType::kStore ? kPTED : 0);
     if ((pte & needed) != needed) {
       return fault(1, 0);
     }
@@ -370,9 +370,9 @@ MmuResp Mmu::walk(const Access &access, uint64_t vaddr) const {
   return fault(1, 0);
 }
 
-MmuResp Mmu::translate(const Access &access, uint64_t vaddr) const {
+MMUResp MMU::translate(const Access &access, uint64_t vaddr) const {
   Priv priv = effective(access.priv, access.mpp, access.mprv, access.kind);
-  if (priv == Priv::kMachine || access.satp.mode() == SatpMode::kBare) {
+  if (priv == Priv::kMachine || access.satp.mode() == SATPMode::kBare) {
     return physical(vaddr);
   }
 
@@ -383,17 +383,17 @@ MmuResp Mmu::translate(const Access &access, uint64_t vaddr) const {
   return walk(access, vaddr);
 }
 
-SoftMmu::SoftMmu() { current = this; }
+SoftMMU::SoftMMU() { current = this; }
 
-SoftMmu::~SoftMmu() {
+SoftMMU::~SoftMMU() {
   if (current == this) {
     current = nullptr;
   }
 }
 
-MmuResp SoftMmu::translate(const MmuReq &req) { return mmu_.translate(req); }
+MMUResp SoftMMU::translate(const MMUReq &req) { return mmu_.translate(req); }
 
-bool SoftMmu::check_pmp(uint8_t priv, uint8_t mpp, uint8_t mprv, uint8_t kind,
+bool SoftMMU::check_pmp(uint8_t priv, uint8_t mpp, uint8_t mprv, uint8_t kind,
                         uint64_t addr, unsigned len, const uint64_t cfg[2],
                         const uint64_t pmpaddr[16]) {
   return mmu_.check_pmp(priv, mpp, mprv, kind, addr, len, cfg, pmpaddr);
@@ -403,11 +403,11 @@ void register_mmu_options(OptionSet &options) {
   options.add("mmu", &config.enable, "enable the soft MMU");
 }
 
-std::unique_ptr<DpiModule> create_mmu() {
+std::unique_ptr<DPIModule> create_mmu() {
   if (!config.enable) {
     return nullptr;
   }
-  return std::make_unique<SoftMmu>();
+  return std::make_unique<SoftMMU>();
 }
 
 extern "C" void mmu_req(uint8_t priv, uint8_t mpp, uint8_t mprv, uint8_t sum,
@@ -425,7 +425,7 @@ extern "C" void mmu_req(uint8_t priv, uint8_t mpp, uint8_t mprv, uint8_t sum,
     std::fprintf(stderr, "mmu_req called without --mmu\n");
     std::abort();
   }
-  MmuReq req{};
+  MMUReq req{};
   req.priv = priv;
   req.mpp = mpp;
   req.mprv = mprv;
@@ -452,7 +452,7 @@ extern "C" void mmu_req(uint8_t priv, uint8_t mpp, uint8_t mprv, uint8_t sum,
   req.pmpaddr[13] = pmpaddr13;
   req.pmpaddr[14] = pmpaddr14;
   req.pmpaddr[15] = pmpaddr15;
-  MmuResp resp = current->translate(req);
+  MMUResp resp = current->translate(req);
   *page_fault = resp.page_fault;
   *access_fault = resp.access_fault;
   *paddr = resp.paddr;

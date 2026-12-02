@@ -12,27 +12,27 @@
 
 namespace {
 
-struct DpiEntry {
+struct DPIEntry {
   void (*register_options)(OptionSet &);
-  std::unique_ptr<DpiModule> (*create)();
+  std::unique_ptr<DPIModule> (*create)();
 };
 
-const DpiEntry kModules[] = {
+const DPIEntry kModules[] = {
     {register_mmu_options, create_mmu},
 };
 
 } // namespace
 
 void register_dpi_options(OptionSet &options) {
-  for (const DpiEntry &module : kModules) {
+  for (const DPIEntry &module : kModules) {
     module.register_options(options);
   }
 }
 
-std::vector<std::unique_ptr<DpiModule>> create_dpi() {
-  std::vector<std::unique_ptr<DpiModule>> modules;
-  for (const DpiEntry &module : kModules) {
-    std::unique_ptr<DpiModule> created = module.create();
+std::vector<std::unique_ptr<DPIModule>> create_dpi() {
+  std::vector<std::unique_ptr<DPIModule>> modules;
+  for (const DPIEntry &module : kModules) {
+    std::unique_ptr<DPIModule> created = module.create();
     if (created) {
       modules.push_back(std::move(created));
     }

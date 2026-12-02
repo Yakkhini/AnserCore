@@ -31,7 +31,7 @@ public:
 private:
   SessionState state_;
   std::vector<std::unique_ptr<SimService>> services_;
-  std::vector<std::unique_ptr<DpiModule>> dpi_;
+  std::vector<std::unique_ptr<DPIModule>> dpi_;
   std::unique_ptr<Platform> platform_;
 };
 

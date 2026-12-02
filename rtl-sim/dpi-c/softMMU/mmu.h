@@ -19,7 +19,7 @@ class OptionSet;
 // translation, so they are arguments of translate(), not constructor state.
 // A reserved satp MODE stops. It is not a page fault.
 
-enum class SatpMode : unsigned char {
+enum class SATPMode : unsigned char {
   kBare = 0,
   kSv39 = 8,
   kSv48 = 9,
@@ -38,64 +38,64 @@ enum class Priv : unsigned char {
   kMachine = 3,
 };
 
-enum class PmpMatch : unsigned char {
+enum class PMPMatch : unsigned char {
   kOff = 0,
-  kTor = 1,
-  kNa4 = 2,
-  kNapot = 3,
+  kTOR = 1,
+  kNA4 = 2,
+  kNAPOT = 3,
 };
 
-struct PmpCfg {
+struct PMPCfg {
   bool l;
-  PmpMatch a;
+  PMPMatch a;
   bool x;
   bool w;
   bool r;
 };
 
-struct PmpEntry {
-  PmpCfg cfg;
+struct PMPEntry {
+  PMPCfg cfg;
   uint64_t addr = 0;
 };
 
 // Built from one satp CSR. MODE must be Bare, Sv39, Sv48, or Sv57.
 // Anything else stops. This class does not report a page fault.
-class Satp {
+class SATP {
 public:
-  Satp();
-  explicit Satp(uint64_t raw);
+  SATP();
+  explicit SATP(uint64_t raw);
 
-  SatpMode mode() const { return mode_; }
+  SATPMode mode() const { return mode_; }
   uint64_t ppn() const { return ppn_; }
   uint16_t asid() const { return asid_; }
   int levels() const;
 
 private:
-  SatpMode mode_;
+  SATPMode mode_;
   uint64_t ppn_;
   uint16_t asid_;
 };
 
-class Pmp {
+class PMP {
 public:
   static constexpr unsigned kNumEntries = 16;
   static constexpr unsigned kgranule = 0;
   static_assert(kNumEntries == 0 || kNumEntries == 16 || kNumEntries == 64,
                 "RISC-V PMP supports only 0, 16, or 64 entries.");
 
-  Pmp() = default;
+  PMP() = default;
   // cfg packs 8 entries per RV64 pmpcfg word. addr is pmpaddr[0..).
-  explicit Pmp(const uint64_t *cfg, const uint64_t *addr);
+  explicit PMP(const uint64_t *cfg, const uint64_t *addr);
   // True when [addr, addr + len) may do this access.
   bool check(uint64_t addr, unsigned len, AccessType access, Priv priv) const;
 
 private:
-  std::array<PmpEntry, kNumEntries> entries_{};
+  std::array<PMPEntry, kNumEntries> entries_{};
   unsigned granule = kgranule;
   unsigned numEntries = kNumEntries;
 };
 
-struct MmuReq {
+struct MMUReq {
   unsigned char priv;
   unsigned char mpp;
   unsigned char mprv;
@@ -109,20 +109,20 @@ struct MmuReq {
   uint64_t vaddr;
 };
 
-struct MmuResp {
+struct MMUResp {
   uint64_t paddr;
   unsigned char page_fault;
   unsigned char access_fault;
 };
 
-struct MmuConfig {
+struct MMUConfig {
   bool enable = false;
 };
 
 // Created once with the DPI module. CSRs stay on the call that supplied them.
-class Mmu {
+class MMU {
 public:
-  MmuResp translate(const MmuReq &req) const;
+  MMUResp translate(const MMUReq &req) const;
   bool check_pmp(uint8_t priv, uint8_t mpp, uint8_t mprv, uint8_t kind,
                  uint64_t addr, unsigned len, const uint64_t cfg[2],
                  const uint64_t pmpaddr[16]) const;
@@ -135,35 +135,35 @@ private:
     bool sum;
     bool mxr;
     AccessType kind;
-    Satp satp;
-    Pmp pmp;
+    SATP satp;
+    PMP pmp;
   };
 
-  MmuResp translate(const Access &access, uint64_t vaddr) const;
-  bool pmp_ok(const Pmp &pmp, uint64_t addr, unsigned len, AccessType access,
+  MMUResp translate(const Access &access, uint64_t vaddr) const;
+  bool pmp_ok(const PMP &pmp, uint64_t addr, unsigned len, AccessType access,
               Priv priv) const;
   Priv effective(Priv priv, Priv mpp, bool mprv, AccessType access) const;
-  MmuResp physical(uint64_t addr) const;
-  MmuResp fault(unsigned char page, unsigned char access) const;
-  MmuResp walk(const Access &access, uint64_t vaddr) const;
-  bool read_pte(const Pmp &pmp, uint64_t addr, uint64_t *pte) const;
+  MMUResp physical(uint64_t addr) const;
+  MMUResp fault(unsigned char page, unsigned char access) const;
+  MMUResp walk(const Access &access, uint64_t vaddr) const;
+  bool read_pte(const PMP &pmp, uint64_t addr, uint64_t *pte) const;
 };
 
-class SoftMmu final : public DpiModule {
+class SoftMMU final : public DPIModule {
 public:
-  SoftMmu();
-  ~SoftMmu() override;
+  SoftMMU();
+  ~SoftMMU() override;
 
-  MmuResp translate(const MmuReq &req);
+  MMUResp translate(const MMUReq &req);
   bool check_pmp(uint8_t priv, uint8_t mpp, uint8_t mprv, uint8_t kind,
                  uint64_t addr, unsigned len, const uint64_t cfg[2],
                  const uint64_t pmpaddr[16]);
 
 private:
-  Mmu mmu_;
+  MMU mmu_;
 };
 
 void register_mmu_options(OptionSet &options);
-std::unique_ptr<DpiModule> create_mmu();
+std::unique_ptr<DPIModule> create_mmu();
 
 #endif

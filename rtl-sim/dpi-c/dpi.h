@@ -14,12 +14,12 @@ class OptionSet;
 
 // RTL calls these during eval(). Session only constructs them before the
 // platform and keeps them alive until the simulation ends.
-class DpiModule {
+class DPIModule {
 public:
-  virtual ~DpiModule() = default;
+  virtual ~DPIModule() = default;
 };
 
 void register_dpi_options(OptionSet &options);
-std::vector<std::unique_ptr<DpiModule>> create_dpi();
+std::vector<std::unique_ptr<DPIModule>> create_dpi();
 
 #endif
