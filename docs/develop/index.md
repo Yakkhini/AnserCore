@@ -72,6 +72,6 @@ val lotsOfRegs = RegInit(VecInit(10, UInt(32.W)))
 
 对于 C/C++ 语言，AnserCore 项目将会使用 Clang 格式化工具的 LLVM 预设风格。
 
-`rtl_sim/` 下的 C++ 模拟器采用 [LLVM libc 的标识符命名约定](https://libc.llvm.org/dev/code_style.html#naming-style)。函数、方法、参数和普通变量（含数据成员）使用 `snake_case`，`const` 和 `constexpr` 常量使用 `UPPER_SNAKE_CASE`。内部类型使用 `PascalCase`，如 `SoftMMU`。模拟器的枚举值按常量命名。DPI 导出符号和第三方接口沿用调用方约定的拼写。
+C++ 代码采用 [LLVM libc 的标识符命名约定](https://libc.llvm.org/dev/code_style.html#naming-style)。函数、方法、参数和普通变量（含数据成员）使用 `snake_case`。`const` 和 `constexpr` 常量使用 `UPPER_SNAKE_CASE`，枚举值按常量命名。内部类型使用 `PascalCase`，类型名中的首字母缩写保留全大写，例如 `SoftMMU` 中的 `MMU` 和 `DPIModule` 中的 `DPI`。DPI 导出符号和第三方接口沿用调用方约定的拼写。
 
-模拟器按功能分目录。源码目录和文件主名使用 `lower_snake_case`，缩写小写，例如 `rtl_sim/dpi_c/soft_mmu/mmu.cpp`。实现文件使用 `.cpp`，头文件使用 `.h`，同一组件的声明和实现使用相同的文件主名。
+C++ 源码按功能划分目录。目录名和不含扩展名的文件名使用 `lower_snake_case`，缩写也用小写，例如 `soft_mmu/` 和 `page_table.h`。实现文件使用 `.cpp`，头文件使用 `.h`。同一组件的头文件和实现文件使用相同的主名，例如 `page_table.h` 和 `page_table.cpp`。

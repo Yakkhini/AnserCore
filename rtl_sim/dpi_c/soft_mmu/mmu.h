@@ -84,9 +84,9 @@ public:
                 "RISC-V PMP supports only 0, 16, or 64 entries.");
 
   PMP() = default;
-  // Each RV64 pmpcfg word packs eight entries. The addr array holds the pmpaddr
-  // CSRs.
-  explicit PMP(const uint64_t *configuration, const uint64_t *addr);
+  // pmp_cfg_regs holds pmpcfg0 and pmpcfg2, each packing eight entries.
+  // pmp_addr_regs holds pmpaddr0 through pmpaddr15 in order.
+  explicit PMP(const uint64_t *pmp_cfg_regs, const uint64_t *pmp_addr_regs);
   // True when [addr, addr + length) may do this access.
   bool check(uint64_t addr, unsigned length, AccessType access_kind,
              PrivilegeMode privilege) const;
@@ -104,10 +104,10 @@ struct MMURequest {
   unsigned char sum;
   unsigned char mxr;
   unsigned char kind;
-  uint64_t translation_control;
-  uint64_t pmp_config0;
-  uint64_t pmp_config2;
-  uint64_t pmp_address[16];
+  uint64_t satp;
+  uint64_t pmpcfg0;
+  uint64_t pmpcfg2;
+  uint64_t pmp_addr_regs[16];
   uint64_t virtual_address;
 };
 
@@ -126,9 +126,8 @@ class MMU {
 public:
   MMUResponse translate(const MMURequest &request) const;
   bool check_pmp(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t kind,
-                 uint64_t addr, unsigned length,
-                 const uint64_t configuration[2],
-                 const uint64_t pmp_address[16]) const;
+                 uint64_t addr, unsigned length, const uint64_t pmp_cfg_regs[2],
+                 const uint64_t pmp_addr_regs[16]) const;
 
 private:
   struct AccessContext {
@@ -138,7 +137,7 @@ private:
     bool sum;
     bool mxr;
     AccessType kind;
-    SATP translation_control;
+    SATP satp;
     PMP protection;
   };
 
@@ -162,9 +161,8 @@ public:
 
   MMUResponse translate(const MMURequest &request);
   bool check_pmp(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t kind,
-                 uint64_t addr, unsigned length,
-                 const uint64_t configuration[2],
-                 const uint64_t pmp_address[16]);
+                 uint64_t addr, unsigned length, const uint64_t pmp_cfg_regs[2],
+                 const uint64_t pmp_addr_regs[16]);
 
 private:
   MMU translator;

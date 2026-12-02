@@ -126,10 +126,10 @@ int SATP::get_levels() const {
   return 0;
 }
 
-PMP::PMP(const uint64_t *configuration, const uint64_t *addr) {
+PMP::PMP(const uint64_t *pmp_cfg_regs, const uint64_t *pmp_addr_regs) {
   constexpr uint64_t ADDRESS_MASK = (1ull << 54) - 1;
   for (unsigned i = 0; i < MAX_ENTRIES; i++) {
-    uint64_t word = configuration[i / 8];
+    uint64_t word = pmp_cfg_regs[i / 8];
     unsigned shift = (i % 8) * 8u;
     uint8_t raw = static_cast<uint8_t>((word >> shift) & 0xffu);
     raw = static_cast<uint8_t>(raw & 0x9fu);
@@ -141,7 +141,7 @@ PMP::PMP(const uint64_t *configuration, const uint64_t *addr) {
     if (granule != 0 && match == PMPMatch::NA4) {
       match = PMPMatch::OFF;
     }
-    uint64_t pmp_address = (addr[i] & ADDRESS_MASK);
+    uint64_t pmp_address = (pmp_addr_regs[i] & ADDRESS_MASK);
     if (granule != 0 && (match == PMPMatch::OFF || match == PMPMatch::TOR)) {
       pmp_address &= ~((uint64_t{1} << granule) - 1);
     }
@@ -237,29 +237,29 @@ MMUResponse MMU::translate(const MMURequest &request) const {
   require_privilege(request.mpp, &mpp);
   AccessType kind;
   require_access(request.kind, &kind);
-  uint64_t configuration[2] = {request.pmp_config0, request.pmp_config2};
+  uint64_t pmp_cfg_regs[2] = {request.pmpcfg0, request.pmpcfg2};
   AccessContext access{privilege,
                        mpp,
                        require_bit(request.mprv, "mprv"),
                        require_bit(request.sum, "sum"),
                        require_bit(request.mxr, "mxr"),
                        kind,
-                       SATP(request.translation_control),
-                       PMP(configuration, request.pmp_address)};
+                       SATP(request.satp),
+                       PMP(pmp_cfg_regs, request.pmp_addr_regs)};
   return translate(access, request.virtual_address);
 }
 
 bool MMU::check_pmp(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t kind,
                     uint64_t addr, unsigned length,
-                    const uint64_t configuration[2],
-                    const uint64_t pmp_address[16]) const {
+                    const uint64_t pmp_cfg_regs[2],
+                    const uint64_t pmp_addr_regs[16]) const {
   PrivilegeMode current_privilege;
   PrivilegeMode effective_mpp;
   require_privilege(privilege, &current_privilege);
   require_privilege(mpp, &effective_mpp);
   AccessType access_kind;
   require_access(kind, &access_kind);
-  PMP protection(configuration, pmp_address);
+  PMP protection(pmp_cfg_regs, pmp_addr_regs);
   PrivilegeMode effective_privilege = get_effective_privilege(
       current_privilege, effective_mpp, require_bit(mprv, "mprv"), access_kind);
   return pmp_allows_access(protection, addr, length, access_kind,
@@ -311,8 +311,8 @@ MMUResponse MMU::walk(const AccessContext &access,
                       uint64_t virtual_address) const {
   PrivilegeMode privilege = get_effective_privilege(
       access.privilege, access.mpp, access.mprv, access.kind);
-  uint64_t table = access.translation_control.get_ppn() << 12;
-  int levels = access.translation_control.get_levels();
+  uint64_t table = access.satp.get_ppn() << 12;
+  int levels = access.satp.get_levels();
 
   for (int level = levels - 1; level >= 0; level--) {
     unsigned shift = 12u + static_cast<unsigned>(level) * VPN_BITS;
@@ -385,11 +385,11 @@ MMUResponse MMU::translate(const AccessContext &access,
   PrivilegeMode privilege = get_effective_privilege(
       access.privilege, access.mpp, access.mprv, access.kind);
   if (privilege == PrivilegeMode::MACHINE ||
-      access.translation_control.get_mode() == SATPMode::BARE) {
+      access.satp.get_mode() == SATPMode::BARE) {
     return physical(virtual_address);
   }
 
-  int width = 12 + access.translation_control.get_levels() * 9;
+  int width = 12 + access.satp.get_levels() * 9;
   if (!is_canonical(virtual_address, width)) {
     return fault(1, 0);
   }
@@ -410,10 +410,10 @@ MMUResponse SoftMMU::translate(const MMURequest &request) {
 
 bool SoftMMU::check_pmp(uint8_t privilege, uint8_t mpp, uint8_t mprv,
                         uint8_t kind, uint64_t addr, unsigned length,
-                        const uint64_t configuration[2],
-                        const uint64_t pmp_address[16]) {
+                        const uint64_t pmp_cfg_regs[2],
+                        const uint64_t pmp_addr_regs[16]) {
   return translator.check_pmp(privilege, mpp, mprv, kind, addr, length,
-                              configuration, pmp_address);
+                              pmp_cfg_regs, pmp_addr_regs);
 }
 
 void register_mmu_options(OptionSet &options) {
@@ -429,15 +429,14 @@ std::unique_ptr<DPIModule> create_mmu() {
 
 extern "C" void
 mmu_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t sum, uint8_t mxr,
-        uint8_t kind, uint64_t translation_control, uint64_t virtual_address,
-        uint64_t pmp_config0, uint64_t pmp_config2, uint64_t pmp_address0,
-        uint64_t pmp_address1, uint64_t pmp_address2, uint64_t pmp_address3,
-        uint64_t pmp_address4, uint64_t pmp_address5, uint64_t pmp_address6,
-        uint64_t pmp_address7, uint64_t pmp_address8, uint64_t pmp_address9,
-        uint64_t pmp_address10, uint64_t pmp_address11, uint64_t pmp_address12,
-        uint64_t pmp_address13, uint64_t pmp_address14, uint64_t pmp_address15,
-        uint8_t *page_fault, uint8_t *access_fault,
-        uint64_t *physical_address) {
+        uint8_t kind, uint64_t satp, uint64_t virtual_address, uint64_t pmpcfg0,
+        uint64_t pmpcfg2, uint64_t pmpaddr0, uint64_t pmpaddr1,
+        uint64_t pmpaddr2, uint64_t pmpaddr3, uint64_t pmpaddr4,
+        uint64_t pmpaddr5, uint64_t pmpaddr6, uint64_t pmpaddr7,
+        uint64_t pmpaddr8, uint64_t pmpaddr9, uint64_t pmpaddr10,
+        uint64_t pmpaddr11, uint64_t pmpaddr12, uint64_t pmpaddr13,
+        uint64_t pmpaddr14, uint64_t pmpaddr15, uint8_t *page_fault,
+        uint8_t *access_fault, uint64_t *physical_address) {
   if (active_instance == nullptr) {
     std::fprintf(stderr, "mmu_req called without --mmu\n");
     std::abort();
@@ -450,25 +449,25 @@ mmu_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t sum, uint8_t mxr,
   request.mxr = mxr;
   request.kind = kind;
   request.virtual_address = virtual_address;
-  request.translation_control = translation_control;
-  request.pmp_config0 = pmp_config0;
-  request.pmp_config2 = pmp_config2;
-  request.pmp_address[0] = pmp_address0;
-  request.pmp_address[1] = pmp_address1;
-  request.pmp_address[2] = pmp_address2;
-  request.pmp_address[3] = pmp_address3;
-  request.pmp_address[4] = pmp_address4;
-  request.pmp_address[5] = pmp_address5;
-  request.pmp_address[6] = pmp_address6;
-  request.pmp_address[7] = pmp_address7;
-  request.pmp_address[8] = pmp_address8;
-  request.pmp_address[9] = pmp_address9;
-  request.pmp_address[10] = pmp_address10;
-  request.pmp_address[11] = pmp_address11;
-  request.pmp_address[12] = pmp_address12;
-  request.pmp_address[13] = pmp_address13;
-  request.pmp_address[14] = pmp_address14;
-  request.pmp_address[15] = pmp_address15;
+  request.satp = satp;
+  request.pmpcfg0 = pmpcfg0;
+  request.pmpcfg2 = pmpcfg2;
+  request.pmp_addr_regs[0] = pmpaddr0;
+  request.pmp_addr_regs[1] = pmpaddr1;
+  request.pmp_addr_regs[2] = pmpaddr2;
+  request.pmp_addr_regs[3] = pmpaddr3;
+  request.pmp_addr_regs[4] = pmpaddr4;
+  request.pmp_addr_regs[5] = pmpaddr5;
+  request.pmp_addr_regs[6] = pmpaddr6;
+  request.pmp_addr_regs[7] = pmpaddr7;
+  request.pmp_addr_regs[8] = pmpaddr8;
+  request.pmp_addr_regs[9] = pmpaddr9;
+  request.pmp_addr_regs[10] = pmpaddr10;
+  request.pmp_addr_regs[11] = pmpaddr11;
+  request.pmp_addr_regs[12] = pmpaddr12;
+  request.pmp_addr_regs[13] = pmpaddr13;
+  request.pmp_addr_regs[14] = pmpaddr14;
+  request.pmp_addr_regs[15] = pmpaddr15;
   MMUResponse result = active_instance->translate(request);
   *page_fault = result.page_fault;
   *access_fault = result.access_fault;
@@ -477,26 +476,25 @@ mmu_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t sum, uint8_t mxr,
 
 extern "C" unsigned char
 pmp_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t length,
-        uint8_t kind, uint64_t addr, uint64_t pmp_config0, uint64_t pmp_config2,
-        uint64_t pmp_address0, uint64_t pmp_address1, uint64_t pmp_address2,
-        uint64_t pmp_address3, uint64_t pmp_address4, uint64_t pmp_address5,
-        uint64_t pmp_address6, uint64_t pmp_address7, uint64_t pmp_address8,
-        uint64_t pmp_address9, uint64_t pmp_address10, uint64_t pmp_address11,
-        uint64_t pmp_address12, uint64_t pmp_address13, uint64_t pmp_address14,
-        uint64_t pmp_address15) {
+        uint8_t kind, uint64_t addr, uint64_t pmpcfg0, uint64_t pmpcfg2,
+        uint64_t pmpaddr0, uint64_t pmpaddr1, uint64_t pmpaddr2,
+        uint64_t pmpaddr3, uint64_t pmpaddr4, uint64_t pmpaddr5,
+        uint64_t pmpaddr6, uint64_t pmpaddr7, uint64_t pmpaddr8,
+        uint64_t pmpaddr9, uint64_t pmpaddr10, uint64_t pmpaddr11,
+        uint64_t pmpaddr12, uint64_t pmpaddr13, uint64_t pmpaddr14,
+        uint64_t pmpaddr15) {
   if (active_instance == nullptr) {
     std::fprintf(stderr, "pmp_req called without --mmu\n");
     std::abort();
   }
-  uint64_t configuration[2] = {pmp_config0, pmp_config2};
-  uint64_t pmp_address[16] = {
-      pmp_address0,  pmp_address1,  pmp_address2,  pmp_address3,
-      pmp_address4,  pmp_address5,  pmp_address6,  pmp_address7,
-      pmp_address8,  pmp_address9,  pmp_address10, pmp_address11,
-      pmp_address12, pmp_address13, pmp_address14, pmp_address15,
+  uint64_t pmp_cfg_regs[2] = {pmpcfg0, pmpcfg2};
+  uint64_t pmp_addr_regs[16] = {
+      pmpaddr0,  pmpaddr1,  pmpaddr2,  pmpaddr3,  pmpaddr4,  pmpaddr5,
+      pmpaddr6,  pmpaddr7,  pmpaddr8,  pmpaddr9,  pmpaddr10, pmpaddr11,
+      pmpaddr12, pmpaddr13, pmpaddr14, pmpaddr15,
   };
   return active_instance->check_pmp(privilege, mpp, mprv, kind, addr, length,
-                                    configuration, pmp_address)
+                                    pmp_cfg_regs, pmp_addr_regs)
              ? 1
              : 0;
 }
