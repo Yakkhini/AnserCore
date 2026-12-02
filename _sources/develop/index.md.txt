@@ -70,4 +70,4 @@ val lotsOfRegs = RegInit(VecInit(10, UInt(32.W)))
 
 ## C/C++ 语法风格
 
-对于 C/C++ 语言，AnserCore 项目将会使用 Clang 格式化工具的 LLVM 预设风格。
+对于 C/C++ 语言，AnserCore 项目要求遵循 [The LLVM C Library Code Style](https://libc.llvm.org/dev/code_style.html)，并使用 Clang 格式化工具的 LLVM 预设风格进行检查。
