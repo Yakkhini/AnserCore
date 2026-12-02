@@ -15,9 +15,8 @@
 
 class OptionSet;
 
-// One soft MMU for the process. Privilege, satp, and PMP change on each
-// translation, so they are arguments of translate(), not constructor state.
-// A reserved satp MODE stops. It is not a page fault.
+// Each translation request supplies the current privilege mode, satp value,
+// and PMP configuration.
 
 enum class SATPMode : unsigned char {
   kBare = 0,
@@ -58,8 +57,8 @@ struct PMPEntry {
   uint64_t addr = 0;
 };
 
-// Built from one satp CSR. MODE must be Bare, Sv39, Sv48, or Sv57.
-// Anything else stops. This class does not report a page fault.
+// Decode an RV64 satp value in Bare, Sv39, Sv48, or Sv57 mode.
+// The simulator aborts if a request supplies an unsupported satp.MODE.
 class SATP {
 public:
   SATP();
@@ -84,7 +83,8 @@ public:
                 "RISC-V PMP supports only 0, 16, or 64 entries.");
 
   PMP() = default;
-  // cfg packs 8 entries per RV64 pmpcfg word. addr is pmpaddr[0..).
+  // cfg holds pmpcfg0 and pmpcfg2, each packing eight entries.
+  // addr holds pmpaddr0 through pmpaddr15 in order.
   explicit PMP(const uint64_t *cfg, const uint64_t *addr);
   // True when [addr, addr + len) may do this access.
   bool check(uint64_t addr, unsigned len, AccessType access, Priv priv) const;
