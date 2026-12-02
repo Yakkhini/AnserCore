@@ -15,9 +15,8 @@
 
 class OptionSet;
 
-// One soft MMU for the process. Privilege, satp, and PMP change on each
-// translation, so they are arguments of translate(), not constructor state.
-// A reserved satp MODE stops. It is not a page fault.
+// Each translation request supplies the current privilege mode, satp value,
+// and PMP configuration.
 
 enum class SATPMode : unsigned char {
   BARE = 0,
@@ -58,8 +57,8 @@ struct PMPEntry {
   uint64_t addr = 0;
 };
 
-// Built from one satp CSR. MODE must be Bare, Sv39, Sv48, or Sv57.
-// Anything else stops. This class does not report a page fault.
+// Decode an RV64 satp value in Bare, Sv39, Sv48, or Sv57 mode.
+// The simulator aborts if a request supplies an unsupported satp.MODE.
 class SATP {
 public:
   SATP();
