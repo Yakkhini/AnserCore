@@ -14,40 +14,40 @@
 #include "service/service.h"
 
 class OptionSet;
-struct LightsssShare;
+struct LightSSSShare;
 
-struct LightsssConfig {
-  bool enable = false;
+struct LightSSSConfig {
+  bool enabled = false;
   uint32_t slots = 2;
   uint32_t interval = 10;
 };
 
-class LightsssService final : public SimService {
+class LightSSSService final : public SimService {
 public:
-  explicit LightsssService(LightsssConfig config);
-  ~LightsssService() override;
+  explicit LightSSSService(LightSSSConfig settings);
+  ~LightSSSService() override;
 
   const char *name() const override { return "lightsss"; }
-  bool on_posedge() override;
+  bool on_rising_edge() override;
   void finish(bool error) override;
 
 private:
   void check_config();
   bool spawn();
-  void wakeup();
+  void wake_up();
   void clear_children();
 
-  LightsssConfig config_;
-  bool is_child_;
-  bool have_forked_;
-  uint64_t interval_ms_;
-  uint64_t last_fork_ms_;
-  LightsssShare *share_;
-  std::deque<int> slots_;
+  LightSSSConfig config_values;
+  bool is_child;
+  bool has_forked;
+  uint64_t interval_milliseconds;
+  uint64_t last_fork_milliseconds;
+  LightSSSShare *share;
+  std::deque<int> children;
 };
 
 void register_lightsss_options(OptionSet &options);
 std::unique_ptr<SimService> create_lightsss();
-bool lightsss_enabled();
+bool is_lightsss_enabled();
 
 #endif

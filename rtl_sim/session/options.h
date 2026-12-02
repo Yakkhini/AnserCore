@@ -12,15 +12,15 @@
 #include <vector>
 
 enum class ParseStatus {
-  Ok,
-  Help,
-  Error,
+  OK,
+  HELP,
+  ERROR,
 };
 
 enum class ValueKind {
-  Flag,
-  Number,
-  Text,
+  FLAG,
+  NUMBER,
+  TEXT,
 };
 
 struct RegisteredOption {
@@ -41,13 +41,13 @@ public:
            char short_name = 0);
 
   ParseStatus parse(int argc, char **argv);
-  void print(const char *argv0) const;
+  void print(const char *program_name) const;
 
 private:
   bool takes_value(ValueKind kind) const;
   bool assign(const RegisteredOption &option, const char *value) const;
 
-  std::vector<RegisteredOption> items_;
+  std::vector<RegisteredOption> items;
 };
 
 #endif

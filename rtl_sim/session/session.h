@@ -15,9 +15,9 @@
 #include "service/service.h"
 
 enum class SessionState {
-  kRunning,
-  kNormal,
-  kError,
+  RUNNING,
+  NORMAL,
+  ERROR,
 };
 
 class Session {
@@ -26,13 +26,13 @@ public:
 
   void run();
   void finish();
-  SessionState state() const { return state_; }
+  SessionState state() const { return current_state; }
 
 private:
-  SessionState state_;
-  std::vector<std::unique_ptr<SimService>> services_;
-  std::vector<std::unique_ptr<DPIModule>> dpi_;
-  std::unique_ptr<Platform> platform_;
+  SessionState current_state;
+  std::vector<std::unique_ptr<SimService>> services;
+  std::vector<std::unique_ptr<DPIModule>> dpi_modules;
+  std::unique_ptr<Platform> sim_platform;
 };
 
 #endif
