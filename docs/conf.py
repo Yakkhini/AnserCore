@@ -17,7 +17,10 @@ author = 'ECOS Team'
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
 
 extensions = ['myst_parser']
-myst_enable_extensions = ["deflist"]
+myst_enable_extensions = ["deflist", "strikethrough"]
+
+# MyST renders strikethrough only in HTML, so the text must make sense without it.
+suppress_warnings = ['myst.strikethrough']
 
 templates_path = ['_templates']
 exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store']
