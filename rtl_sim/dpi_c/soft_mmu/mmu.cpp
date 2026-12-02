@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include "dpi-c/softMMU/mmu.h"
+#include "dpi_c/soft_mmu/mmu.h"
 
 #include <cstdint>
 #include <cstdio>

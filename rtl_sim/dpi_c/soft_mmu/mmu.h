@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <memory>
 
-#include "dpi-c/dpi.h"
+#include "dpi_c/dpi.h"
 
 class OptionSet;
 

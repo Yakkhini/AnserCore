@@ -10,7 +10,7 @@
 #include <memory>
 #include <vector>
 
-#include "dpi-c/dpi.h"
+#include "dpi_c/dpi.h"
 #include "platform/platform.h"
 #include "service/service.h"
 

@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <exception>
 
-#include "dpi-c/dpi.h"
+#include "dpi_c/dpi.h"
 #include "session/options.h"
 #include "session/session.h"
 
