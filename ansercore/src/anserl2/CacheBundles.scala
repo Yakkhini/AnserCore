@@ -62,28 +62,29 @@ class MetaSnapshot(p: CacheParams) extends Bundle {
 }
 
 class MSHRInfo(p: CacheParams) extends Bundle {
-  val valid         = Bool()
-  val set           = UInt(p.setBits.W)
-  val way           = UInt(p.wayBits.W)
-  val tag           = UInt(p.tagBits.W) // original request tag
-  val metaTag       = UInt(p.tagBits.W) // saved directory/victim tag
-  val meta          = new MetaEntry(p)
-  val dirHit        = Bool()
-  val blockRefill   = Bool()
-  val willFree      = Bool()
-  val aliasTask     = Bool()
-  val isPrefetch    = Bool()
-  val prefetchMerge = Bool()
-  val wCompFirst    = Bool()
-  val wVictimResp   = Bool()
-  val wReplResp     = Bool()
-  val wSnoopAckLast = Bool()
-  val retryActive   = Bool()
-  val sVictimReq    = Bool()
-  val sCmoResp      = Bool()
-  val sCmoMetaW     = Bool()
-  val replaceData   = Bool()
-  val victimToClean = Bool()
+  val valid               = Bool()
+  val set                 = UInt(p.setBits.W)
+  val way                 = UInt(p.wayBits.W)
+  val tag                 = UInt(p.tagBits.W) // original request tag
+  val metaTag             = UInt(p.tagBits.W) // saved directory/victim tag
+  val meta                = new MetaEntry(p)
+  val dirHit              = Bool()
+  val blockRefill         = Bool()
+  val willFree            = Bool()
+  val aliasTask           = Bool()
+  val isPrefetch          = Bool()
+  val prefetchMerge       = Bool()
+  val prefetchMergeClosed = Bool()
+  val wCompFirst          = Bool()
+  val wVictimResp         = Bool()
+  val wReplResp           = Bool()
+  val wSnoopAckLast       = Bool()
+  val retryActive         = Bool()
+  val sVictimReq          = Bool()
+  val sCmoResp            = Bool()
+  val sCmoMetaW           = Bool()
+  val replaceData         = Bool()
+  val victimToClean       = Bool()
 }
 
 class NestedWriteback(p: CacheParams) extends Bundle {

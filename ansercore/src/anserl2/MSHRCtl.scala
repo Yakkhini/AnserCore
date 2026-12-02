@@ -30,6 +30,7 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
     val replResp             = Input(Valid(new ReplacerResult(p)))
     val mshrTask             = Decoupled(new TaskBundle(p))
     val aMergeTask           = Input(Valid(new AMergeTask(p)))
+    val victimBlockedRefills = Option.when(p.observeReplayStalls)(Output(UInt(Widths.index(p.mshrCount + 1).W)))
     val refillWrite          = Output(Valid(new MSHRBufWrite(p)))
     val cchiSnoopTask        = Decoupled(new CCHISnoopTask(c))
     val snpResp              = Input(Valid(new CCHISnoopResp(c)))
@@ -57,6 +58,7 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
   // victim bookkeeping. None of these are progress bits.
   val dataMaskReg                = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.beatCount.W))))
   val refillDirtyReg             = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
+  val cleanUniqueDataReg         = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
   val snoopDataMaskReg           = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.beatCount.W))))
   val snoopDataIdReg             = RegInit(VecInit(Seq.fill(p.mshrCount)(0.U(p.wbbBits.W))))
   val victimPendingReg           = RegInit(VecInit(Seq.fill(p.mshrCount)(false.B)))
@@ -180,6 +182,7 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
     }
     dataMaskReg(allocPtr)                := 0.U
     refillDirtyReg(allocPtr)             := false.B
+    cleanUniqueDataReg(allocPtr)         := false.B
     snoopDataMaskReg(allocPtr)           := 0.U
     victimPendingReg(allocPtr)           := false.B
     victimCompleteReg(allocPtr)          := false.B
@@ -300,8 +303,13 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
 
   when(rxDataMatch && rxDataBeatValid) {
     val nextMask = dataMaskReg(rxId) | rxDataBeatMask
-    dataMaskReg(rxId)          := nextMask
-    refillDirtyReg(rxId)       := refillDirtyReg(rxId) || io.chiRXDAT.bits.resp(2)
+    dataMaskReg(rxId)    := nextMask
+    refillDirtyReg(rxId) := refillDirtyReg(rxId) || io.chiRXDAT.bits.resp(2)
+    val cleanUniqueBeat = io.chiRXDAT.bits.opcode === DownstreamDataOpcode.CompData &&
+      io.chiRXDAT.bits.resp === chi.CHICohStates.UC &&
+      io.chiRXDAT.bits.respErr === chi.RespErrEncodings.OK
+    cleanUniqueDataReg(rxId)   := cleanUniqueBeat &&
+      (!dataMaskReg(rxId).orR || cleanUniqueDataReg(rxId))
     when(io.chiRXDAT.bits.respErr === chi.RespErrEncodings.NDERR)(stateReg(rxId).w_replResp := true.B)
     stateReg(rxId).w_compfirst := true.B
     retryReissueReg(rxId)      := false.B
@@ -900,7 +908,7 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
   val replProbeCandidates = VecInit((0 until p.mshrCount).map { i =>
     validReg(i) && !replProbeSentReg(i) && !deniedReg(i) && !taskReg(i).fromL2pft && !mergeReg(i) &&
     (taskReg(i).opcode === InternalOpcode.ReadShared || taskReg(i).opcode === InternalOpcode.ReadUnique) &&
-    !stateReg(i).w_replResp
+    !stateReg(i).w_replResp && backoffReg(i) === 0.U
   })
   val replProbeValid      = replProbeCandidates.asUInt.orR
   val replProbeId         = PriorityEncoder(replProbeCandidates)
@@ -946,9 +954,9 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
   earlyTask.refillDirty          := refillDirtyReg(earlyId)
   earlyTask.txTarget             := (1 << TxTarget.CchiDat).U
 
-  val replayTask       = Wire(new TaskBundle(p))
+  val replayTask        = Wire(new TaskBundle(p))
   // Replay waits for all required downstream data and reverse-Snoop responses.
-  val replayCandidates = VecInit((0 until p.mshrCount).map { i =>
+  val replayEligibility = (0 until p.mshrCount).map { i =>
     val txClass          = CompactChiTransaction.classify(taskReg(i), dirReg(i))
     val replayPending    =
       Mux(txClass.isSnoop, !stateReg(i).s_snpresp, Mux(txClass.isCmo, !stateReg(i).s_cmoresp, !stateReg(i).s_refill))
@@ -966,11 +974,16 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
     // clear, then stall in MainPipe with victimComplete still false.
     val waitingForVictim = !txClass.isSnoop && !txClass.isCmo &&
       victimPendingReg(i) && stateReg(i).s_victimreq
-    validReg(i) && !victimInvalidatePendingReg(i) && !pendingWbf(i) && backoffReg(i) === 0.U &&
-    replayPending && responseReady && !waitingForVictim
-  })
-  val replayValid      = replayCandidates.asUInt.orR
-  val replayId         = PriorityEncoder(replayCandidates)
+    val otherwiseReady   = validReg(i) && !victimInvalidatePendingReg(i) && !pendingWbf(i) &&
+      backoffReg(i) === 0.U && replayPending && responseReady
+    val victimBlocked    = otherwiseReady && waitingForVictim && dataMaskReg(i).andR && !deniedReg(i)
+    (otherwiseReady && !waitingForVictim, victimBlocked)
+  }
+  val replayCandidates  = VecInit(replayEligibility.map(_._1))
+  io.victimBlockedRefills.foreach(_ := PopCount(replayEligibility.map(_._2)))
+  val replayValid       = replayCandidates.asUInt.orR
+  val replayId          = PriorityEncoder(replayCandidates)
+  val replayHasWay      = stateReg(replayId).w_replResp || dirReg(replayId).hit
   replayTask                 := taskReg(replayId)
   replayTask.mshrTask        := true.B
   replayTask.mshrId          := replayId
@@ -979,31 +992,34 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
   replayTask.meta            := dirReg(replayId).meta.asUInt.asTypeOf(new MetaSnapshot(p))
   replayTask.dirHit          := dirReg(replayId).hit
   val replayClass = CompactChiTransaction.classify(taskReg(replayId), dirReg(replayId))
-  replayTask.refill         := stateReg(replayId).w_comp && !deniedReg(replayId) &&
+  replayTask.refill            := stateReg(replayId).w_comp && !deniedReg(replayId) &&
     !replayClass.isCmo &&
     (!dirReg(replayId).hit || dataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)))
-  replayTask.refillDirty    := refillDirtyReg(replayId)
-  replayTask.earlyRefill    := false.B
-  replayTask.partialData    := false.B
-  replayTask.beatMask       := Mux(
+  replayTask.refillDirty       := refillDirtyReg(replayId)
+  replayTask.stashRefillUnique := p.writableRequesters.nonEmpty.B &&
+    taskReg(replayId).opcode === InternalOpcode.StashShared &&
+    dataMaskReg(replayId).andR && cleanUniqueDataReg(replayId)
+  replayTask.earlyRefill       := false.B
+  replayTask.partialData       := false.B
+  replayTask.beatMask          := Mux(
     earlySentReg(replayId),
     Fill(p.beatCount, 1.U(1.W)) & ~UIntToOH(taskReg(replayId).off(5), p.beatCount),
     Fill(p.beatCount, 1.U(1.W)),
   )
   // A miss can also own freshly recalled Victim bytes in its low WBB slot.
   // Keep that source after the high receive slot's mask is retired.
-  replayTask.replaceData    := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)) ||
+  replayTask.replaceData       := snoopDataMaskReg(replayId) === Fill(p.beatCount, 1.U(1.W)) ||
     victimDataReadyReg(replayId)
-  replayTask.writeBackId    := Mux(
+  replayTask.writeBackId       := Mux(
     victimDataReadyReg(replayId) &&
       snoopDataMaskReg(replayId) =/= Fill(p.beatCount, 1.U(1.W)),
     replayId,
     snoopDataIdReg(replayId),
   )
-  replayTask.victimComplete := victimCompleteReg(replayId)
-  replayTask.denied         := deniedReg(replayId)
-  replayTask.corrupt        := corruptReg(replayId)
-  replayTask.wayMask        := retryWaysReg(replayId)
+  replayTask.victimComplete    := victimCompleteReg(replayId)
+  replayTask.denied            := deniedReg(replayId)
+  replayTask.corrupt           := corruptReg(replayId)
+  replayTask.wayMask           := retryWaysReg(replayId)
   val metaCandidates = VecInit((0 until p.mshrCount).map(i => validReg(i) && !stateReg(i).s_cmometaw))
   val metaValid      = metaCandidates.asUInt.orR
   val metaId         = PriorityEncoder(metaCandidates)
@@ -1033,7 +1049,15 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
         Mux(
           victimInvalidateValid,
           victimInvalidateTask,
-          Mux(replProbeValid, replProbeTask, Mux(earlyValid, earlyTask, Mux(replayValid, replayTask, metaTask))),
+          Mux(
+            earlyValid,
+            earlyTask,
+            Mux(
+              replayValid && (replayHasWay || !replProbeValid),
+              replayTask,
+              Mux(replProbeValid, replProbeTask, metaTask),
+            ),
+          ),
         ),
       ),
     ),
@@ -1149,33 +1173,36 @@ class MSHRCtl(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
   }
 
   for (i <- 0 until p.mshrCount) {
-    io.msInfo(i).valid              := validReg(i)
-    io.msInfo(i).bits.valid         := validReg(i)
-    io.msInfo(i).bits.set           := taskReg(i).set
-    io.msInfo(i).bits.way           := dirReg(i).way
-    io.msInfo(i).bits.tag           := taskReg(i).tag
-    io.msInfo(i).bits.metaTag       := dirReg(i).tag
-    io.msInfo(i).bits.meta          := dirReg(i).meta
-    io.msInfo(i).bits.dirHit        := dirReg(i).hit
-    io.msInfo(i).bits.blockRefill   := !dirReg(i).hit && stateReg(i).w_replResp
-    io.msInfo(i).bits.willFree      := retireNow(i)
-    io.msInfo(i).bits.aliasTask     := aliasMismatchReg(i)
-    io.msInfo(i).bits.isPrefetch    := taskReg(i).fromL2pft
-    io.msInfo(i).bits.prefetchMerge := mergeReg(i)
-    io.msInfo(i).bits.wCompFirst    := stateReg(i).w_compfirst
-    io.msInfo(i).bits.wVictimResp   := stateReg(i).w_victimresp
-    io.msInfo(i).bits.wReplResp     := stateReg(i).w_replResp
-    io.msInfo(i).bits.wSnoopAckLast := Mux(
+    io.msInfo(i).valid                    := validReg(i)
+    io.msInfo(i).bits.valid               := validReg(i)
+    io.msInfo(i).bits.set                 := taskReg(i).set
+    io.msInfo(i).bits.way                 := dirReg(i).way
+    io.msInfo(i).bits.tag                 := taskReg(i).tag
+    io.msInfo(i).bits.metaTag             := dirReg(i).tag
+    io.msInfo(i).bits.meta                := dirReg(i).meta
+    io.msInfo(i).bits.dirHit              := dirReg(i).hit
+    io.msInfo(i).bits.blockRefill         := !dirReg(i).hit && stateReg(i).w_replResp
+    io.msInfo(i).bits.willFree            := retireNow(i)
+    io.msInfo(i).bits.aliasTask           := aliasMismatchReg(i)
+    io.msInfo(i).bits.isPrefetch          := taskReg(i).fromL2pft
+    io.msInfo(i).bits.prefetchMerge       := mergeReg(i)
+    // A complete prefetch may have handed its task to the replay queue.
+    io.msInfo(i).bits.prefetchMergeClosed := stateReg(i).w_complast || stateReg(i).s_refill ||
+      deniedReg(i) || corruptReg(i)
+    io.msInfo(i).bits.wCompFirst          := stateReg(i).w_compfirst
+    io.msInfo(i).bits.wVictimResp         := stateReg(i).w_victimresp
+    io.msInfo(i).bits.wReplResp           := stateReg(i).w_replResp
+    io.msInfo(i).bits.wSnoopAckLast       := Mux(
       taskReg(i).channel === TaskChannel.Snp,
       stateReg(i).w_psnoopacklast,
       stateReg(i).w_rsnoopacklast,
     )
-    io.msInfo(i).bits.retryActive   := retryPendingReg(i) || reissueArmedReg(i) || retryReissueReg(i)
-    io.msInfo(i).bits.sVictimReq    := stateReg(i).s_victimreq
-    io.msInfo(i).bits.sCmoResp      := stateReg(i).s_cmoresp
-    io.msInfo(i).bits.sCmoMetaW     := stateReg(i).s_cmometaw
-    io.msInfo(i).bits.replaceData   := victimPendingReg(i) && victimDataReadyReg(i)
-    io.msInfo(i).bits.victimToClean := taskReg(i).opcode === InternalOpcode.CleanShared
+    io.msInfo(i).bits.retryActive         := retryPendingReg(i) || reissueArmedReg(i) || retryReissueReg(i)
+    io.msInfo(i).bits.sVictimReq          := stateReg(i).s_victimreq
+    io.msInfo(i).bits.sCmoResp            := stateReg(i).s_cmoresp
+    io.msInfo(i).bits.sCmoMetaW           := stateReg(i).s_cmometaw
+    io.msInfo(i).bits.replaceData         := victimPendingReg(i) && victimDataReadyReg(i)
+    io.msInfo(i).bits.victimToClean       := taskReg(i).opcode === InternalOpcode.CleanShared
   }
 
   // Independent channel errors are accumulated before allocation/retirement priority.

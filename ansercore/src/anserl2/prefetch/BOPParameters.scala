@@ -13,17 +13,20 @@ import chisel3.util.log2Ceil
   * prefetch scheduling are outside this bundle.
   */
 case class BOPParameters(
-  virtualTrain:   Boolean  = true,
-  rrTableEntries: Int      = 256,
-  rrTagBits:      Int      = 12,
-  scoreBits:      Int      = 5,
-  roundMax:       Int      = 50,
-  badScore:       Int      = 2,
-  dQEntries:      Int      = 16,
-  dQLatency:      Int      = 300,
-  dQMaxLatency:   Int      = 1024,
-  offsetList:     Seq[Int] = BOPParameters.offsets,
+  virtualTrain:             Boolean  = true,
+  rrTableEntries:           Int      = 256,
+  rrTagBits:                Int      = 12,
+  scoreBits:                Int      = 5,
+  roundMax:                 Int      = 50,
+  badScore:                 Int      = 2,
+  dQEntries:                Int      = 16,
+  dQLatency:                Int      = 300,
+  dQMaxLatency:             Int      = 1024,
+  offsetList:               Seq[Int] = BOPParameters.offsets,
+  issueConfidenceGate:      Boolean  = false,
+  issueConfidenceThreshold: Int      = 14,
 ) {
+  require(issueConfidenceThreshold > 0 && issueConfidenceThreshold <= 15)
   require(rrTableEntries >= 2 && (rrTableEntries & (rrTableEntries - 1)) == 0)
   require(rrTagBits > 0 && scoreBits > 0 && scoreBits <= 16 && roundMax > 0)
   require(badScore >= 0 && badScore <= (1 << scoreBits) - 1)

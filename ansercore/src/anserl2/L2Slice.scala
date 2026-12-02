@@ -16,10 +16,11 @@ import chisel3.util._
 /** Slice ingress shell. It wires the implemented protocol ingress, request buffering, entrance arbitration, directory
   * lookup, and MSHR broadcasts. MainPipe and transaction completion are intentionally separate stages.
   */
-class L2Slice(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module {
+class L2Slice(c: CompactCHIParams, d: ChiParams, p: CacheParams, trackVirtualAddress: Boolean = false) extends Module {
   val io = IO(new Bundle {
     val req                  = Flipped(Decoupled(new CompactCHIReqFlit(c, p.wayBits)))
     val vaddr                = Input(UInt(ProtocolWidths.vaddr.W))
+    val vaddrValid           = Option.when(trackVirtualAddress)(Input(Bool()))
     val prefetchTask         = Flipped(Decoupled(new PrefetchReq(p)))
     val evt                  = Flipped(Decoupled(new CompactCHIEvtFlit(c, p.wayBits)))
     val sliceId              = Input(UInt(p.sliceBits.W))
@@ -47,6 +48,7 @@ class L2Slice(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
     val prefetchResp         = Decoupled(new prefetch.PrefetchResponse(p))
     val prefetchTrainDropped = Output(Bool())
     val resources            = Output(new ResourceStatus(p))
+    val replayStalls         = Option.when(p.observeReplayStalls)(Output(new ReplayStalls(p)))
     val directorySet         = Input(UInt(Widths.index(p.sets).W))
     val directoryWay         = Input(UInt(p.wayBits.W))
     val directoryEntry       = Output(new DirectoryEntryObservation(p))
@@ -54,7 +56,7 @@ class L2Slice(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
     val dataStorageError     = Output(Bool())
   })
 
-  val rxreq      = Module(new CCHIRXREQ(c, p))
+  val rxreq      = Module(new CCHIRXREQ(c, p, trackVirtualAddress))
   val rxevt      = Module(new CCHIRXEVT(c, p))
   val reqBuffer  = Module(new RequestBuffer(p))
   val requestArb = Module(new RequestArb(p))
@@ -113,6 +115,7 @@ class L2Slice(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
 
   rxreq.io.req          <> io.req
   rxreq.io.vaddr        := io.vaddr
+  rxreq.io.vaddrValid.foreach(_ := io.vaddrValid.get)
   rxreq.io.prefetchTask <> io.prefetchTask
   reqBuffer.io.in       <> rxreq.io.task
 
@@ -473,6 +476,10 @@ class L2Slice(c: CompactCHIParams, d: ChiParams, p: CacheParams) extends Module 
 
   // Read-only ownership layers. Retired Refill/WBB array contents are not
   // resources: MSHR/WBF/Snoop contexts own those entries until consumption.
+  io.replayStalls.foreach { stalls =>
+    stalls.snapshotReplayDirectoryWait := requestArb.io.snapshotReplayDirectoryWait.get
+    stalls.victimBlockedRefills        := mshrCtl.io.victimBlockedRefills.get
+  }
   io.resources             := 0.U.asTypeOf(new ResourceStatus(p))
   io.resources.ready       := io.resetFinish
   io.resources.mshrs       := mshrCtl.io.count

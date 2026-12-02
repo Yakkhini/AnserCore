@@ -167,7 +167,7 @@ class Directory(p: CacheParams) extends Module {
   // Keep ReadOnce's existing non-persistent qualification outside promotion.
   val reqType    = ReplacementRequest(origin_s3(chosenWay), evtHit, isPrefetch, request_s3.refill)
   dueling.io.set        := request_s3.set
-  dueling.io.refillMiss := resultValid && request_s3.refill && freshReplacement_s3 && !response_s3.hit
+  dueling.io.refillMiss := updateRefill && !response_s3.hit
   val nextRrpv =
     DRRIP.next(rrpv_s3, chosenWay, response_s3.hit, chosenMeta.state === CacheState.I, dueling.io.bimodal, reqType)
   replacerArray.io.write.valid     := scanning || replacerWen

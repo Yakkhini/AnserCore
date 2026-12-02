@@ -40,3 +40,9 @@ class ResourceStatus(p: CacheParams, slices: Int = 1) extends Bundle {
     credits,
   ).map(_.orR).reduce(_ || _)
 }
+
+/** Per-cycle replay observations from one slice. */
+class ReplayStalls(p: CacheParams) extends Bundle {
+  val snapshotReplayDirectoryWait = Bool()
+  val victimBlockedRefills        = UInt(Widths.index(p.mshrCount + 1).W)
+}

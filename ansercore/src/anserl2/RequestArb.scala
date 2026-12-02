@@ -26,20 +26,21 @@ class RequestArb(p: CacheParams) extends Module {
     val writeBackBufRead_s2 = Valid(new WBBRead(p))
     val s1Entrance          = Valid(new PipeEntranceStatus(p))
 
-    val fromMSHRCtl      = Input(new BlockInfo)
-    val fromMainPipe     = Input(new BlockInfo)
-    val fromUpTXRSP      = Input(Bool())
-    val fromUpTXDAT      = Input(Bool())
-    val fromDownTXREQ    = Input(Bool())
-    val fromDownTXRSP    = Input(Bool())
-    val fromDownTXDAT    = Input(Bool())
-    val fromDownDCT      = Input(Bool())
-    val replayTxBlock    = Input(UInt(TxTarget.width.W))
-    val fromUpResp       = Input(Bool())
-    val fromPrefetchResp = Input(Bool())
-    val replayStatus     = Output(Valid(new TaskBundle(p)))
-    val pending_s2       = Output(Valid(new TaskBundle(p)))
-    val msInfo           = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
+    val fromMSHRCtl                 = Input(new BlockInfo)
+    val fromMainPipe                = Input(new BlockInfo)
+    val fromUpTXRSP                 = Input(Bool())
+    val fromUpTXDAT                 = Input(Bool())
+    val fromDownTXREQ               = Input(Bool())
+    val fromDownTXRSP               = Input(Bool())
+    val fromDownTXDAT               = Input(Bool())
+    val fromDownDCT                 = Input(Bool())
+    val replayTxBlock               = Input(UInt(TxTarget.width.W))
+    val fromUpResp                  = Input(Bool())
+    val fromPrefetchResp            = Input(Bool())
+    val replayStatus                = Output(Valid(new TaskBundle(p)))
+    val snapshotReplayDirectoryWait = Option.when(p.observeReplayStalls)(Output(Bool()))
+    val pending_s2                  = Output(Valid(new TaskBundle(p)))
+    val msInfo                      = Input(Vec(p.mshrCount, Valid(new MSHRInfo(p))))
 
     val status_s1     = Output(new PipeEntranceStatus(p))
     val statusVec     = Output(Vec(2, Valid(new PipeStatus(p))))
@@ -67,7 +68,8 @@ class RequestArb(p: CacheParams) extends Module {
   val taskPipe_valid = RegInit(false.B)
 
   val dsMcp2Stall                                                = RegInit(false.B)
-  val baseReady                                                  = resetFinish && io.dirRead_s1.ready && !dsMcp2Stall
+  val earlyRefillBypass                                          = replayValid && replayTask.earlyRefill && replayTask.useMetaSnapshot
+  val baseReady                                                  = resetFinish && (io.dirRead_s1.ready || earlyRefillBypass) && !dsMcp2Stall
   def txBlocked(task: TaskBundle, replay: Boolean = false): Bool = {
     val contexts     = io.fromUpResp && InternalOpcode.needsCompAck(task.opcode) &&
       (task.txTarget(TxTarget.CchiRsp) || task.txTarget(TxTarget.CchiDat))
@@ -132,6 +134,10 @@ class RequestArb(p: CacheParams) extends Module {
   }
   val entranceReady = baseReady && (replaySelected || !txBlocked(selectedTask))
   val selectedFire  = entranceReady && selectedValid && !mshrFire
+  io.snapshotReplayDirectoryWait.foreach(
+    _ := resetFinish && replaySelected && replayTask.useMetaSnapshot &&
+      !dsMcp2Stall && !mshrFire && !earlyRefillBypass && !io.dirRead_s1.ready
+  )
   val lightPrefetch = !selectedTask.mshrTask && selectedTask.channel === TaskChannel.Req &&
     (selectedTask.fromL2pft || InternalOpcode.isStash(selectedTask.opcode))
   dsMcp2Stall := selectedFire && !lightPrefetch
@@ -142,7 +148,7 @@ class RequestArb(p: CacheParams) extends Module {
   io.snpTask.ready  := selectedFire && !mshrFire && snpSelected
   io.reqTask.ready  := selectedFire && !mshrFire && reqSelected
 
-  io.dirRead_s1.valid               := selectedFire
+  io.dirRead_s1.valid               := selectedFire && !earlyRefillBypass
   io.dirRead_s1.bits.tag            := selectedTask.tag
   io.dirRead_s1.bits.set            := selectedTask.set
   io.dirRead_s1.bits.wayMask        := Mux(selectedTask.wayMask.orR, selectedTask.wayMask, Fill(p.ways, 1.U(1.W)))
