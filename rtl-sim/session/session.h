@@ -10,6 +10,7 @@
 #include <memory>
 #include <vector>
 
+#include "dpi-c/dpi.h"
 #include "platform/platform.h"
 #include "service/service.h"
 
@@ -30,6 +31,7 @@ public:
 private:
   SessionState state_;
   std::vector<std::unique_ptr<SimService>> services_;
+  std::vector<std::unique_ptr<DPIModule>> dpi_;
   std::unique_ptr<Platform> platform_;
 };
 

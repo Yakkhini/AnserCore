@@ -1,0 +1,41 @@
+/*
+ * SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+ *
+ * SPDX-License-Identifier: MulanPSL-2.0
+ */
+
+#include "dpi-c/dpi.h"
+
+#include <utility>
+
+#include "dpi-c/softMMU/mmu.h"
+
+namespace {
+
+struct DPIEntry {
+  void (*register_options)(OptionSet &);
+  std::unique_ptr<DPIModule> (*create)();
+};
+
+const DPIEntry kModules[] = {
+    {register_mmu_options, create_mmu},
+};
+
+} // namespace
+
+void register_dpi_options(OptionSet &options) {
+  for (const DPIEntry &module : kModules) {
+    module.register_options(options);
+  }
+}
+
+std::vector<std::unique_ptr<DPIModule>> create_dpi() {
+  std::vector<std::unique_ptr<DPIModule>> modules;
+  for (const DPIEntry &module : kModules) {
+    std::unique_ptr<DPIModule> created = module.create();
+    if (created) {
+      modules.push_back(std::move(created));
+    }
+  }
+  return modules;
+}
