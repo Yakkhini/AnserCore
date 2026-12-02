@@ -7,8 +7,8 @@ set dotenv-load
 export PRJ_ROOT := justfile_directory()
 export NIX_BUILD_CORES := num_cpus()
 BUILD_DIR := "$PRJ_ROOT/out"
-INC_DIR := "$PRJ_ROOT/rtl_sim/include"
-CONFIG_DIR := "$PRJ_ROOT/rtl_sim/config"
+INC_DIR := "$PRJ_ROOT/rtl-sim/include"
+CONFIG_DIR := "$PRJ_ROOT/rtl-sim/config"
 NPC_NAME := "AnserCore"
 
 # GCC is the default. The Clang set is:
@@ -71,12 +71,12 @@ _compile target: sv
     mkdir -p {{ BUILD_DIR }}/bin
     vsrc=(${(f)"$(find {{ BUILD_DIR }}/verilog -name '*.sv')"})
     csrc_dirs=(
-        $PRJ_ROOT/rtl_sim/platform
-        $PRJ_ROOT/rtl_sim/service
-        $PRJ_ROOT/rtl_sim/session
-        $PRJ_ROOT/rtl_sim/dpi_c
+        $PRJ_ROOT/rtl-sim/platform
+        $PRJ_ROOT/rtl-sim/service
+        $PRJ_ROOT/rtl-sim/session
+        $PRJ_ROOT/rtl-sim/dpi_c
     )
-    csrc=($PRJ_ROOT/rtl_sim/main.cpp)
+    csrc=($PRJ_ROOT/rtl-sim/main.cpp)
     found=$(find $csrc_dirs \( -name '*.cc' -o -name '*.cpp' -o -name '*.c' \))
     if [[ -n $found ]]; then
         csrc+=(${(f)found})
@@ -104,7 +104,7 @@ _compile target: sv
         -o ansercore
     )
     include_dirs=(
-        $PRJ_ROOT/rtl_sim
+        $PRJ_ROOT/rtl-sim
         {{ BUILD_DIR }}/verilator
         {{ INC_DIR }}
         {{ CONFIG_DIR }}
