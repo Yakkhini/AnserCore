@@ -55,45 +55,46 @@ class UpstreamRespCtl(c: CompactCHIParams, p: CacheParams) extends Module {
   val chooseDat      = Mux(heldChoice, !heldRsp, !chooseRsp && io.datIn.valid)
   val chooseNeedsAck =
     Mux(chooseRsp, needsAck(io.rspIn.bits.opcode), Mux(chooseDat, needsAck(io.datIn.bits.task.opcode), false.B))
-  val partialReuse   = chooseDat && io.datIn.bits.task.mshrTask && !io.datIn.bits.task.partialData &&
+  val datNeedsAck    = needsAck(io.datIn.bits.task.opcode)
+  val datReusesDbid  = io.datIn.bits.task.mshrTask && !io.datIn.bits.task.partialData &&
     partialValidReg(io.datIn.bits.task.mshrId)
+  val partialReuse   = chooseDat && datReusesDbid
+  // The selected channel owns the allocation port. Data with an existing or
+  // unnecessary DBID can use the independent data output while RSP is selected.
+  val bypassDat      = chooseRsp && io.datIn.valid && (!datNeedsAck || datReusesDbid)
   val canAccept      = !chooseNeedsAck || hasFree || partialReuse
   io.block     := !hasFree && !partialReuse
   io.freeCount := PopCount(freeMask)
   val selectedDbid = Mux(partialReuse, partialDbidReg(io.datIn.bits.task.mshrId), Mux(heldChoice, heldDbid, allocId))
-  when((io.rspOut.valid && !io.rspOut.ready) || (io.datOut.valid && !io.datOut.ready)) {
+  val selectedFire = io.rspIn.fire || (chooseDat && io.datIn.fire)
+  when((io.rspOut.valid && !io.rspOut.ready) || (chooseDat && io.datOut.valid && !io.datOut.ready)) {
     heldChoice := true.B
     heldRsp    := chooseRsp
     heldDbid   := selectedDbid
   }
-  when(io.rspIn.fire || io.datIn.fire) {
+  when(selectedFire) {
     heldChoice := false.B
   }
 
-  io.rspIn.ready  := chooseRsp && canAccept && io.rspOut.ready
-  io.datIn.ready  := chooseDat && canAccept && io.datOut.ready
-  io.rspOut.valid := chooseRsp && canAccept
-  io.datOut.valid := chooseDat && canAccept
-  io.rspOut.bits  := io.rspIn.bits
-  io.datOut.bits  := io.datIn.bits
-  val preserveIncomingDbid = io.rspIn.bits.opcode === InternalOpcode.WriteBackFull
-  when(chooseNeedsAck) {
-    when(chooseRsp) {
-      io.rspOut.bits.dbID := selectedDbid
-    }.otherwise {
-      io.datOut.bits.task.dbID := selectedDbid
-    }
-  }.elsewhen(preserveIncomingDbid) {
-    // WriteBackCtl owns the WBF DBID. Keep it visible to the requester so
-    // subsequent CopyBackWrData can select the reserved WBB entry.
-    io.rspOut.bits.dbID      := io.rspIn.bits.dbID
-    io.datOut.bits.task.dbID := io.datIn.bits.task.dbID
-  }.otherwise {
-    io.rspOut.bits.dbID      := 0.U
-    io.datOut.bits.task.dbID := 0.U
-  }
+  io.rspIn.ready           := chooseRsp && canAccept && io.rspOut.ready
+  io.datIn.ready           := ((chooseDat && canAccept) || bypassDat) && io.datOut.ready
+  io.rspOut.valid          := chooseRsp && canAccept
+  io.datOut.valid          := (chooseDat && canAccept) || bypassDat
+  io.rspOut.bits           := io.rspIn.bits
+  io.datOut.bits           := io.datIn.bits
+  // WriteBackCtl owns the DBID for CopyBackWrData.
+  io.rspOut.bits.dbID      := Mux(
+    needsAck(io.rspIn.bits.opcode),
+    selectedDbid,
+    Mux(io.rspIn.bits.opcode === InternalOpcode.WriteBackFull, io.rspIn.bits.dbID, 0.U),
+  )
+  io.datOut.bits.task.dbID := Mux(
+    datNeedsAck,
+    Mux(datReusesDbid, partialDbidReg(io.datIn.bits.task.mshrId), selectedDbid),
+    0.U,
+  )
 
-  val allocFire = (io.rspIn.fire || io.datIn.fire) && chooseNeedsAck && !partialReuse
+  val allocFire = selectedFire && chooseNeedsAck && !partialReuse
   val allocSrc  = Mux(chooseRsp, io.rspIn.bits.srcID, io.datIn.bits.task.srcID)
   val allocTxn  = Mux(chooseRsp, io.rspIn.bits.txnID, io.datIn.bits.task.txnID)
   when(retireValid) {
@@ -115,7 +116,7 @@ class UpstreamRespCtl(c: CompactCHIParams, p: CacheParams) extends Module {
       partialValidReg(io.datIn.bits.task.mshrId) := true.B
     }
   }
-  when(io.datIn.fire && partialReuse) {
+  when(io.datIn.fire && datReusesDbid) {
     partialValidReg(io.datIn.bits.task.mshrId) := false.B
   }
 

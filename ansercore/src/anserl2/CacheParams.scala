@@ -10,30 +10,37 @@ import chisel3._
 import chisel3.util.{log2Ceil, Cat}
 
 final case class CacheParams(
-  capacityBytes:     Int            = 1024 * 1024,
-  ways:              Int            = 8,
-  lineBytes:         Int            = 64,
-  beatBytes:         Int            = 32,
+  capacityBytes:       Int            = 1024 * 1024,
+  ways:                Int            = 8,
+  lineBytes:           Int            = 64,
+  beatBytes:           Int            = 32,
   // MSHR-owned refill/Victim data and downstream TXREQ capacity per Slice.
-  mshrCount:         Int            = 16,
+  mshrCount:           Int            = 16,
   // Compact CHI WBF/Snoop receive reservations; kept separate from MSHR slots.
-  wbbReserved:       Int            = 8,
-  mmioBridgeSize:    Int            = 16,
-  addrBits:          Int            = 48,
+  wbbReserved:         Int            = 8,
+  mmioBridgeSize:      Int            = 16,
+  addrBits:            Int            = 48,
   // Compact CHI TagAlias_Width. Zero is legal and makes every alias match.
-  aliasBits:         Int            = 1,
+  aliasBits:           Int            = 1,
   // Elaborate the combinational Directory/DataStorage observation views used
   // by the unit tests. Production elaboration keeps them zero so the large
   // arrays stay pure SRAM structures without an asynchronous read path.
-  debugObservation:  Boolean        = false,
+  debugObservation:    Boolean        = false,
   // Production elaboration enables ICGs; RTL simulators default to plain clocks.
-  storageClockGated: Boolean        = false,
+  storageClockGated:   Boolean        = false,
   // CoupledL2 L2Param compatibility: storage ECC/DFT/MBIST are deliberately off.
-  tagECC:            Option[String] = None,
-  dataECC:           Option[String] = None,
-  hasMbist:          Boolean        = false,
-  hasSramCtl:        Boolean        = false,
+  tagECC:              Option[String] = None,
+  dataECC:             Option[String] = None,
+  hasMbist:            Boolean        = false,
+  hasSramCtl:          Boolean        = false,
+  // Only explicitly configured Type 1 requesters may receive Unique on ReadShared.
+  writableRequesters:  Set[Int]       = Set.empty,
+  observeReplayStalls: Boolean        = false,
 ) {
+  require(
+    writableRequesters.forall(id => id >= 0 && id < (1 << ProtocolWidths.nodeId)),
+    "writable requester ID must fit UpstreamNodeID",
+  )
   require(tagECC.isEmpty && dataECC.isEmpty, "storage ECC is disabled in AnserL2")
   require(!hasMbist && !hasSramCtl, "DFT/MBIST are disabled in AnserL2")
   val sliceCount: Int     = 4

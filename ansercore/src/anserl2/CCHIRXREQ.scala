@@ -13,7 +13,7 @@ import chisel3._
 import chisel3.util._
 
 /** Converts Compact CHI RXREQ and local prefetch requests into TaskBundle. */
-class CCHIRXREQ(c: CompactCHIParams, p: CacheParams) extends Module {
+class CCHIRXREQ(c: CompactCHIParams, p: CacheParams, trackVirtualAddress: Boolean = false) extends Module {
   require(c.addrBits == p.addrBits, "Compact CHI and cache address widths must match")
   require(
     c.upstreamNodeIdBits <= ProtocolWidths.nodeId,
@@ -24,6 +24,7 @@ class CCHIRXREQ(c: CompactCHIParams, p: CacheParams) extends Module {
   val io = IO(new Bundle {
     val req          = Flipped(Decoupled(new CompactCHIReqFlit(c, p.wayBits)))
     val vaddr        = Input(UInt(ProtocolWidths.vaddr.W))
+    val vaddrValid   = Option.when(trackVirtualAddress)(Input(Bool()))
     val prefetchTask = Flipped(Decoupled(new PrefetchReq(p)))
     val task         = Decoupled(new TaskBundle(p))
     val held         = Output(Bool())
@@ -47,6 +48,7 @@ class CCHIRXREQ(c: CompactCHIParams, p: CacheParams) extends Module {
   // TagAlias_Width may be zero; the internal field then reserves one zero bit.
   if (p.aliasBits == 0) reqTask.alias := 0.U else reqTask.alias := io.req.bits.tagAlias
   reqTask.vaddr                       := io.vaddr
+  reqTask.vaddrValid                  := io.vaddrValid.getOrElse(false.B)
   // WayValid/Way are reserved for future Way persistence. Replacement is
   // currently owned entirely by the L2's DRRIP policy.
   reqTask.wayMask                     := Fill(p.ways, 1.U(1.W))

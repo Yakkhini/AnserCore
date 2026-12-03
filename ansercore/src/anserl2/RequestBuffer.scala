@@ -46,8 +46,7 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
       info.bits.set === io.in.bits.set && info.bits.tag === io.in.bits.tag
     mergeCandidates(i)     := sameAddress(i) && info.bits.isPrefetch &&
       !info.bits.retryActive && !info.bits.blockRefill && !info.bits.prefetchMerge &&
-      (io.in.bits.opcode === InternalOpcode.ReadShared) &&
-      !info.bits.wCompFirst
+      io.in.bits.opcode === InternalOpcode.ReadShared && !info.bits.prefetchMergeClosed
     duplicateCandidates(i) := sameAddress(i) && info.bits.isPrefetch && io.in.bits.fromL2pft && !io.in.bits.pftResp
   }
 
@@ -74,16 +73,14 @@ class RequestBuffer(p: CacheParams, entries: Int = 4) extends Module {
   val full = entriesReg.map(_.valid).reduce(_ && _)
   io.empty     := !chosenValid && !entriesReg.map(_.valid).reduce(_ || _)
   io.occupancy := PopCount(entriesReg.map(_.valid)) // chosenTask is a copy of its occupied entry.
-  val freeMask     = VecInit(entriesReg.map(entry => !entry.valid)).asUInt
-  val hasFreeEntry = freeMask.orR
-  val canFlow      = io.in.valid && !chosenValid && !full && !addressConflict && !mergeHit && !duplicateHit &&
+  val freeMask = VecInit(entriesReg.map(entry => !entry.valid)).asUInt
+  val canFlow  = io.in.valid && !chosenValid && !full && !addressConflict && !mergeHit && !duplicateHit &&
     !blockedByPipe && !noFreeWay
-  val doFlow       = canFlow && io.out.ready
+  val doFlow   = canFlow && io.out.ready
 
   io.out.valid := chosenValid || canFlow
   io.out.bits  := Mux(chosenValid, chosenTask, io.in.bits)
-  io.in.ready  := !retryOwnerConflict && (mergeHit || duplicateHit ||
-    (!chosenValid && !full))
+  io.in.ready  := !retryOwnerConflict && (mergeHit || duplicateHit || !full)
 
   val inFire             = io.in.valid && io.in.ready
   val enqueue            = inFire && !doFlow && !mergeHit && !duplicateHit
