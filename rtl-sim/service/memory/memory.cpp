@@ -22,40 +22,43 @@
 
 namespace {
 
-MemoryConfig config;
-MemoryService *current = nullptr;
+MemoryConfig settings;
+MemoryService *active_instance = nullptr;
 
 } // namespace
 
-MemoryService *current_memory() { return current; }
+MemoryService *current_memory() { return active_instance; }
 
-MemoryService::MemoryService(MemoryConfig parsed) : config_(std::move(parsed)) {
+MemoryService::MemoryService(MemoryConfig parsed)
+    : config_values(std::move(parsed)) {
   check_config();
   uint64_t ram_bytes = 0;
   if (!parse_ram_size(&ram_bytes)) {
-    throw std::runtime_error("invalid --ram-size " + config_.ram_size);
+    throw std::runtime_error("invalid --ram-size " + config_values.ram_size);
   }
-  words_.assign(static_cast<size_t>(ram_bytes / 8), 0);
+  words.assign(static_cast<size_t>(ram_bytes / 8), 0);
   if (!load_image()) {
-    throw std::runtime_error("failed to load image " + config_.image);
+    throw std::runtime_error("failed to load image " +
+                             config_values.image_path);
   }
 #ifdef EMU_DRAMSIM3
-  dram_ = create_dram(config_.ini, config_.outdir);
+  dram = create_dram(config_values.ini_path, config_values.output_dir);
 #else
-  dram_ = create_dram();
+  dram = create_dram();
 #endif
-  current = this;
+  active_instance = this;
 }
 
 void MemoryService::check_config() {
-  if (config_.image.empty()) {
+  if (config_values.image_path.empty()) {
     throw std::runtime_error("missing --image");
   }
   struct stat image_stat;
-  if (stat(config_.image.c_str(), &image_stat) != 0) {
-    throw std::runtime_error("image path does not exist " + config_.image);
+  if (stat(config_values.image_path.c_str(), &image_stat) != 0) {
+    throw std::runtime_error("image path does not exist " +
+                             config_values.image_path);
   }
-  if (config_.ram_size.empty() || config_.ram_size[0] == '-') {
+  if (config_values.ram_size.empty() || config_values.ram_size[0] == '-') {
     throw std::runtime_error("invalid --ram-size");
   }
 }
@@ -63,8 +66,9 @@ void MemoryService::check_config() {
 bool MemoryService::parse_ram_size(uint64_t *bytes) {
   errno = 0;
   char *end = nullptr;
-  unsigned long long value = std::strtoull(config_.ram_size.c_str(), &end, 10);
-  if (errno != 0 || end == config_.ram_size.c_str() || value == 0) {
+  unsigned long long value =
+      std::strtoull(config_values.ram_size.c_str(), &end, 10);
+  if (errno != 0 || end == config_values.ram_size.c_str() || value == 0) {
     return false;
   }
   uint64_t scale = 1;
@@ -92,7 +96,7 @@ bool MemoryService::parse_ram_size(uint64_t *bytes) {
 }
 
 bool MemoryService::load_image() {
-  FILE *file = std::fopen(config_.image.c_str(), "rb");
+  FILE *file = std::fopen(config_values.image_path.c_str(), "rb");
   if (file == nullptr) {
     return false;
   }
@@ -105,34 +109,34 @@ bool MemoryService::load_image() {
     std::fclose(file);
     return false;
   }
-  uint64_t bytes = static_cast<uint64_t>(words_.size()) * 8ull;
+  uint64_t bytes = static_cast<uint64_t>(words.size()) * 8ull;
   if (static_cast<uint64_t>(size) > bytes) {
     std::fclose(file);
     return false;
   }
-  size_t got =
+  size_t bytes_read =
       size == 0 ? 0
-                : std::fread(words_.data(), 1, static_cast<size_t>(size), file);
+                : std::fread(words.data(), 1, static_cast<size_t>(size), file);
   std::fclose(file);
-  if (got != static_cast<size_t>(size)) {
+  if (bytes_read != static_cast<size_t>(size)) {
     return false;
   }
-  image_bytes_ = static_cast<uint64_t>(size);
+  image_bytes = static_cast<uint64_t>(size);
   return true;
 }
 
 MemoryService::~MemoryService() {
-  if (current == this) {
-    current = nullptr;
+  if (active_instance == this) {
+    active_instance = nullptr;
   }
 }
 
-bool MemoryService::word_index(uint64_t offset, uint64_t *index) const {
-  if (words_.empty() || offset % 8 != 0) {
+bool MemoryService::get_word_index(uint64_t offset, uint64_t *index) const {
+  if (words.empty() || offset % 8 != 0) {
     return false;
   }
   uint64_t word = offset / 8;
-  if (word >= words_.size()) {
+  if (word >= words.size()) {
     return false;
   }
   *index = word;
@@ -146,13 +150,13 @@ void MemoryService::write_word(uint64_t offset, uint64_t data,
     std::fprintf(stderr,
                  "memory write is not 8-byte aligned: offset 0x%" PRIx64 "\n",
                  offset);
-    failed_ = true;
+    failed = true;
     return;
   }
-  if (!word_index(offset, &index)) {
+  if (!get_word_index(offset, &index)) {
     std::fprintf(stderr, "memory write out of range: offset 0x%" PRIx64 "\n",
                  offset);
-    failed_ = true;
+    failed = true;
     return;
   }
   uint64_t mask = 0;
@@ -161,8 +165,8 @@ void MemoryService::write_word(uint64_t offset, uint64_t data,
       mask |= 0xffull << (8 * byte);
     }
   }
-  words_[static_cast<size_t>(index)] =
-      (words_[static_cast<size_t>(index)] & ~mask) | (data & mask);
+  words[static_cast<size_t>(index)] =
+      (words[static_cast<size_t>(index)] & ~mask) | (data & mask);
 }
 
 uint64_t MemoryService::read_word(uint64_t offset) {
@@ -171,38 +175,38 @@ uint64_t MemoryService::read_word(uint64_t offset) {
     std::fprintf(stderr,
                  "memory read is not 8-byte aligned: offset 0x%" PRIx64 "\n",
                  offset);
-    failed_ = true;
+    failed = true;
     return 0;
   }
-  if (!word_index(offset, &index)) {
+  if (!get_word_index(offset, &index)) {
     std::fprintf(stderr, "memory read out of range: offset 0x%" PRIx64 "\n",
                  offset);
-    failed_ = true;
+    failed = true;
     return 0;
   }
-  return words_[static_cast<size_t>(index)];
+  return words[static_cast<size_t>(index)];
 }
 
 unsigned char MemoryService::accept(uint64_t offset, unsigned int id,
                                     unsigned char is_write) {
-  constexpr uint64_t kLineBytes = 64;
-  uint64_t bytes = static_cast<uint64_t>(words_.size()) * 8ull;
-  if (offset % kLineBytes != 0) {
+  constexpr uint64_t LINE_BYTES = 64;
+  uint64_t bytes = static_cast<uint64_t>(words.size()) * 8ull;
+  if (offset % LINE_BYTES != 0) {
     std::fprintf(
         stderr, "memory request is not 64-byte aligned: offset 0x%" PRIx64 "\n",
         offset);
-    failed_ = true;
+    failed = true;
     return 0;
   }
-  if (bytes < kLineBytes || offset > bytes - kLineBytes) {
+  if (bytes < LINE_BYTES || offset > bytes - LINE_BYTES) {
     std::fprintf(stderr, "memory request out of range: offset 0x%" PRIx64 "\n",
                  offset);
-    failed_ = true;
+    failed = true;
     return 0;
   }
   bool write = is_write != 0;
-  if (!dram_->accept(offset, write) ||
-      !dram_->request(offset, write, static_cast<uint32_t>(id))) {
+  if (!dram->accept(offset, write) ||
+      !dram->request(offset, write, static_cast<uint32_t>(id))) {
     return 0;
   }
   return 1;
@@ -210,28 +214,30 @@ unsigned char MemoryService::accept(uint64_t offset, unsigned int id,
 
 uint64_t MemoryService::take_response(unsigned char is_write) {
   uint32_t id = 0;
-  if (!dram_->complete(is_write != 0, &id)) {
+  if (!dram->complete(is_write != 0, &id)) {
     return 0;
   }
   return static_cast<uint64_t>(id) | (1ull << 32);
 }
 
-bool MemoryService::on_posedge() {
-  dram_->tick();
-  return !failed_;
+bool MemoryService::on_rising_edge() {
+  dram->tick();
+  return !failed;
 }
 
 void register_memory_options(OptionSet &options) {
 #ifdef EMU_DRAMSIM3
-  options.add("dramsim3-ini", &config.ini, "DRAMSim3 configuration file");
-  options.add("dramsim3-outdir", &config.outdir, "DRAMSim3 output directory");
+  options.add("dramsim3-ini", &settings.ini_path,
+              "DRAMSim3 configuration file");
+  options.add("dramsim3-outdir", &settings.output_dir,
+              "DRAMSim3 output directory");
 #endif
-  options.add("ram-size", &config.ram_size,
+  options.add("ram-size", &settings.ram_size,
               "functional RAM size, for example 256MB (default 256MB)");
-  options.add("image", &config.image,
+  options.add("image", &settings.image_path,
               "raw binary loaded at the start of RAM (required)");
 }
 
 std::unique_ptr<SimService> create_memory() {
-  return std::make_unique<MemoryService>(config);
+  return std::make_unique<MemoryService>(settings);
 }

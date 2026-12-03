@@ -74,9 +74,9 @@ _compile target: sv
         $PRJ_ROOT/rtl-sim/platform
         $PRJ_ROOT/rtl-sim/service
         $PRJ_ROOT/rtl-sim/session
-        $PRJ_ROOT/rtl-sim/dpi-c
+        $PRJ_ROOT/rtl-sim/dpi_c
     )
-    csrc=($PRJ_ROOT/rtl-sim/main.cc)
+    csrc=($PRJ_ROOT/rtl-sim/main.cpp)
     found=$(find $csrc_dirs \( -name '*.cc' -o -name '*.cpp' -o -name '*.c' \))
     if [[ -n $found ]]; then
         csrc+=(${(f)found})

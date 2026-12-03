@@ -38,7 +38,7 @@ struct Config {
   std::string wave_path;
 };
 
-Config config;
+Config default_config;
 
 class VerilatorPlatform;
 
@@ -50,45 +50,45 @@ public:
   ~VerilatorPlatform() override;
 
   void tick() override;
-  bool get_finsh() override { return context_->gotFinish(); }
-  bool get_error() override { return context_->gotError(); }
+  bool has_finished() override { return context->gotFinish(); }
+  bool has_error() override { return context->gotError(); }
   void finish() override {
-    std::printf("simulation time: %" PRIu64 "\n", context_->time());
+    std::printf("simulation time: %" PRIu64 "\n", context->time());
   }
   void open_requested_waveform();
-  void at_clone() { dut_->atClone(); }
+  void at_clone() { dut->atClone(); }
 
 private:
-  Config config_;
-  std::unique_ptr<VerilatedContext> context_;
-  std::unique_ptr<VTop> dut_;
+  Config config_values;
+  std::unique_ptr<VerilatedContext> context;
+  std::unique_ptr<VTop> dut;
 #if defined(EMU_HAS_TRACE)
   bool open_waveform_file();
-  std::unique_ptr<TraceFile> waveform_;
+  std::unique_ptr<TraceFile> waveform;
 #endif
 };
 
 VerilatorPlatform::VerilatorPlatform(Config parsed, int argc, char **argv)
-    : config_(std::move(parsed)) {
-  context_ = std::make_unique<VerilatedContext>();
-  context_->commandArgs(argc, argv);
+    : config_values(std::move(parsed)) {
+  context = std::make_unique<VerilatedContext>();
+  context->commandArgs(argc, argv);
 #if defined(EMU_HAS_TRACE)
-  if (config_.dump_wave) {
-    context_->traceEverOn(true);
+  if (config_values.dump_wave) {
+    context->traceEverOn(true);
   }
 #endif
-  dut_ = std::make_unique<VTop>(context_.get());
+  dut = std::make_unique<VTop>(context.get());
 #if defined(EMU_HAS_TRACE)
-  if (config_.dump_wave && !lightsss_enabled()) {
+  if (config_values.dump_wave && !is_lightsss_enabled()) {
     open_requested_waveform();
   }
 #endif
 
-  dut_->reset = 1;
-  for (uint32_t cycle = 0; cycle < config_.reset_cycles; ++cycle) {
+  dut->reset = 1;
+  for (uint32_t cycle = 0; cycle < config_values.reset_cycles; ++cycle) {
     tick();
   }
-  dut_->reset = 0;
+  dut->reset = 0;
   current_platform = this;
 }
 
@@ -100,7 +100,7 @@ VerilatorPlatform::~VerilatorPlatform() {
 
 void VerilatorPlatform::open_requested_waveform() {
 #if defined(EMU_HAS_TRACE)
-  if (!config_.dump_wave || waveform_) {
+  if (!config_values.dump_wave || waveform) {
     return;
   }
   if (!open_waveform_file()) {
@@ -110,30 +110,30 @@ void VerilatorPlatform::open_requested_waveform() {
 }
 
 void VerilatorPlatform::tick() {
-  dut_->clock = 0;
-  dut_->eval();
+  dut->clock = 0;
+  dut->eval();
 #if defined(EMU_HAS_TRACE)
-  if (waveform_) {
-    if (config.dump_wave_full) {
-      waveform_->dump(context_->time());
+  if (waveform) {
+    if (default_config.dump_wave_full) {
+      waveform->dump(context->time());
     }
   }
 #endif
-  context_->timeInc(1);
+  context->timeInc(1);
 
-  dut_->clock = 1;
-  dut_->eval();
+  dut->clock = 1;
+  dut->eval();
 #if defined(EMU_HAS_TRACE)
-  if (waveform_) {
-    waveform_->dump(context_->time());
+  if (waveform) {
+    waveform->dump(context->time());
   }
 #endif
-  context_->timeInc(1);
+  context->timeInc(1);
 }
 
 #if defined(EMU_HAS_TRACE)
 bool VerilatorPlatform::open_waveform_file() {
-  std::string path = config_.wave_path;
+  std::string path = config_values.wave_path;
   if (path.empty()) {
 #if defined(EMU_TRACE_FST)
     path = "wave.fst";
@@ -141,10 +141,10 @@ bool VerilatorPlatform::open_waveform_file() {
     path = "wave.vcd";
 #endif
   }
-  waveform_ = std::make_unique<TraceFile>();
-  dut_->trace(waveform_.get(), 99);
-  waveform_->open(path.c_str());
-  if (waveform_->isOpen()) {
+  waveform = std::make_unique<TraceFile>();
+  dut->trace(waveform.get(), 99);
+  waveform->open(path.c_str());
+  if (waveform->isOpen()) {
     return true;
   }
   std::fprintf(stderr, "cannot open waveform file: %s\n", path.c_str());
@@ -167,16 +167,16 @@ void at_clone() {
 }
 
 void register_platform_options(OptionSet &options) {
-  config = Config{};
-  options.add("reset-cycles", &config.reset_cycles,
+  default_config = Config{};
+  options.add("reset-cycles", &default_config.reset_cycles,
               "reset for N cycles before the main loop (default 50)");
-  options.add("dump-wave", &config.dump_wave,
+  options.add("dump-wave", &default_config.dump_wave,
               "enable waveform tracing; records the rising edge");
-  options.add("dump-wave-full", &config.dump_wave_full,
+  options.add("dump-wave-full", &default_config.dump_wave_full,
               "record both half-cycles; requires --dump-wave");
-  options.add("wave-path", &config.wave_path, "waveform output path");
+  options.add("wave-path", &default_config.wave_path, "waveform output path");
 }
 
 std::unique_ptr<Platform> create_platform(int argc, char **argv) {
-  return std::make_unique<VerilatorPlatform>(config, argc, argv);
+  return std::make_unique<VerilatorPlatform>(default_config, argc, argv);
 }

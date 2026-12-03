@@ -20,6 +20,6 @@ public:
 };
 
 void register_dpi_options(OptionSet &options);
-std::vector<std::unique_ptr<DPIModule>> create_dpi();
+std::vector<std::unique_ptr<DPIModule>> create_dpi_modules();
 
 #endif

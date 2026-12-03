@@ -12,7 +12,7 @@
 
 namespace {
 
-class SimpleDram final : public DramModel {
+class SimpleDRAM final : public DRAMModel {
 public:
   bool accept(uint64_t, bool) override { return true; }
 
@@ -35,19 +35,19 @@ public:
 
 private:
   std::deque<uint32_t> &queue(bool is_write) {
-    return is_write ? writes_ : reads_;
+    return is_write ? writes : reads;
   }
 
-  std::deque<uint32_t> reads_;
-  std::deque<uint32_t> writes_;
+  std::deque<uint32_t> reads;
+  std::deque<uint32_t> writes;
 };
 
 } // namespace
 
 #ifndef EMU_DRAMSIM3
 
-std::unique_ptr<DramModel> create_dram() {
-  return std::make_unique<SimpleDram>();
+std::unique_ptr<DRAMModel> create_dram() {
+  return std::make_unique<SimpleDRAM>();
 }
 
 #endif

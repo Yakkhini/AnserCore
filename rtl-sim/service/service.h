@@ -16,7 +16,7 @@ class SimService {
 public:
   virtual ~SimService() = default;
   virtual const char *name() const = 0;
-  virtual bool on_posedge() = 0;
+  virtual bool on_rising_edge() = 0;
   virtual void finish(bool) {}
 };
 

@@ -15,8 +15,8 @@ class Platform {
 public:
   virtual ~Platform() = default;
   virtual void tick() = 0;
-  virtual bool get_finsh() = 0;
-  virtual bool get_error() = 0;
+  virtual bool has_finished() = 0;
+  virtual bool has_error() = 0;
   virtual void finish() = 0;
 };
 

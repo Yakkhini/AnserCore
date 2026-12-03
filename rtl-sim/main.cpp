@@ -7,7 +7,7 @@
 #include <cstdio>
 #include <exception>
 
-#include "dpi-c/dpi.h"
+#include "dpi_c/dpi.h"
 #include "session/options.h"
 #include "session/session.h"
 
@@ -18,19 +18,19 @@ int main(int argc, char **argv) {
   register_dpi_options(options);
 
   ParseStatus parsed = options.parse(argc, argv);
-  if (parsed == ParseStatus::Help) {
+  if (parsed == ParseStatus::HELP) {
     options.print(argv[0]);
     return 0;
   }
-  if (parsed == ParseStatus::Error) {
+  if (parsed == ParseStatus::ERROR) {
     return 1;
   }
 
   try {
-    Session session(argc, argv);
-    session.run();
-    session.finish();
-    return session.state() != SessionState::kNormal;
+    Session simulation(argc, argv);
+    simulation.run();
+    simulation.finish();
+    return simulation.state() != SessionState::NORMAL;
   } catch (const std::exception &error) {
     std::fprintf(stderr, "%s\n", error.what());
     return 1;

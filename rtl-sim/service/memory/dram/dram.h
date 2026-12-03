@@ -13,9 +13,9 @@
 #include <string>
 #endif
 
-class DramModel {
+class DRAMModel {
 public:
-  virtual ~DramModel() = default;
+  virtual ~DRAMModel() = default;
   virtual bool accept(uint64_t address, bool is_write) = 0;
   virtual bool request(uint64_t address, bool is_write, uint32_t id) = 0;
   virtual void tick() = 0;
@@ -23,10 +23,10 @@ public:
 };
 
 #ifdef EMU_DRAMSIM3
-std::unique_ptr<DramModel> create_dram(const std::string &ini,
-                                       const std::string &outdir);
+std::unique_ptr<DRAMModel> create_dram(const std::string &ini_path,
+                                       const std::string &output_dir);
 #else
-std::unique_ptr<DramModel> create_dram();
+std::unique_ptr<DRAMModel> create_dram();
 #endif
 
 #endif
