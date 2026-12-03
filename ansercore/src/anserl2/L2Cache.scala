@@ -23,6 +23,7 @@ class L2Cache(
   require(sliceCount == 4, "the documented bank selector is PA[7:6]")
   require(p.lineOffsetBits == 6)
   require(p.aliasBits == c.tagAliasBits, "Compact CHI TagAlias_Width must match the cache alias width")
+  require(prefetchConfig.localBopMshrReserve < p.mshrCount, "local BOP MSHR headroom must leave at least one entry")
 
   private val sliceBits            = log2Ceil(sliceCount)
   private val upstreamLocalBits    = math.max(p.wbbBits, p.mshrBits)
@@ -190,21 +191,31 @@ class L2Cache(
   val admitPft     = !io.flush || pftOffered
   val evtSel       = io.evt.bits.addr(7, 6)
   val pftSel       = pftOut.bits.address(7, 6)
-  val dropLocalPft = pftFromBOP && !pftOffered && pftConflicts(pftSel)
+  // Before offering a BOP request, leave room for demand at the target slice.
+  // A held offer and all non-BOP sources keep their existing handshake.
+  val pftPressure  =
+    if (prefetchConfig.localBopMshrReserve == 0) false.B
+    else {
+      val limit = (p.mshrCount - prefetchConfig.localBopMshrReserve).U
+      VecInit(slices.map(slice => PopCount(slice.io.msInfo.map(_.valid)) >= limit))(pftSel)
+    }
+  val dropLocalPft = pftFromBOP && !pftOffered && (pftConflicts(pftSel) || pftPressure)
   pftArb.io.out.ready := pftOut.ready || dropLocalPft
   for (((slice, i), conflict) <- slices.zipWithIndex.zip(pftConflicts)) {
-    conflict                    := slice.io.msInfo
-      .map(m =>
-        m.valid &&
-          m.bits.set === pftSet && m.bits.tag === pftTag
-      )
-      .reduce(_ || _)
+    conflict                    := slice.io.queuedPrefetchHit ||
+      slice.io.msInfo
+        .map(m =>
+          m.valid &&
+            m.bits.set === pftSet && m.bits.tag === pftTag
+        )
+        .reduce(_ || _)
     slice.io.req.valid          := io.req.valid && !reqIsMMIO && admitReq && reqSel === i.U
     slice.io.req.bits           := io.req.bits
     slice.io.evt.valid          := io.evt.valid && evtSel === i.U
     slice.io.evt.bits           := io.evt.bits
     slice.io.prefetchTask.valid := pftOut.valid && admitPft && pftSel === i.U && !dropLocalPft
     slice.io.prefetchTask.bits  := pftOut.bits
+    slice.io.mayCancelHint      := pftArb.io.chosen =/= 0.U
   }
   mmio.io.req.valid := io.req.valid && reqIsMMIO && allowMMIO
   mmio.io.req.bits := io.req.bits
@@ -223,14 +234,14 @@ class L2Cache(
                                    VecInit(slices.map(_.io.prefetchTrainDropped)).asUInt
                                  } else 0.U)
   io.prefetchDelayedTrainingDropped := bops.map(_.io.trainingDropped).foldLeft(false.B)(_ || _)
+  val canceledHint = slices.map(_.io.canceledHint).reduce(_ || _)
+  io.prefetchDropped.valid := dropLocalPft || canceledHint
+  io.prefetchDropped.bits := pftOut.bits
   if (bops.nonEmpty) {
-    io.prefetchIssued.valid  := slices.map(_.io.prefetchTask.fire).reduce(_ || _)
-    io.prefetchIssued.bits   := pftOut.bits
-    io.prefetchDropped.valid := dropLocalPft
-    io.prefetchDropped.bits  := pftOut.bits
+    io.prefetchIssued.valid := slices.map(_.io.prefetchTask.fire).reduce(_ || _) && !canceledHint
+    io.prefetchIssued.bits  := pftOut.bits
   } else {
-    io.prefetchIssued  := 0.U.asTypeOf(Valid(new PrefetchReq(p)))
-    io.prefetchDropped := 0.U.asTypeOf(Valid(new PrefetchReq(p)))
+    io.prefetchIssued := 0.U.asTypeOf(Valid(new PrefetchReq(p)))
   }
   assert(!(io.prefetchIssued.valid && io.prefetchDropped.valid), "prefetch issue and drop must be mutually exclusive")
 

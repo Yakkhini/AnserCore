@@ -54,11 +54,9 @@ final case class CacheParams(
     mmioBridgeSize > 0 && (mmioBridgeSize & (mmioBridgeSize - 1)) == 0,
     "mmioBridgeSize must be a positive power of two",
   )
-  require(
-    capacityBytes                    % (sliceCount * ways * lineBytes) == 0,
-    "capacityBytes must divide evenly across slices, ways, and lines",
-  )
-  val sets: Int           = capacityBytes / (sliceCount * ways * lineBytes)
+  private val bytesPerSet = sliceCount.toLong * ways * lineBytes
+  require(capacityBytes.toLong       % bytesPerSet == 0, "capacityBytes must divide evenly across slices, ways, and lines")
+  val sets: Int           = (capacityBytes.toLong / bytesPerSet).toInt
   require(sets > 0 && (sets & (sets - 1)) == 0, "derived sets must be a power of two")
   val setBits: Int        = log2Ceil(sets)
   val wayBits: Int        = math.max(1, log2Ceil(ways))
