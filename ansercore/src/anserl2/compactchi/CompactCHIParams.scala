@@ -18,27 +18,31 @@ object CompactCHIUpstreamNodeId {
 
 /** Widths taken from Compact CHI 0828 section 9.1. */
 final case class CompactCHIParams(
-  addrBits:             Int = 48,
-  upstreamNodeIdBits:   Int = 7,
-  downstreamNodeIdBits: Int = 7,
-  txnIdBits:            Int = 8,
-  dbidBits:             Int = 8,
+  addrBits:             Int     = 48,
+  upstreamNodeIdBits:   Int     = 7,
+  downstreamNodeIdBits: Int     = 7,
+  txnIdBits:            Int     = 8,
+  dbidBits:             Int     = 8,
   tagAliasBits:         Int,
-  dataBits:             Int = 256,
-  dataIdBits:           Int = 1,
-  downReqOpcodeBits:    Int = 7,
-  reqOpcodeBits:        Int = 6,
-  evtOpcodeBits:        Int = 1,
-  snpOpcodeBits:        Int = 2,
-  upRspOpcodeBits:      Int = 1,
-  downRspOpcodeBits:    Int = 3,
-  upDatOpcodeBits:      Int = 2,
-  downDatOpcodeBits:    Int = 1,
-  sizeBits:             Int = 3,
-  respErrBits:          Int = 2,
-  respBits:             Int = 3,
-  cBusyBits:            Int = 3,
-  dataSourceBits:       Int = 5,
+  dataBits:             Int     = 256,
+  dataIdBits:           Int     = 1,
+  downReqOpcodeBits:    Int     = 7,
+  reqOpcodeBits:        Int     = 6,
+  evtOpcodeBits:        Int     = 1,
+  snpOpcodeBits:        Int     = 2,
+  upRspOpcodeBits:      Int     = 1,
+  downRspOpcodeBits:    Int     = 3,
+  upDatOpcodeBits:      Int     = 2,
+  downDatOpcodeBits:    Int     = 1,
+  sizeBits:             Int     = 3,
+  respErrBits:          Int     = 2,
+  respBits:             Int     = 3,
+  cBusyBits:            Int     = 3,
+  dataSourceBits:       Int     = 5,
+  // AnserL2 MMIO policy for NoSnp requests, not a Compact CHI flit field.
+  // false (default): ignore REQ MemAttr and issue downstream requests with Device=1 and EWA=0.
+  // true: use REQ MemAttr[1] for Device and MemAttr[0] for EWA (Early Write Acknowledgement).
+  explicitMmioMemAttr:  Boolean = false,
 ) {
   require(addrBits > 6, "Compact CHI addresses must contain a cache-line offset")
   require(upstreamNodeIdBits > 0 && downstreamNodeIdBits > 0)
