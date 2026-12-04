@@ -18,7 +18,8 @@ import chisel3.util._
 import ansercore.backend.Bundles
 import ansercore.backend.Bundles.{BundleParams, DecodedInst, DynInst, FuType, SrcType}
 import AnsRenameParams._
-import ansercore.backend.rob.AnsRobSnapshotCreate
+import ansercore.backend.AnsSnapshotCreate
+import ansercore.backend.rob.{AnsRobParams, AnsRobPtr}
 
 class AnsRenameIO(val params: BundleParams = BundleParams()) extends Bundle {
   val intAddrWidth = log2Ceil(intLogicRegs)
@@ -28,13 +29,13 @@ class AnsRenameIO(val params: BundleParams = BundleParams()) extends Bundle {
   val restore         = Input(Bool())
   val restoreDone     = Output(Bool())
   val walkApplied     = Output(Bool())
-  val snapshotCreated = Output(Valid(new AnsRobSnapshotCreate(params)))
+  val snapshotCreated = Output(Valid(new AnsSnapshotCreate(params, AnsRobParams.from(params))))
 
-  val redirect    = Input(Valid(new AnsRenameRedirect(params)))
-  val rabCommits  = Input(new AnsRabCommitIO(params))
-  val snpt        = Input(new AnsSnapshotPort(params))
-  val snptLastEnq = Input(Valid(UInt(params.robIndexWidth.W)))
-  val snptIsFull  = Input(Bool())
+  val redirect     = Input(Valid(new AnsRenameRedirect(params)))
+  val rabCommits   = Input(new AnsRabCommitIO(params))
+  val snpt         = Input(new AnsSnapshotPort(params))
+  val lastSnapshot = Input(Valid(new AnsSnapshotCreate(params, AnsRobParams.from(params))))
+  val snptIsFull   = Input(Bool())
 
   val in         = Vec(params.renameWidth, Flipped(Decoupled(new DecodedInst(params))))
   val fusionInfo = Vec(params.renameWidth - 1, Input(new AnsFusionInfo))
@@ -225,11 +226,11 @@ class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: B
   val genSnapshot = (0 until width).map(i => io.out(i).fire && uops(i).snapshot).reduce(_ || _)
   io.snapshotCreated.valid       := genSnapshot
   io.snapshotCreated.bits.slot   := intFreeList.io.snapshotEnqIndex
-  io.snapshotCreated.bits.robIdx := robIdxHead
+  io.snapshotCreated.bits.robPtr := AnsRobPtr.fromUInt(robIdxHead, AnsRobParams.from(params))
   val lastCycleCreateSnpt = RegNext(genSnapshot && !io.snptIsFull, false.B)
   val sameSnptDistance    = (rabCommitWidth * 4).U
   val notInSameSnpt       = RegNext(
-    !io.snptLastEnq.valid || ((robIdxHeadNext - io.snptLastEnq.bits) >= sameSnptDistance),
+    !io.lastSnapshot.valid || ((robIdxHeadNext - io.lastSnapshot.bits.robPtr.toUInt) >= sameSnptDistance),
     false.B,
   )
   // 快照缓冲区未满才允许生成，避免 ROB 记录到未真正入队的 snapshot。

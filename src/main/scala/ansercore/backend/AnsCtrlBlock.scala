@@ -51,8 +51,8 @@ class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   val robTail           = Input(new AnsRobPtr(robConfig))
   val robRecovering     = Input(Bool())
   val robRestore        = Input(Bool())
-  val snapshotCapture   = Input(Valid(new AnsRobSnapshotPoint(params, robConfig)))
-  val snapshotRestore   = Output(Valid(new AnsRobSnapshotPoint(params, robConfig)))
+  val snapshotCapture   = Input(Valid(new AnsSnapshotPoint(params, robConfig)))
+  val snapshotRestore   = Output(Valid(new AnsSnapshotPoint(params, robConfig)))
   val restoreDone       = Output(Bool())
   val walkApplied       = Output(Bool())
   val redirectOut       = Output(Valid(new AnsRenameRedirect(params)))
@@ -68,10 +68,10 @@ class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   val stallReason  = Output(new AnsRenameStallReason)
 
   // RAB commit is always external; snapshot inputs are used by standalone mode.
-  val rabCommits  = Input(new AnsRabCommitIO(params))
-  val snpt        = Input(new AnsSnapshotPort(params))
-  val snptLastEnq = Input(Valid(UInt(params.robIndexWidth.W)))
-  val snptIsFull  = Input(Bool())
+  val rabCommits   = Input(new AnsRabCommitIO(params))
+  val snpt         = Input(new AnsSnapshotPort(params))
+  val lastSnapshot = Input(Valid(new AnsSnapshotCreate(params, robConfig)))
+  val snptIsFull   = Input(Bool())
 
   // Dispatch -> IQ / ROB / LSQ 边界。
   val toIssueQueues = Vec(AnsDispatchParams.IQEnqSum, Decoupled(new DynInst(params)))
@@ -102,8 +102,8 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams(), val integratedRob:
   val controlRedirect = Wire(Valid(new AnsRenameRedirect(params)))
   val snapshotControl = Wire(new AnsSnapshotPort(params))
   val snapshotFull    = Wire(Bool())
-  val snapshotLast    = Wire(Valid(UInt(params.robIndexWidth.W)))
-  val snapshotCreate  = Wire(Valid(new AnsRobSnapshotCreate(params)))
+  val snapshotLast    = Wire(Valid(new AnsSnapshotCreate(params, AnsRobParams.from(params))))
+  val snapshotCreate  = Wire(Valid(new AnsSnapshotCreate(params, AnsRobParams.from(params))))
   io.snapshotRestore  := 0.U.asTypeOf(io.snapshotRestore)
   io.frontendRedirect := 0.U.asTypeOf(io.frontendRedirect)
   if (integratedRob) {
@@ -123,13 +123,13 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams(), val integratedRob:
     snapshots.io.recovering := io.robRecovering
     snapshotControl         := snapshots.io.control
     snapshotFull            := snapshots.io.full
-    snapshotLast            := snapshots.io.lastEnq
+    snapshotLast            := snapshots.io.lastSnapshot
     io.snapshotRestore      := snapshots.io.selection
   } else {
     controlRedirect := io.redirect
     snapshotControl := io.snpt
     snapshotFull    := io.snptIsFull
-    snapshotLast    := io.snptLastEnq
+    snapshotLast    := io.lastSnapshot
   }
   io.redirectOut      := controlRedirect
 
@@ -221,11 +221,11 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams(), val integratedRob:
   }
 
   // ---- rename external ports ----
-  rename.io.redirect    := controlRedirect
-  rename.io.rabCommits  := io.rabCommits
-  rename.io.snpt        := snapshotControl
-  rename.io.snptLastEnq := snapshotLast
-  rename.io.snptIsFull  := snapshotFull
+  rename.io.redirect     := controlRedirect
+  rename.io.rabCommits   := io.rabCommits
+  rename.io.snpt         := snapshotControl
+  rename.io.lastSnapshot := snapshotLast
+  rename.io.snptIsFull   := snapshotFull
 
   // ---- Rename -> renamePipeDispatch -> Dispatch ----
   for (lane <- 0 until width) {

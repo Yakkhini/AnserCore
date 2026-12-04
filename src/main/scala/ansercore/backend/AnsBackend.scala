@@ -101,11 +101,11 @@ class AnsBackend(val params: BundleParams = BundleParams()) extends Module {
   csr.io.fflags              := rob.io.csr.fflags
   csr.io.dirtyFs             := rob.io.csr.dirtyFs
 
-  ctrlBlock.io.redirect    := 0.U.asTypeOf(ctrlBlock.io.redirect)
-  ctrlBlock.io.rabCommits  := rob.io.rabCommits
-  ctrlBlock.io.snpt        := 0.U.asTypeOf(ctrlBlock.io.snpt)
-  ctrlBlock.io.snptLastEnq := 0.U.asTypeOf(ctrlBlock.io.snptLastEnq)
-  ctrlBlock.io.snptIsFull  := false.B
+  ctrlBlock.io.redirect     := 0.U.asTypeOf(ctrlBlock.io.redirect)
+  ctrlBlock.io.rabCommits   := rob.io.rabCommits
+  ctrlBlock.io.snpt         := 0.U.asTypeOf(ctrlBlock.io.snpt)
+  ctrlBlock.io.lastSnapshot := 0.U.asTypeOf(ctrlBlock.io.lastSnapshot)
+  ctrlBlock.io.snptIsFull   := false.B
 
   rob.io.enq.needAlloc                     := ctrlBlock.io.enqRob.needAlloc
   rob.io.enq.req                           := ctrlBlock.io.enqRob.req

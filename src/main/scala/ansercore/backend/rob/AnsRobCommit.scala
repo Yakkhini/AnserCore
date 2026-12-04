@@ -30,7 +30,7 @@ class AnsRobCommit(val params: BundleParams, val config: AnsRobParams) extends M
   when(!head.valid || !head.isWfi || io.deqCount.orR)(woken := false.B)
     .elsewhen(io.wfiEvent)(woken := true.B)
 
-  val active     = head.valid && head.robIdx === deqPtr.asUInt && head.allEnqueued &&
+  val active     = head.valid && head.robIdx === deqPtr.toUInt && head.allEnqueued &&
     !io.blocked && !io.criticalError
   val fault      = head.exceptionBits.orR
   val replay     = head.replayInst && !fault
@@ -47,7 +47,7 @@ class AnsRobCommit(val params: BundleParams, val config: AnsRobParams) extends M
     val previous = if (lane == 0) true.B else io.commits.commitValid(lane - 1)
     val boundary = if (lane == 0) false.B else entry.needFlush || entry.isWfi || entry.blockBackward
     io.commits.commitValid(lane) := io.commits.isCommit && previous && entry.valid &&
-      entry.robIdx === (deqPtr + lane.U).asUInt && entry.isWritebacked &&
+      entry.robIdx === (deqPtr + lane.U).toUInt && entry.isWritebacked &&
       !trap && !wfiBlocked && !(entry.mmio && io.mmioBusy) &&
       !boundary && ((lane == 0).B || !flushAfter)
     io.commits.info(lane).fromEntry(entry)

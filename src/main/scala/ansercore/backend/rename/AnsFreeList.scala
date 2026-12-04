@@ -18,6 +18,22 @@ import chisel3.util._
 
 import ansercore.backend.Bundles.BundleParams
 import AnsRenameParams._
+import ansercore.utils.{BitUtils, CircularQueuePtr, CircularQueuePtrHelper}
+
+/** Position in a free-list ring; its capacity need not be a power of two. */
+class AnsFreeListPtr(size: Int) extends CircularQueuePtr[AnsFreeListPtr](size) {
+  override protected def newPtr: AnsFreeListPtr = new AnsFreeListPtr(entries)
+}
+
+object AnsFreeListPtr {
+  def apply(size: Int, flag: Boolean, value: Int): AnsFreeListPtr = {
+    require(value >= 0 && value < size, "free-list initial index is outside the ring")
+    val ptr = Wire(new AnsFreeListPtr(size))
+    ptr.flag  := flag.B
+    ptr.value := value.U
+    ptr
+  }
+}
 
 class AnsFreeListIO(val params: BundleParams, val size: Int) extends Bundle {
   val redirect = Input(Bool())
@@ -52,12 +68,12 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
 
   val freeList = RegInit(VecInit(freeListInit))
 
-  val headPtr     = RegInit(AnsCircularPtr(size, false, 0))
+  val headPtr     = RegInit(AnsFreeListPtr(size, false, 0))
   val headPtrOH   = RegInit(1.U(size.W))
-  val archHeadPtr = RegInit(AnsCircularPtr(size, false, 0))
+  val archHeadPtr = RegInit(AnsFreeListPtr(size, false, 0))
 
   // headPtr 前进 0..width 步的 one-hot，用于一次性给出 width 个候选物理寄存器。
-  val headPtrOHVec = VecInit((0 to width).map(step => AnsRenameUtil.rotateLeftOH(headPtrOH, step, size)))
+  val headPtrOHVec = VecInit((0 to width).map(step => BitUtils.rotateLeftOH(headPtrOH, step, size)))
 
   val snapshotGen = Module(new AnsSnapshotGenerator(headPtr))
   snapshotGen.io.enq      := io.snpt.snptEnq
@@ -113,8 +129,8 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
   headPtrOH := Mux(realDoAllocate, headPtrOHAllocate, headPtrOH)
 
   // ---- 回收：把释放的物理寄存器写回空闲表，并推进尾指针 ----
-  val lastTailPtr = RegInit(AnsCircularPtr(size, tailPtrInit._1, tailPtrInit._2))
-  val tailPtr     = Wire(new AnsCircularPtr(size))
+  val lastTailPtr = RegInit(AnsFreeListPtr(size, tailPtrInit._1, tailPtrInit._2))
+  val tailPtr     = Wire(new AnsFreeListPtr(size))
   tailPtr           := lastTailPtr + PopCount(io.freeReq)
   for (i <- 0 until rabCommitWidth) {
     val offset = if (i == 0) 0.U else PopCount(io.freeReq.take(i))
@@ -123,16 +139,16 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
     }
   }
   lastTailPtr       := tailPtr
-  io.debugFreeCount := AnsRenameUtil.forwardDistance(headPtr, tailPtr)
+  io.debugFreeCount := CircularQueuePtrHelper.distanceBetween(tailPtr, headPtr)
 
   // ---- 空闲计数：打一拍后作为分配许可，改善时序 ----
   val freeRegCnt = Mux(
     walkAlloc && !lastCycleRedirect,
-    AnsRenameUtil.forwardDistance(headPtr, tailPtr) - PopCount(io.walkReq),
+    CircularQueuePtrHelper.distanceBetween(tailPtr, headPtr) - PopCount(io.walkReq),
     Mux(
       normalAlloc,
-      AnsRenameUtil.forwardDistance(headPtr, tailPtr) - PopCount(io.allocateReq),
-      AnsRenameUtil.forwardDistance(headPtr, tailPtr),
+      CircularQueuePtrHelper.distanceBetween(tailPtr, headPtr) - PopCount(io.allocateReq),
+      CircularQueuePtrHelper.distanceBetween(tailPtr, headPtr),
     ),
   )
   io.canAllocate := RegNext(freeRegCnt >= width.U, false.B)
@@ -150,7 +166,7 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
       }
     }
   }
-  assert(AnsRenameUtil.forwardDistance(headPtr, tailPtr) <= size.U, "free-list occupancy escaped its range")
+  assert(CircularQueuePtrHelper.distanceBetween(tailPtr, headPtr) <= size.U, "free-list occupancy escaped its range")
   when(lastCycleRedirect && lastCycleSnpt.useSnpt) {
     assert(snapshotGen.io.valids(lastCycleSnpt.snptSelect), "free list selected an invalid snapshot")
   }

@@ -80,8 +80,10 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.snpt.snptDeq.poke(false.B)
     dut.io.snpt.useSnpt.poke(false.B)
     dut.io.snpt.snptSelect.poke(0.U)
-    dut.io.snptLastEnq.valid.poke(false.B)
-    dut.io.snptLastEnq.bits.poke(0.U)
+    dut.io.lastSnapshot.valid.poke(false.B)
+    dut.io.lastSnapshot.bits.slot.poke(0.U)
+    dut.io.lastSnapshot.bits.robPtr.flag.poke(false.B)
+    dut.io.lastSnapshot.bits.robPtr.value.poke(0.U)
     dut.io.snptIsFull.poke(false.B)
 
     for (lane <- 0 until params.renameWidth) {

@@ -4,6 +4,7 @@ import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles._
+import ansercore.backend.AnsSnapshotPoint
 import ansercore.backend.dispatch.AnsRobEnqIO
 import ansercore.backend.rename.{AnsRabCommitIO, AnsRenameRedirect}
 
@@ -139,18 +140,6 @@ class AnsRobFlushInfo(val params: BundleParams = BundleParams()) extends Bundle 
   val isInterrupt = Bool()
 }
 
-class AnsRobSnapshotPoint(val params: BundleParams, val config: AnsRobParams) extends Bundle {
-  val slot   = UInt(2.W)
-  val robIdx = UInt(params.robIndexWidth.W)
-  val rabPtr = UInt(config.rabPtrWidth.W)
-}
-
-/** Rename announces creation before Dispatch records the corresponding RAB pointer. */
-class AnsRobSnapshotCreate(val params: BundleParams) extends Bundle {
-  val slot   = UInt(2.W)
-  val robIdx = UInt(params.robIndexWidth.W)
-}
-
 class AnsRobDebugIO(val params: BundleParams, val config: AnsRobParams) extends Bundle {
   val occupancy    = UInt(config.occupancyWidth.W)
   val enqPtr       = new AnsRobPtr(config)
@@ -165,8 +154,8 @@ class AnsRobIO(val params: BundleParams, val config: AnsRobParams) extends Bundl
   val writeback       = Input(Vec(config.writebackPorts, Valid(new AnsRobWriteback(params))))
   val redirectIn      = Input(Valid(new AnsRenameRedirect(params)))
   val redirect        = Output(Valid(new AnsRenameRedirect(params)))
-  val snapshotCapture = Output(Valid(new AnsRobSnapshotPoint(params, config)))
-  val snapshotRestore = Input(Valid(new AnsRobSnapshotPoint(params, config)))
+  val snapshotCapture = Output(Valid(new AnsSnapshotPoint(params, config)))
+  val snapshotRestore = Input(Valid(new AnsSnapshotPoint(params, config)))
   val restore         = Output(Bool())
   val restoreDone     = Input(Bool())
   val walkApplied     = Input(Bool())

@@ -7,6 +7,7 @@ import chiseltest.simulator.VerilatorBackendAnnotation
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import ansercore.backend.Bundles._
+import ansercore.backend.AnsSnapshotPoint
 import ansercore.backend.rename._
 import ansercore.backend.dispatch.AnsRenamePipeDispatch
 import ansercore.backend.issue.IssueTestUtils.zero
@@ -29,7 +30,7 @@ private class RobRecoveryHarness extends Module {
     val fpFree     = Output(UInt(8.W))
     val debug      = Output(new AnsRobDebugIO(p, c))
     val commits    = Output(new AnsRobCommitIO(p, c))
-    val selection  = Output(Valid(new AnsRobSnapshotPoint(p, c)))
+    val selection  = Output(Valid(new AnsSnapshotPoint(p, c)))
   })
   val rename    = Module(new AnsRename(p, phasedRecovery = true))
   val pipe      = Module(new AnsRenamePipeDispatch(p))
@@ -44,7 +45,7 @@ private class RobRecoveryHarness extends Module {
   rename.io.restore             := rob.io.restore
   rename.io.rabCommits          := rob.io.rabCommits
   rename.io.snpt                := snapshots.io.control
-  rename.io.snptLastEnq         := snapshots.io.lastEnq
+  rename.io.lastSnapshot        := snapshots.io.lastSnapshot
   rename.io.snptIsFull          := snapshots.io.full
   snapshots.io.create           := rename.io.snapshotCreated
   snapshots.io.capture          := rob.io.snapshotCapture
@@ -137,7 +138,8 @@ class AnsRobRecoverySpec extends AnyFlatSpec with ChiselScalatestTester with Mat
       d.io.debug.rabPending.expect(16.U)
       d.io.redirect.valid.poke(true.B); d.io.redirect.bits.robIdx.poke(5.U)
       d.clock.step(); d.io.redirect.valid.poke(false.B)
-      d.io.selection.valid.expect(true.B); d.io.selection.bits.robIdx.expect(4.U)
+      d.io.selection.valid.expect(true.B); d.io.selection.bits.robPtr.flag.expect(false.B);
+      d.io.selection.bits.robPtr.value.expect(4.U)
       var cycles                                                                                                    = 0
       while (d.io.debug.recovering.peek().litToBoolean && cycles < 100) { d.clock.step(); cycles += 1 }
       cycles should be < 100

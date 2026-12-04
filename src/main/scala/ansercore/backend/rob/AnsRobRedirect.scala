@@ -18,8 +18,8 @@ class AnsRobRedirect(val params: BundleParams, val config: AnsRobParams, val bra
   val broadcast  = RegInit(0.U.asTypeOf(io.out))
   val candidates = io.branches.map { branch =>
     val candidate  = WireInit(branch)
-    val distance   = (branch.bits.robIdx - io.head.asUInt)(config.ptrWidth - 1, 0)
-    val occupancy  = (io.tail.asUInt - io.head.asUInt)(config.ptrWidth - 1, 0)
+    val distance   = (branch.bits.robIdx - io.head.toUInt)(config.ptrWidth - 1, 0)
+    val occupancy  = (io.tail.toUInt - io.head.toUInt)(config.ptrWidth - 1, 0)
     val superseded = broadcast.valid && AnsRobPtr
       .fromUInt(branch.bits.robIdx, config)
       .needFlush(AnsRobPtr.fromUInt(broadcast.bits.robIdx, config), true.B)
