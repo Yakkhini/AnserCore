@@ -1,11 +1,12 @@
 package ansercore.mem
 
+import ansercore.backend.exu.{AnsExecKind, AnsExecRequest}
 import chisel3._
 import chisel3.util._
 import ansercore.backend.Bundles._
 import ansercore.backend.issue.AnsIssueUtils
 import ansercore.backend.rename.AnsRenameRedirect
-import ansercore.backend.rob.AnsRobWriteback
+import ansercore.backend.rob.{AnsRobWbShape, AnsRobWriteback}
 
 /** Test script, not cache/TLB behavior. Values are supplied explicitly by the test. */
 object LoadScenario {
@@ -27,7 +28,7 @@ class LoadScript(val params: BundleParams) extends Bundle {
 /** One active attempt and one replay holding slot per lane. No memory, address or cache model. */
 class AnsLoadUnitStub(val params: BundleParams) extends Module {
   val io              = IO(new Bundle {
-    val request      = Flipped(Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc))))
+    val request      = Flipped(Decoupled(new AnsExecRequest(params, AnsExecKind.load)))
     val script       = Input(new LoadScript(params))
     val accept       = Input(Bool())
     val replayAccept = Input(Bool())
@@ -38,7 +39,7 @@ class AnsLoadUnitStub(val params: BundleParams) extends Module {
     val cancel       = Output(new LoadCancel)
     val result       = Output(Valid(new AnsLsuResult(params)))
     val replaying    = Output(Bool())
-    val attempt      = Output(Valid(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc))))
+    val attempt      = Output(Valid(new AnsExecRequest(params, AnsExecKind.load)))
   })
   val active          = RegInit(false.B)
   val replay          = RegInit(false.B)
@@ -53,7 +54,7 @@ class AnsLoadUnitStub(val params: BundleParams) extends Module {
   val start          = io.request.fire && !AnsIssueUtils.needFlush(io.request.bits.robIdx, io.flush)
   val incoming       = Mux(replayStart, request, io.request.bits)
   val incomingScript = Mux(replayStart, script, io.script)
-  val predict        = incoming.intWen && incomingScript.earlyWakeup &&
+  val predict        = incoming.wen.get && incomingScript.earlyWakeup &&
     incomingScript.scenario =/= LoadScenario.earlyRetry.U
 
   io.attempt.valid         := start || replayStart
@@ -61,7 +62,7 @@ class AnsLoadUnitStub(val params: BundleParams) extends Module {
   io.wakeup.valid          := io.attempt.valid && predict
   io.wakeup.bits.robIdx    := incoming.robIdx
   io.wakeup.bits.robUopIdx := incoming.robUopIdx
-  io.wakeup.bits.pdest     := incoming.pdest
+  io.wakeup.bits.pdest     := incoming.pdest.get
   io.replaying             := replay
   io.feedback              := 0.U.asTypeOf(io.feedback)
   io.cancel                := 0.U.asTypeOf(io.cancel)
@@ -71,8 +72,8 @@ class AnsLoadUnitStub(val params: BundleParams) extends Module {
     port.valid          := feedbackPending
     port.bits.robIdx    := request.robIdx
     port.bits.robUopIdx := request.robUopIdx
-    port.bits.lqIdx     := request.lqIdx
-    port.bits.sqIdx     := request.sqIdx
+    port.bits.lqIdx     := request.lqIdx.get
+    port.bits.sqIdx     := request.sqIdx.get
     port.bits.action    := Mux(release, AnsMemFeedbackAction.releaseIq, AnsMemFeedbackAction.retryIq)
   }
 
@@ -118,9 +119,9 @@ class AnsLoadUnitStub(val params: BundleParams) extends Module {
         io.result.valid              := true.B
         io.result.bits.robIdx        := request.robIdx
         io.result.bits.robUopIdx     := request.robUopIdx
-        io.result.bits.pdest         := request.pdest
-        io.result.bits.intWen        := request.intWen
-        io.result.bits.fpWen         := request.fpWen
+        io.result.bits.pdest         := request.pdest.get
+        io.result.bits.intWen        := request.wen.get
+        io.result.bits.fpWen         := request.fpWen.get
         io.result.bits.data          := script.data
         io.result.bits.exceptionBits := Mux(fault, (BigInt(1) << ExceptionBits.loadAccessFault).U, 0.U)
       }
@@ -136,14 +137,14 @@ class AnsLoadUnitStub(val params: BundleParams) extends Module {
 /** Address retries do not resend already accepted store data. Each half completes independently. */
 class AnsStoreUnitStub(val params: BundleParams) extends Module {
   val io = IO(new Bundle {
-    val address       = Flipped(Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc))))
-    val data          = Flipped(Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc))))
+    val address       = Flipped(Decoupled(new AnsExecRequest(params, AnsExecKind.sta)))
+    val data          = Flipped(Decoupled(new AnsExecRequest(params, AnsExecKind.std)))
     val acceptAddress = Input(Bool())
     val acceptData    = Input(Bool())
     val retryAddress  = Input(Bool())
     val flush         = Input(Valid(new AnsRenameRedirect(params)))
     val feedback      = Output(new AnsMemFeedbackPorts(params))
-    val completion    = Output(Vec(2, Valid(new AnsRobWriteback(params))))
+    val completion    = Output(Vec(2, Valid(new AnsRobWriteback(params, AnsRobWbShape.store))))
   })
   io.feedback := 0.U.asTypeOf(io.feedback)
   io.completion := 0.U.asTypeOf(io.completion)
@@ -162,20 +163,20 @@ class AnsStoreUnitStub(val params: BundleParams) extends Module {
     }.elsewhen(valid && !flushed) {
       age := age + 1.U
       when(age === (if (half == 0) 1.U else 0.U)) {
-        valid                              := false.B
+        valid                                  := false.B
         if (half == 0) {
           val f = io.feedback.late
           f.valid          := true.B
           f.bits.robIdx    := bits.robIdx
           f.bits.robUopIdx := bits.robUopIdx
-          f.bits.lqIdx     := bits.lqIdx
-          f.bits.sqIdx     := bits.sqIdx
+          f.bits.lqIdx     := bits.lqIdx.get
+          f.bits.sqIdx     := bits.sqIdx.get
           f.bits.action    := Mux(retry, AnsMemFeedbackAction.retryIq, AnsMemFeedbackAction.releaseIq)
         }
-        io.completion(half).valid          := !retry
-        io.completion(half).bits.robIdx    := bits.robIdx
-        io.completion(half).bits.robUopIdx := bits.robUopIdx
-        io.completion(half).bits.storeData := (half == 1).B
+        io.completion(half).valid              := !retry
+        io.completion(half).bits.robIdx        := bits.robIdx
+        io.completion(half).bits.robUopIdx     := bits.robUopIdx
+        io.completion(half).bits.completionIdx := half.U
       }
     }
     when(flushed)(valid := false.B)

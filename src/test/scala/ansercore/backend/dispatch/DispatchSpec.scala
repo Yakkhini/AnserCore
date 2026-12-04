@@ -34,16 +34,12 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.io.redirect.valid.poke(false.B)
     dut.io.redirect.bits.robIdx.poke(0.U)
     dut.io.redirect.bits.flushItself.poke(false.B)
-    dut.io.redirect.bits.isInterrupt.poke(false.B)
 
     for (lane <- 0 until params.renameWidth) {
       dut.io.renameIn(lane).valid.poke(false.B)
       dut.io.renameIn(lane).bits.fuType.poke(0.U)
       dut.io.fromRename(lane).valid.poke(false.B)
       clearUop(dut.io.fromRename(lane).bits)
-      dut.io.enqRob.resp(lane).poke(0.U)
-      dut.io.lsqEnq.resp(lane).lqIdx.poke(0.U)
-      dut.io.lsqEnq.resp(lane).sqIdx.poke(0.U)
     }
 
     for (port <- 0 until iqSum) {
@@ -53,10 +49,8 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.IQValidNumVec(exu).poke(0.U)
     }
 
-    dut.io.enqRob.canAccept.poke(true.B)
     dut.io.enqRob.canAcceptForDispatch.poke(true.B)
     dut.io.enqRob.isEmpty.poke(true.B)
-    dut.io.lsqEnq.canAccept.poke(true.B)
 
     for (port <- 0 until AnsDispatchParams.nIntWb) {
       dut.io.wbPregsInt(port).valid.poke(false.B)
@@ -89,8 +83,6 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     }
     dut.io.fromMem.lcommit.poke(0.U)
     dut.io.fromMem.scommit.poke(0.U)
-    dut.io.fromMem.lqDeqPtr.poke(0.U)
-    dut.io.fromMem.sqDeqPtr.poke(0.U)
     dut.io.fromMem.lqCancelCnt.poke(0.U)
     dut.io.fromMem.sqCancelCnt.poke(0.U)
     dut.io.singleStep.poke(false.B)
@@ -314,8 +306,8 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.ldu0)).bits.lqIdx.expect(0.U)
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.sta0)).bits.sqIdx.expect(0.U)
       dut.clock.step()
-      dut.io.lsqEnq.needAlloc(0).expect(1.U)
-      dut.io.lsqEnq.needAlloc(1).expect(1.U)
+      dut.io.lsqEnq.req(0).bits.allocate.expect(1.U)
+      dut.io.lsqEnq.req(1).bits.allocate.expect(2.U)
       dut.io.lsqEnq.req(0).valid.expect(true.B)
       dut.io.debug.lqFreeCount.expect((AnsDispatchParams.lqEntries - 1).U)
       dut.io.debug.sqFreeCount.expect((AnsDispatchParams.sqEntries - 1).U)
@@ -328,7 +320,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.sta0)).bits.lqIdx.expect(1.U)
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.sta0)).bits.sqIdx.expect(1.U)
       dut.clock.step()
-      dut.io.lsqEnq.needAlloc(0).expect(2.U)
+      dut.io.lsqEnq.req(0).bits.allocate.expect(3.U)
       dut.io.debug.lqFreeCount.expect((AnsDispatchParams.lqEntries - 2).U)
       dut.io.debug.sqFreeCount.expect((AnsDispatchParams.sqEntries - 2).U)
     }

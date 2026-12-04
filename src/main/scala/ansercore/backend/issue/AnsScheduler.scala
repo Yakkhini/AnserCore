@@ -202,11 +202,11 @@ final class AnsSchedulerMem(
 
   /** 把 srcSlot 的源字段组复制到 dstSlot；neutralize 中的槽置 none/ready。 */
   private def makeCopiedUop(
-    uop:        DynInst,
+    uop:        AnsScheduleRequest,
     srcSlot:    Int,
     dstSlot:    Int,
     neutralize: Seq[Int] = Nil,
-  ): DynInst = {
+  ): AnsScheduleRequest = {
     require(srcSlot != dstSlot, "copy slots must differ")
     val out = WireInit(uop)
     out.psrc(dstSlot)              := uop.psrc(srcSlot)

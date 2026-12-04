@@ -12,8 +12,8 @@ import ansercore.backend.dispatch.AnsDispatchParams
 
 /** Backend 对外接口测试。
   *
-  * Backend 只暴露前端输入、stall 和 debug 镜像；ROB/CSR/LSQ/IQ 的连接都在 Backend 内部。 需要驱动这些内部总线的用例放在 CtrlBlockSpec。 完整后端包含全部 IQ，使用
-  * Verilator 避免 Treadle 的逐拍解释开销。
+  * Backend 暴露前端、平台、访存接口和 debug 镜像；ROB/CSR/IQ 的连接在内部。需要直接驱动控制总线的用例放在 CtrlBlockSpec。完整后端包含全部 IQ，使用 Verilator 避免 Treadle
+  * 的逐拍解释开销。
   */
 class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private val params = BundleParams(renameWidth = 4)
@@ -33,6 +33,8 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private def clearStatic(inst: StaticInst): Unit = {
     inst.instr.poke(0.U)
     inst.pc.poke(0.U)
+    inst.fetchFaultAddress.valid.poke(false.B)
+    inst.fetchFaultAddress.bits.poke(0.U)
     inst.exceptionBits.poke(0.U)
     inst.predictedTaken.poke(false.B)
     inst.isLastInFtqEntry.poke(false.B)
@@ -43,12 +45,16 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   private def idle(dut: AnsBackend): Unit = {
     import ansercore.backend.issue.IssueTestUtils.zero
+    zero(dut.io.platform); zero(dut.io.bootPc)
+    zero(dut.io.mem.nonSpecRequest.bits); dut.io.mem.nonSpecRequest.valid.poke(false.B)
+    zero(dut.io.mem.nonSpecDone); zero(dut.io.mem.maintenanceResponse.bits)
+    dut.io.mem.maintenanceResponse.valid.poke(false.B); dut.io.mem.maintenanceRequest.ready.poke(false.B)
     Seq(
       dut.io.mem.feedback,
       dut.io.mem.loadWakeup,
       dut.io.mem.loadCancel,
       dut.io.mem.loadResult,
-      dut.io.mem.storeCompletion,
+      dut.io.mem.completion,
       dut.io.mem.release,
       dut.io.mem.commit.mmioBusy,
     ).foreach(zero)
@@ -72,9 +78,9 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     clearStatic(dut.io.in(lane).bits)
     dut.io.in(lane).bits.instr.poke(instr.U)
     dut.io.in(lane).bits.pc.poke(pc.U)
-    dut.io.in(lane).bits.ftqPtr.value.poke(1.U)
-    dut.io.in(lane).bits.ftqPtr.flag.poke(false.B)
-    dut.io.in(lane).bits.ftqOffset.poke(lane.U)
+    dut.io.in(lane).bits.ftqPtr.value.poke(((pc >> 4) & 63).U)
+    dut.io.in(lane).bits.ftqPtr.flag.poke((((pc >> 10) & 1) != 0).B)
+    dut.io.in(lane).bits.ftqOffset.poke(((pc & 15) / 2).U)
   }
 
   behavior of "AnsBackend"
@@ -138,21 +144,31 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       }
       cycles should be < 100
       dut.io.debug.robCommits.info(0).retireCount.expect(2.U)
-      dut.io.ftqCommit.bits.ftqOffset.expect(1.U)
+      dut.io.ftqCommit.bits.ftqOffset.expect(2.U)
     }
   }
 
-  it should "carry a frontend exception through decode into T1" in {
+  it should "preserve a cross-page fetch fault address through decode and the precise trap" in {
     test(new AnsBackend(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
-      drive(dut, 0, iType(1, 0, 0, 1, 0x13))
-      dut.io.in(0).bits.exceptionBits.poke((BigInt(1) << FetchExceptionBits.misaligned).U)
+      drive(dut, 0, iType(1, 0, 0, 1, 0x13), pc = 0xffe)
+      dut.io.in(0).bits.exceptionBits.poke((BigInt(1) << FetchExceptionBits.pageFault).U)
+      dut.io.in(0).bits.fetchFaultAddress.valid.poke(true.B)
+      dut.io.in(0).bits.fetchFaultAddress.bits.poke(0x1000.U)
       dut.clock.step()
       dut.io.in(0).valid.poke(false.B)
 
       val bits     = dut.io.debug.renameIn(0).exceptionBits.peek().litValue
-      val expected = BigInt(1) << AnsDecodeExceptionBits.fetchMisaligned
+      val expected = BigInt(1) << AnsDecodeExceptionBits.fetchPageFault
       (bits & expected) shouldBe expected
+      dut.io.debug.renameIn(0).fetchFaultAddress.valid.expect(true.B)
+      dut.io.debug.renameIn(0).fetchFaultAddress.bits.expect(0x1000.U)
+      dut.clock.step(45)
+      dut.io.debug.csr.mepc.expect(0xffe.U)
+      dut.io.debug.csr.mtval.expect(0x1000.U)
+      dut.io.debug.csr.mcause.expect(12.U)
+      dut.io.debug.csr.minstret.expect(0.U)
+      dut.io.debug.rob.recovering.expect(false.B)
     }
   }
 
@@ -200,29 +216,31 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.debug.iqEnq(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ1)).bits.pdest.expect(2.U)
     }
   }
-  it should "retire a stream beyond ROB capacity and pointer wrap without leaking rename resources" in {
-    test(new AnsBackend(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
-      resetBackend(dut)
-      var accepted = 0
-      var retired  = 0
-      var cycles   = 0
-      while ((accepted < 300 || retired < 300) && cycles < 2000) {
+  for (width <- Seq(4, 8)) {
+    it should s"retire a stream beyond ROB capacity and pointer wrap with $width retirement lanes without leaking rename resources" in {
+      test(new AnsBackend(params.copy(commitWidth = width))).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+        resetBackend(dut)
+        var accepted = 0
+        var retired  = 0
+        var cycles   = 0
+        while ((accepted < 300 || retired < 300) && cycles < 2000) {
+          idle(dut)
+          if (accepted < 300) drive(dut, 0, iType(17, 0, 0, 1, 0x13), pc = 0x1000 + accepted * 4)
+          if (accepted < 300 && dut.io.in(0).ready.peek().litToBoolean) accepted += 1
+          for (lane <- 0 until width if dut.io.debug.robCommits.commitValid(lane).peek().litToBoolean)
+            retired += dut.io.debug.robCommits.info(lane).retireCount.peek().litValue.toInt
+          dut.io.frontendRedirect.valid.expect(false.B)
+          dut.clock.step()
+          cycles += 1
+        }
+        accepted shouldBe 300
+        retired shouldBe 300
         idle(dut)
-        if (accepted < 300) drive(dut, 0, iType(17, 0, 0, 1, 0x13), pc = 0x1000 + accepted * 4)
-        if (accepted < 300 && dut.io.in(0).ready.peek().litToBoolean) accepted += 1
-        for (lane <- 0 until 4 if dut.io.debug.robCommits.commitValid(lane).peek().litToBoolean)
-          retired += dut.io.debug.robCommits.info(lane).retireCount.peek().litValue.toInt
-        dut.io.frontendRedirect.valid.expect(false.B)
-        dut.clock.step()
-        cycles += 1
+        dut.clock.step(5)
+        dut.io.debug.rob.occupancy.expect(0.U)
+        dut.io.debug.rob.rabOccupancy.expect(0.U)
       }
-      accepted shouldBe 300
-      retired shouldBe 300
-      idle(dut)
-      dut.clock.step(5)
-      dut.io.debug.rob.occupancy.expect(0.U)
-      dut.io.debug.rob.rabOccupancy.expect(0.U)
     }
-  }
 
+  }
 }

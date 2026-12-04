@@ -64,7 +64,6 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.redirect.valid.poke(false.B)
     dut.io.redirect.bits.robIdx.poke(0.U)
     dut.io.redirect.bits.flushItself.poke(false.B)
-    dut.io.redirect.bits.isInterrupt.poke(false.B)
     dut.io.disableFusion.poke(false.B)
     clearCsr(dut.io.fromCsr)
 
@@ -102,14 +101,9 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     for (exu <- 0 until AnsIssueParams.nExu) {
       dut.io.IQValidNumVec(exu).poke(0.U)
     }
-    dut.io.enqRob.canAccept.poke(true.B)
     dut.io.enqRob.canAcceptForDispatch.poke(true.B)
     dut.io.enqRob.isEmpty.poke(true.B)
-    dut.io.lsqEnq.canAccept.poke(true.B)
-    for (lane <- 0 until params.renameWidth) {
-      dut.io.lsqEnq.resp(lane).lqIdx.poke(0.U)
-      dut.io.lsqEnq.resp(lane).sqIdx.poke(0.U)
-    }
+    for (lane <- 0 until params.renameWidth) {}
     for (port <- 0 until AnsDispatchParams.nIntWb) {
       dut.io.wbPregsInt(port).valid.poke(false.B)
       dut.io.wbPregsInt(port).bits.poke(0.U)
@@ -141,8 +135,6 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     }
     dut.io.fromMem.lcommit.poke(0.U)
     dut.io.fromMem.scommit.poke(0.U)
-    dut.io.fromMem.lqDeqPtr.poke(0.U)
-    dut.io.fromMem.sqDeqPtr.poke(0.U)
     dut.io.fromMem.lqCancelCnt.poke(0.U)
     dut.io.fromMem.sqCancelCnt.poke(0.U)
     dut.io.singleStep.poke(false.B)
@@ -161,9 +153,9 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     clearStatic(dut.io.in(lane).bits)
     dut.io.in(lane).bits.instr.poke(instr.U)
     dut.io.in(lane).bits.pc.poke(pc.U)
-    dut.io.in(lane).bits.ftqPtr.value.poke(1.U)
-    dut.io.in(lane).bits.ftqPtr.flag.poke(false.B)
-    dut.io.in(lane).bits.ftqOffset.poke(lane.U)
+    dut.io.in(lane).bits.ftqPtr.value.poke(((pc >> 4) & 63).U)
+    dut.io.in(lane).bits.ftqPtr.flag.poke((((pc >> 10) & 1) != 0).B)
+    dut.io.in(lane).bits.ftqOffset.poke(((pc & 15) / 2).U)
   }
 
   behavior of "AnsCtrlBlock"
@@ -234,8 +226,8 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   it should "fuse a safe same-block pair and expose fusion metadata" in {
     test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
-      drive(dut, 0, iType(1, 6, 1, 5, 0x13))    // slli x5, x6, 1
-      drive(dut, 1, rType(0, 7, 5, 0, 5, 0x33)) // add x5, x5, x7
+      drive(dut, 0, iType(1, 6, 1, 5, 0x13)) // slli x5, x6, 1
+      drive(dut, 1, rType(0, 7, 5, 0, 5, 0x33), pc = 0x1004) // add x5, x5, x7
       dut.clock.step()
       dut.io.in.foreach(_.valid.poke(false.B))
 
@@ -254,7 +246,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       resetBackend(dut)
       dut.io.disableFusion.poke(true.B)
       drive(dut, 0, iType(1, 6, 1, 5, 0x13))
-      drive(dut, 1, rType(0, 7, 5, 0, 5, 0x33))
+      drive(dut, 1, rType(0, 7, 5, 0, 5, 0x33), pc = 0x1004)
       dut.clock.step()
       dut.io.in.foreach(_.valid.poke(false.B))
 

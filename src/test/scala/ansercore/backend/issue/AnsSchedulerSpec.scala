@@ -31,36 +31,24 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   private val addrPreg = 8
   private val dataPreg = 12
 
-  private def clearDynInst(uop: DynInst): Unit = {
+  private def clearDynInst(uop: AnsScheduleRequest): Unit = {
     uop.instr.poke(0.U)
-    uop.pc.poke(0.U)
-    uop.exceptionBits.poke(0.U)
     uop.predictedTaken.poke(false.B)
     uop.ftqPtr.value.poke(0.U)
     uop.ftqPtr.flag.poke(false.B)
     uop.ftqOffset.poke(0.U)
-    uop.logicalDest.poke(0.U)
     uop.fuType.poke(0.U)
     uop.fuOpType.poke(0.U)
     uop.intWen.poke(false.B)
     uop.fpWen.poke(false.B)
-    uop.waitForward.poke(false.B)
-    uop.blockBackward.poke(false.B)
     uop.commitSelfFlush.poke(false.B)
     uop.immType.poke(0.U)
     uop.imm.poke(0.U)
-    uop.isMove.poke(false.B)
-    uop.commitType.poke(0.U)
     uop.needsRoundingMode.poke(false.B)
-    uop.rm.poke(0.U)
     uop.pdest.poke(0.U)
     uop.robIdx.poke(0.U)
-    uop.instrSize.poke(0.U)
     uop.lqIdx.poke(0.U)
     uop.sqIdx.poke(0.U)
-    uop.eliminatedMove.poke(false.B)
-    uop.snapshot.poke(false.B)
-    uop.replayInst.poke(false.B)
     for (j <- 0 until params.numSrc) {
       uop.psrc(j).poke(0.U)
       uop.srcType(j).poke(SrcType.none.U)
@@ -77,7 +65,6 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     dut.io.flush.valid.poke(false.B)
     dut.io.flush.bits.robIdx.poke(0.U)
     dut.io.flush.bits.flushItself.poke(false.B)
-    dut.io.flush.bits.isInterrupt.poke(false.B)
 
     for (p <- 0 until schd.dispatchEnqPorts) {
       dut.io.fromDispatch(p).valid.poke(false.B)
@@ -127,7 +114,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   }
 
   /** store 指令：slot0 = 地址 rs1，slot1 = store data rs2。 */
-  private def storeUop(uop: DynInst, addrReady: Boolean, dataReady: Boolean): Unit = {
+  private def storeUop(uop: AnsScheduleRequest, addrReady: Boolean, dataReady: Boolean): Unit = {
     clearDynInst(uop)
     uop.fuType.poke(FuType.stu.U)
     uop.psrc(0).poke(addrPreg.U)

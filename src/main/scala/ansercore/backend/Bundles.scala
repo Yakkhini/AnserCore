@@ -31,49 +31,51 @@ object Bundles {
     */
   final case class BundleParams(
     /** Integer datapath width / 整数数据通路位宽. */
-    xlen:                Int = 64,
+    xlen:                Int          = 64,
     /** Virtual or physical PC width carried through the backend / 后端传递的 PC 位宽. */
-    pcWidth:             Int = 64,
+    pcWidth:             Int          = 64,
     /** Encoded instruction width / 指令编码位宽. */
-    instructionWidth:    Int = 32,
+    instructionWidth:    Int          = 32,
     /** Number of register-like source operands / 类寄存器源操作数数量. */
-    numSrc:              Int = 3,
+    numSrc:              Int          = 3,
     /** Integer source slots per lane; scalar int instructions have at most 2. */
-    numIntSrc:           Int = 2,
+    numIntSrc:           Int          = 2,
     /** FP source slots per lane; only FP FMA needs 3 (numSrc defaults to 3). */
-    numFpSrc:            Int = 3,
+    numFpSrc:            Int          = 3,
     /** Instructions grouped in one frontend block / 一个前端 block 中的指令数量. */
-    fetchWidth:          Int = 4,
+    fetchWidth:          Int          = 4,
     /** Fetch slots per FTQ entry; default matches 4 lanes with two halfword slots per lane. */
-    predictWidth:        Int = 8,
+    predictWidth:        Int          = 8,
     /** Number of entries in the fetch target queue / 取指目标队列深度. */
-    ftqEntries:          Int = 64,
+    ftqEntries:          Int          = 64,
     /** Logical register index width / 逻辑寄存器编号位宽. */
-    logicalRegWidth:     Int = 5,
+    logicalRegWidth:     Int          = 5,
     /** Physical register index width after rename / 重命名后物理寄存器编号位宽. */
-    physicalRegWidth:    Int = 8,
+    physicalRegWidth:    Int          = 8,
     /** ROB sequence index width / 重排序缓冲区序号位宽. */
-    robIndexWidth:       Int = 8,
+    robIndexWidth:       Int          = 8,
     /** Issue-queue and memory-queue index width / 发射队列和访存队列索引位宽. */
-    queueIndexWidth:     Int = 8,
+    queueIndexWidth:     Int          = 8,
     /** Number of independently represented exception bits / 异常位图中的异常数量. */
-    exceptionBits:       Int = 16,
+    exceptionBits:       Int          = 16,
     /** Rename width used to encode instruction size metadata / 重命名宽度对应的指令尺寸编码. */
-    renameWidth:         Int = 4,
+    renameWidth:         Int          = 4,
+    commitWidth:         Int          = 4,
     /** Number of load-pipeline dependency slots / 每个源操作数记录的前序 load 依赖槽数量. */
-    loadPipelineWidth:   Int = 2,
+    loadPipelineWidth:   Int          = 2,
     /** Bits per load dependency slot / 单个 load 依赖槽的编码位宽. */
-    loadDependencyWidth: Int = 2,
+    loadDependencyWidth: Int          = 2,
     /** Maximum execution-unit latency represented by busy tables / busy 表可表示的最大执行延迟. */
-    maxLatency:          Int = 16,
+    maxLatency:          Int          = 16,
     /** Maximum execution units addressable by a source code. 源选择编码可寻址的最大执行单元数。 */
-    maxExuCount:         Int = 16,
+    maxExuCount:         Int          = 16,
     /** Maximum number of replicated wakeup destinations / 唤醒复制目的端的最大数量. */
-    maxWakeupCopies:     Int = 2,
+    maxWakeupCopies:     Int          = 2,
     /** Integer RegCache entries / 整数寄存器缓存条目数. */
-    intRegCacheEntries:  Int = 16,
+    intRegCacheEntries:  Int          = 16,
     /** Memory RegCache entries / 访存寄存器缓存条目数. */
-    memRegCacheEntries:  Int = 12,
+    memRegCacheEntries:  Int          = 12,
+    uop:                 AnsUopParams = AnsUopParams(),
   ) {
     require(xlen > 0, "xlen must be positive")
     require(pcWidth > 0, "pcWidth must be positive")
@@ -884,7 +886,8 @@ object Bundles {
     val instr = UInt(params.instructionWidth.W)
 
     /** 当前指令的 PC，用于控制流目标、异常现场和提交端精确状态。 */
-    val pc = UInt(params.pcWidth.W)
+    val pc                = UInt(params.pcWidth.W)
+    val fetchFaultAddress = Valid(UInt(params.pcWidth.W))
 
     /** 前端已识别的取指异常位图；译码器会把它映射到统一异常位图并追加非法指令位。 */
     val exceptionBits = UInt(FetchExceptionBits.width.W)
@@ -913,10 +916,11 @@ object Bundles {
     val instr = UInt(params.instructionWidth.W)
 
     /** 指令 PC。 */
-    val pc              = UInt(params.pcWidth.W)
-    val nextPc          = UInt(params.pcWidth.W)
-    val retireCount     = UInt(2.W)
-    val commitFtqOffset = UInt(params.ftqOffsetWidth.W)
+    val pc                = UInt(params.pcWidth.W)
+    val fetchFaultAddress = Valid(UInt(params.pcWidth.W))
+    val nextPc            = UInt(params.pcWidth.W)
+    val retireCount       = UInt(2.W)
+    val commitFtqOffset   = UInt(params.ftqOffsetWidth.W)
 
     /** 统一异常位图，包含前端异常、取指故障和非法指令。 */
     val exceptionBits = UInt(params.exceptionBits.W)
@@ -1028,10 +1032,10 @@ object Bundles {
     val instr = UInt(params.instructionWidth.W)
 
     /** 指令 PC。 */
-    val pc              = UInt(params.pcWidth.W)
-    val nextPc          = UInt(params.pcWidth.W)
-    val retireCount     = UInt(2.W)
-    val commitFtqOffset = UInt(params.ftqOffsetWidth.W)
+    val pc                = UInt(params.pcWidth.W)
+    val fetchFaultAddress = Valid(UInt(params.pcWidth.W))
+    val nextPc            = UInt(params.pcWidth.W)
+    val commitFtqOffset   = UInt(params.ftqOffsetWidth.W)
 
     /** 统一异常位图；非零时该指令不能产生正常架构写回。 */
     val exceptionBits = UInt(params.exceptionBits.W)
@@ -1113,12 +1117,12 @@ object Bundles {
 
     /** 指令所属的 ROB 条目。 */
     val robIdx        = UInt(params.robIndexWidth.W)
-    val robUopIdx     = UInt(log2Ceil(params.renameWidth).W)
+    val robUopIdx     = UInt(params.uop.uopIndexWidth.W)
     val snapshotFirst = Bool()
     val snapshotSlot  = UInt(2.W)
 
-    /** 当前压缩 ROB 组包含的指令数，不是 16/32-bit 指令字节数。 */
-    val instrSize = UInt(widthFor(params.renameWidth + 1).W)
+    /** 整个 ROB 组的不可变成员、完成和架构退休描述。 */
+    val group = new AnsRobGroupInfo(params.uop)
 
     /** Load Queue 条目号，由分派/LSQ 分配。 */
     val lqIdx = UInt(params.queueIndexWidth.W)
@@ -1392,10 +1396,11 @@ object Bundles {
     val src      = Vec(exuParams.numRegSrc, UInt(exuParams.srcDataWidth.W))
 
     /** Packed immediate; expand with `ImmPacking.extend` before use. */
+    val instr        = UInt(params.instructionWidth.W)
     val imm          = UInt(ImmPacking.width.W)
     val nextPcOffset = UInt(params.pcWidth.W)
     val robIdx       = UInt(params.robIndexWidth.W)
-    val robUopIdx    = UInt(log2Ceil(params.renameWidth).W)
+    val robUopIdx    = UInt(params.uop.uopIndexWidth.W)
     val iqIdx        = UInt(params.queueIndexWidth.W)
     val isFirstIssue = Bool()
 
@@ -1472,7 +1477,7 @@ object Bundles {
     )
     val pdest           = UInt(params.physicalRegWidth.W)
     val robIdx          = UInt(params.robIndexWidth.W)
-    val robUopIdx       = UInt(log2Ceil(params.renameWidth).W)
+    val robUopIdx       = UInt(params.uop.uopIndexWidth.W)
     val fuType          = FuType()
     val intWen          = Bool()
     val fpWen           = Bool()
@@ -1489,6 +1494,7 @@ object Bundles {
     val ftqOffset       = UInt(params.ftqOffsetWidth.W)
     val trapValue       = UInt(params.xlen.W)
     val flushTarget     = Valid(UInt(params.pcWidth.W))
+    val resolvedNextPc  = Valid(UInt(params.pcWidth.W))
   }
 
   /** Register-file write port / 寄存器堆写端口. */

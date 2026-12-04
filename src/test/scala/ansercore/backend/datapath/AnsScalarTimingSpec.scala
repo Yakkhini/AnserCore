@@ -23,7 +23,7 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
   val configs     = AnsIssueParams.allIQs
   val n           = AnsIssueParams.nExu
   val io          = IO(new Bundle {
-    val enq                  = Vec(configs.size, Vec(2, Flipped(Decoupled(new DynInst(p)))))
+    val enq                  = Vec(configs.size, Vec(2, Flipped(Decoupled(new AnsScheduleRequest(p)))))
     val flush                = Input(Valid(new AnsRenameRedirect(p)))
     val ldCancel             = Input(Vec(p.loadPipelineWidth, new LoadCancel))
     val holdSelection        = Input(Vec(n, Bool()))
@@ -68,48 +68,56 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
   val store       = if (memory) Some(Module(new AnsStoreUnitStub(p))) else None
   val loadWakeups = loads.map(_ => Module(new AnsLoadWakeupPipe(p)))
   val loadCancel  = WireInit(io.ldCancel)
-  io.memAttempt           := 0.U.asTypeOf(io.memAttempt)
-  io.memFeedback          := 0.U.asTypeOf(io.memFeedback)
-  io.replaying            := 0.U.asTypeOf(io.replaying)
-  io.memCancel            := loadCancel
-  dp.io.flush             := io.flush
-  dp.io.ldCancel          := loadCancel
-  dp.io.pcMemWrite        := 0.U.asTypeOf(dp.io.pcMemWrite)
-  exu.io.flush            := io.flush
-  wb.io.flush             := io.flush
-  wb.io.fromLsu           := 0.U.asTypeOf(wb.io.fromLsu)
-  wb.io.fromLsuCompletion := 0.U.asTypeOf(wb.io.fromLsuCompletion)
-  bn.io.rcData            := dp.io.rcData
-  bn.io.fromExu           := exu.io.out
-  dp.io.intWriteBack      := wb.io.toIntRf
-  dp.io.fpWriteBack       := wb.io.toFpRf
+  io.memAttempt              := 0.U.asTypeOf(io.memAttempt)
+  io.memFeedback             := 0.U.asTypeOf(io.memFeedback)
+  io.replaying               := 0.U.asTypeOf(io.replaying)
+  io.memCancel               := loadCancel
+  dp.io.flush                := io.flush
+  dp.io.ldCancel             := loadCancel
+  dp.io.pcRead.foreach(_.pc := 0x1000.U)
+  exu.io.control.ready       := false.B
+  exu.io.controlResult.valid := false.B
+  exu.io.controlResult.bits  := 0.U.asTypeOf(exu.io.controlResult.bits)
+  exu.io.flush               := io.flush
+  wb.io.flush                := io.flush
+  wb.io.fromLsu              := 0.U.asTypeOf(wb.io.fromLsu)
+  wb.io.fromLsuCompletion    := 0.U.asTypeOf(wb.io.fromLsuCompletion)
+  bn.io.rcData               := dp.io.rcData
+  for (e <- 0 until n) {
+    bn.io.fromExu(e).valid := exu.io.out(e).valid
+    bn.io.fromExu(e).bits  := exu.io.out(e).bits.data(0)
+  }
+  dp.io.intWriteBack         := wb.io.toIntRf
+  dp.io.fpWriteBack          := wb.io.toFpRf
   when(io.seedInt.wen)(dp.io.intWriteBack(0) := io.seedInt)
   when(io.seedFp.wen)(dp.io.fpWriteBack(0)   := io.seedFp)
-  io.intWb                := wb.io.toIntRf
-  io.fpWb                 := wb.io.toFpRf
-  io.wakeup               := wakeups
-  io.response             := dp.io.toIq
+  io.intWb                   := wb.io.toIntRf
+  io.fpWb                    := wb.io.toFpRf
+  io.wakeup                  := wakeups
+  io.response                := dp.io.toIq
   if (memory) {
     val bridge = Module(new AnsLoadResultBridge(p))
     bridge.io.flush         := io.flush
     bridge.io.cancel        := loadCancel
     for ((load, lane) <- loads.zipWithIndex) {
-      load.io.flush                                       := io.flush
-      load.io.script                                      := io.loadScript(lane)
-      load.io.accept                                      := io.loadAccept(lane)
-      load.io.replayAccept                                := io.replayAccept(lane)
-      load.io.replayEnable                                := io.replayEnable(lane)
-      loadWakeups(lane).io.in                             := load.io.wakeup
-      loadWakeups(lane).io.flush                          := io.flush
-      loadCancel(lane).first                              := io.ldCancel(lane).first || load.io.cancel.first
-      loadCancel(lane).second                             := io.ldCancel(lane).second || load.io.cancel.second
-      wb.io.fromLsu(lane)                                 := load.io.result
-      bridge.io.wakeup(lane)                              := load.io.wakeup
-      bridge.io.result(lane)                              := load.io.result
-      bn.io.fromExu(AnsIssueParams.loadExus(lane).exuIdx) := bridge.io.forward(lane)
-      io.memAttempt(lane)                                 := load.io.attempt
-      io.memFeedback(lane)                                := load.io.feedback
-      io.replaying(lane)                                  := load.io.replaying
+      load.io.flush                                             := io.flush
+      load.io.script                                            := io.loadScript(lane)
+      load.io.accept                                            := io.loadAccept(lane)
+      load.io.replayAccept                                      := io.replayAccept(lane)
+      load.io.replayEnable                                      := io.replayEnable(lane)
+      loadWakeups(lane).io.in                                   := load.io.wakeup
+      loadWakeups(lane).io.flush                                := io.flush
+      loadCancel(lane).first                                    := io.ldCancel(lane).first || load.io.cancel.first
+      loadCancel(lane).second                                   := io.ldCancel(lane).second || load.io.cancel.second
+      wb.io.fromLsu(lane)                                       := load.io.result
+      bridge.io.wakeup(lane)                                    := load.io.wakeup
+      bridge.io.result(lane)                                    := load.io.result
+      bn.io.fromExu(AnsIssueParams.loadExus(lane).exuIdx).valid := bridge.io.forward(lane).valid
+      bn.io.fromExu(AnsIssueParams.loadExus(lane).exuIdx).bits  := bridge.io.forward(lane).bits.data(0)
+      io.memAttempt(lane).valid                                 := load.io.attempt.valid
+      io.memAttempt(lane).bits                                  := load.io.attempt.bits.full
+      io.memFeedback(lane)                                      := load.io.feedback
+      io.replaying(lane)                                        := load.io.replaying
     }
     val st = store.get
     st.io.flush             := io.flush
@@ -123,12 +131,13 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
   for (e <- 0 until n) {
     val ep = AnsIssueParams.exuByIndex(e)
     bn.io.fromDataPath(e) <> dp.io.toBypassNetwork(e)
+    pipes(e).io.frm       := 0.U
     pipes(e).io.flush     := io.flush
     val refuse = io.refuseUncertainData1(e) && ep.isUncertainFu(bn.io.toExu(e).bits.fuType)
     pipes(e).io.in.valid := bn.io.toExu(e).valid && !refuse
     pipes(e).io.in.bits  := bn.io.toExu(e).bits
     bn.io.toExu(e).ready := pipes(e).io.in.ready && !refuse
-    val holdIn  = io.holdUncertainInput(e) && ep.isUncertainFu(pipes(e).io.out.bits.fuType)
+    val holdIn  = io.holdUncertainInput(e) && ep.isUncertainFu(pipes(e).io.out.bits.full.fuType)
     if (memory && ep.memRole.nonEmpty) {
       val request = ep.memRole.get match {
         case AnsLoad         => loads(AnsIssueParams.loadLane(e).get).io.request
@@ -145,7 +154,7 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
       exu.io.in(e).bits     := pipes(e).io.out.bits
       pipes(e).io.out.ready := exu.io.in(e).ready && !holdIn
     }
-    val holdOut = io.holdUncertainResult(e) && ep.isUncertainFu(exu.io.out(e).bits.fuType)
+    val holdOut = io.holdUncertainResult(e) && ep.isUncertainFu(exu.io.out(e).bits.full.fuType)
     wb.io.fromExu(e)       := exu.io.out(e)
     wb.io.fromExu(e).valid := exu.io.out(e).valid && !holdOut
     exu.io.outReady(e)     := wb.io.fromExuReady(e) && !holdOut
@@ -154,7 +163,7 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
     io.data1(e).valid      := bn.io.toExu(e).fire
     io.data1(e).bits       := bn.io.toExu(e).bits
     io.execute(e).valid    := pipes(e).io.out.fire
-    io.execute(e).bits     := pipes(e).io.out.bits
+    io.execute(e).bits     := pipes(e).io.out.bits.full
   }
   val owner = AnsIssueParams.uncertainOwner.exuIdx
   for (i <- 0 until 2) {
@@ -164,7 +173,7 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
     in.bits                      := out.bits
     out.ready                    := in.ready && !io.holdUncertainInput(owner)
     io.uncertainExecute(i).valid := in.fire
-    io.uncertainExecute(i).bits  := in.bits
+    io.uncertainExecute(i).bits  := in.bits.full
   }
   wb.io.fromUncertain.valid := exu.io.uncertainOut.valid && !io.holdUncertainResult(owner)
   wb.io.fromUncertain.bits  := exu.io.uncertainOut.bits
@@ -427,15 +436,20 @@ class AnsScalarTimingSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       // A zero-lat BJU loses a real PRF read to ALU1. Its consumers and successor retry.
       init()
       drive(2, 0, FuType.jmp, 1, 10)
+      val jump = dut.io.enq(2)(0).bits
+      jump.fuOpType.poke(JumpOpType.jalr)
+      jump.instr.poke(0x6f.U)
+      jump.srcType(1).poke(SrcType.immediate.U); jump.immType.poke(ImmType.i.U)
       drive(1, 0, FuType.alu, 4, 20)
       drive(0, 0, FuType.alu, 2, 11, src0 = 10, waiting = true)
       drive(2, 1, FuType.alu, 3, 12, src0 = 11, waiting = true)
       send(); tick(20)
       for (rob <- 1 to 3) events.exists(e => e.stage == "block0" && e.rob == rob) shouldBe true
       one("execute", 1).src shouldBe 11
-      one("execute", 2).src shouldBe 18
-      one("execute", 3).src shouldBe 25
-      result(12).data shouldBe 32
+      result(10).data shouldBe 0x1004 // JALR supplies its architectural link, not the old stub sum.
+      one("execute", 2).src shouldBe 0x1004
+      one("execute", 3).src shouldBe 0x100b
+      result(12).data shouldBe 0x1012
 
       // Consumer repeatedly loses RD5 after a successful producer; retry reads the committed value.
       init()
@@ -465,7 +479,9 @@ class AnsScalarTimingSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       drive(0, 0, FuType.csr, 3, 12); send(); tick(6)
       one("data1", 3) // CSR request slot is available while DIV is waiting.
       dut.io.holdUncertainInput(1).poke(false.B); tick(20)
-      for (dest <- 10 to 12) result(dest).data shouldBe 18
+      for (dest <- 10 to 11) result(dest).data shouldBe 18
+      // The timing stub receives only CSR rs1 now; CSR has no second register operand.
+      result(12).data shouldBe 11
       for (rob <- 1 to 3) one("robWb", rob)
       dut.io.counts.foreach(_.expect(0.U))
 
@@ -709,7 +725,7 @@ class AnsScalarTimingSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       // its cadence and completes alongside the first uncertain result on another port.
       for (firstFu <- Seq(FuType.div, FuType.csr, FuType.fence)) {
         init(); dut.io.holdUncertainResult(1).poke(true.B)
-        val secondFu  = if (firstFu == FuType.div) FuType.csr else FuType.div
+        val secondFu   = if (firstFu == FuType.div) FuType.csr else FuType.div
         drive(0, 0, firstFu, 1, 10, writes  = firstFu != FuType.fence); send(); tick(5)
         drive(0, 0, secondFu, 2, 11); send(); tick(5)
         one("execute", 1); one("execute", 2)
@@ -719,15 +735,17 @@ class AnsScalarTimingSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
           if (k == 6) dut.io.holdUncertainResult(1).poke(false.B)
         }
         tick(16)
-        val c1        = one("robWb", 1); val c2 = one("robWb", 2)
+        val c1         = one("robWb", 1); val c2 = one("robWb", 2)
         c2.cycle shouldBe c1.cycle + 1
-        c1.exu shouldBe AnsIssueParams.nExu; c2.exu shouldBe AnsIssueParams.nExu
+        c1.exu shouldBe AnsIssueParams.uncertainCompletionIdx
+        c2.exu shouldBe AnsIssueParams.uncertainCompletionIdx
         events.count(e => e.stage == "robWb" && e.cycle == c1.cycle) shouldBe 2
         if (firstFu == FuType.fence) events.exists(e => e.stage == "intWb" && e.dest == 10) shouldBe false
-        else { result(10).exu shouldBe 3; result(10).data shouldBe 18 }
-        result(11).exu shouldBe 3; result(11).data shouldBe 18
+        else { result(10).exu shouldBe 3; result(10).data shouldBe (if (firstFu == FuType.csr) 11 else 18) }
+        val secondData = if (secondFu == FuType.csr) 11 else 18
+        result(11).exu shouldBe 3; result(11).data shouldBe secondData
         events.exists(e => e.stage == "wake" && (e.rob == 1 || e.rob == 2)) shouldBe false
-        one("execute", 3).src shouldBe 18; result(12).data shouldBe 25
+        one("execute", 3).src shouldBe secondData; result(12).data shouldBe secondData + 7
         for (k <- 0 until 12) {
           result(40 + k).cycle shouldBe one("data0", 20 + k).cycle + 4
           result(40 + k).exu shouldBe 1; result(40 + k).data shouldBe 18

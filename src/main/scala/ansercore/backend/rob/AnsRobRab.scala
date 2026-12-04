@@ -12,13 +12,13 @@ class AnsRabPtr(size: Int) extends CircularQueuePtr[AnsRabPtr](size) {
 }
 
 class AnsRobRabIO(val params: BundleParams, val config: AnsRobParams) extends Bundle {
-  val enq        = Input(Vec(config.renameWidth, Valid(new DynInst(params))))
+  val enq        = Input(Vec(config.renameWidth, Valid(new ansercore.backend.dispatch.AnsRobAdmission(params))))
   val demand     = Input(UInt(config.enqueueCountWidth.W))
-  val commitSize = Input(UInt(log2Ceil(config.commitWidth * config.renameWidth + 1).W))
+  val commitSize = Input(UInt(config.rabCommitCountWidth.W))
   val redirect   = Input(Bool())
   val recovering = Input(Bool())
   val startWalk  = Input(Valid(new AnsRabPtr(config.rabSize)))
-  val walkSize   = Input(UInt(log2Ceil(config.walkWidth * config.renameWidth + 1).W))
+  val walkSize   = Input(UInt(config.rabWalkCountWidth.W))
   val walkLast   = Input(Bool())
   val finish     = Input(Bool())
   val canAccept  = Output(Bool())
@@ -95,7 +95,7 @@ class AnsRobRab(val params: BundleParams, val config: AnsRobParams) extends Modu
   }
 
   val occupancy = CircularQueuePtrHelper.distanceBetween(enqPtr, deqPtr)
-  io.canAccept := !io.recovering && occupancy +& io.demand <= (config.rabSize - 2 * config.renameWidth).U
+  io.canAccept := !io.recovering && occupancy +& io.demand <= (config.rabSize - config.rabDispatchReserve).U
   io.commitEnd := commitBudget === 0.U && !io.commitSize.orR
   io.walkEnd   := walking && lastSeen && walkBudget === 0.U
   io.enqPtr    := enqPtr

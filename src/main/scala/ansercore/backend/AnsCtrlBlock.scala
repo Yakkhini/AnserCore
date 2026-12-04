@@ -45,8 +45,10 @@ class AnsCtrlBlockDebugIO(val params: BundleParams = BundleParams()) extends Bun
 /** CtrlBlock 顶层端口。 */
 class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   private val robConfig = AnsRobParams.from(params)
+  val robPrecisePending = Input(Bool())
+  val robFlushAccepted  = Output(Bool())
   val robFlush          = Input(Valid(new AnsRobFlushInfo(params)))
-  val branchRedirects   = Input(Vec(AnsIssueParams.nExu + 1, Valid(new AnsRobFlushInfo(params))))
+  val branchRedirects   = Input(Vec(1, Valid(new AnsBranchRedirect(params))))
   val robHead           = Input(new AnsRobPtr(robConfig))
   val robTail           = Input(new AnsRobPtr(robConfig))
   val robRecovering     = Input(Bool())
@@ -74,9 +76,9 @@ class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   val snptIsFull   = Input(Bool())
 
   // Dispatch -> IQ / ROB / LSQ 边界。
-  val toIssueQueues = Vec(AnsDispatchParams.IQEnqSum, Decoupled(new DynInst(params)))
+  val toIssueQueues = Vec(AnsDispatchParams.IQEnqSum, Decoupled(new ansercore.backend.issue.AnsScheduleRequest(params)))
   val enqRob        = Flipped(new AnsRobEnqIO(params))
-  val lsqEnq        = Flipped(new AnsLsqEnqIO(params))
+  val lsqEnq        = Output(new AnsLsqEnqOut(params))
 
   // Scheduler / MemBlock 回送的状态。
   val IQValidNumVec         = Input(Vec(AnsIssueParams.nExu, UInt(AnsDispatchParams.iqValidNumWidth.W)))
@@ -106,15 +108,18 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams(), val integratedRob:
   val snapshotCreate  = Wire(Valid(new AnsSnapshotCreate(params, AnsRobParams.from(params))))
   io.snapshotRestore  := 0.U.asTypeOf(io.snapshotRestore)
   io.frontendRedirect := 0.U.asTypeOf(io.frontendRedirect)
+  io.robFlushAccepted := false.B
   if (integratedRob) {
     val config    = AnsRobParams.from(params)
-    val redirects = Module(new AnsRobRedirect(params, config, AnsIssueParams.nExu + 1))
-    redirects.io.rob      := io.robFlush
-    redirects.io.branches := io.branchRedirects
-    redirects.io.head     := io.robHead
-    redirects.io.tail     := io.robTail
-    controlRedirect       := redirects.io.control
-    io.frontendRedirect   := redirects.io.out
+    val redirects = Module(new AnsRobRedirect(params, config, 1))
+    redirects.io.rob            := io.robFlush
+    redirects.io.precisePending := io.robPrecisePending
+    io.robFlushAccepted         := redirects.io.robAccepted
+    redirects.io.branches       := io.branchRedirects
+    redirects.io.head           := io.robHead
+    redirects.io.tail           := io.robTail
+    controlRedirect             := redirects.io.control
+    io.frontendRedirect         := redirects.io.out
     val snapshots = Module(new AnsRobSnapshot(params, config))
     snapshots.io.create     := snapshotCreate
     snapshots.io.capture    := io.snapshotCapture
@@ -166,7 +171,7 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams(), val integratedRob:
   decode.io.accept := accept
 
   // Fusion samples the same accepted transaction as decodedT1.
-  fusion.io.disableFusion := io.disableFusion
+  fusion.io.disableFusion := io.disableFusion || io.singleStep
   fusion.io.accept        := accept
   for (lane <- 0 until width) {
     fusion.io.in(lane).valid := io.in(lane).valid
@@ -189,6 +194,7 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams(), val integratedRob:
   // Fusion patches the held instruction before it enters rename.
   val renameBits = Wire(Vec(width, new DecodedInst(params)))
   renameBits := decodedT1
+  when(io.singleStep)(renameBits.foreach(_.canRobCompress := false.B))
   for (lane <- 0 until width - 1) {
     fusion.io.out(lane).bits.update(renameBits(lane))
     when(fusion.io.clear(lane + 1)) {
@@ -262,18 +268,13 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams(), val integratedRob:
     dispatch.io.toIssueQueues(port).ready := io.toIssueQueues(port).ready
   }
 
+  io.enqRob.probe                         := dispatch.io.enqRob.probe
   io.enqRob.needAlloc                     := dispatch.io.enqRob.needAlloc
   io.enqRob.req                           := dispatch.io.enqRob.req
-  dispatch.io.enqRob.canAccept            := io.enqRob.canAccept
   dispatch.io.enqRob.canAcceptForDispatch := io.enqRob.canAcceptForDispatch
   dispatch.io.enqRob.isEmpty              := io.enqRob.isEmpty
-  dispatch.io.enqRob.resp                 := io.enqRob.resp
 
-  io.lsqEnq.needAlloc          := dispatch.io.lsqEnq.needAlloc
-  io.lsqEnq.req                := dispatch.io.lsqEnq.req
-  io.lsqEnq.iqAccept           := dispatch.io.lsqEnq.iqAccept
-  dispatch.io.lsqEnq.canAccept := io.lsqEnq.canAccept
-  dispatch.io.lsqEnq.resp      := io.lsqEnq.resp
+  io.lsqEnq.req := dispatch.io.lsqEnq.req
 
   io.stallReason := rename.io.stallReason
 

@@ -15,6 +15,7 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   it should "not accept a second uncertain operation while the pipe is draining" in {
     // MUL0 同时有固定 MUL 和 uncertain DIV。
     test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(AnsIssueParams.exuIdxOf("MUL0")))) { dut =>
+      dut.io.frm.poke(0.U)
       dut.io.uncertainOut.foreach(_.ready.poke(false.B)); zero(dut.io.flush)
       dut.io.in.valid.poke(false.B)
       zero(dut.io.in.bits)
@@ -32,7 +33,6 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       dut.clock.step()
       dut.io.in.valid.poke(false.B)
       dut.io.uncertainOut(0).valid.expect(true.B)
-      dut.io.uncertainOut(0).bits.fuType.expect(FuType.div.U)
 
       // pipe 正在排空 DIV 时，第二条 DIV 不能被接收。
       dut.io.in.valid.poke(true.B)
@@ -44,12 +44,13 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       dut.io.in.ready.expect(true.B)
       dut.clock.step()
       dut.io.out.valid.expect(true.B)
-      dut.io.out.bits.fuType.expect(FuType.mul.U)
+      dut.io.out.bits.localFu.get.expect(0.U)
     }
   }
 
   it should "hold a complete uncertain request while fixed requests pass on consecutive cycles" in {
     test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(1))) { dut =>
+      dut.io.frm.poke(0.U)
       dut.io.uncertainOut.foreach(_.ready.poke(false.B)); zero(dut.io.flush); zero(dut.io.in.bits);
       dut.io.in.valid.poke(false.B); dut.io.out.ready.poke(false.B)
       dut.reset.poke(true.B); dut.clock.step(); dut.reset.poke(false.B)
@@ -66,9 +67,8 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
         dut.clock.step()
         dut.io.out.bits.robIdx.expect(r.U); dut.io.uncertainBusy.expect(FuType.div.U)
       }
-      dut.io.in.valid.poke(false.B); dut.clock.step()
-      dut.io.uncertainOut(0).bits.fuType.expect(FuType.div.U); dut.io.uncertainOut(0).bits.robIdx.expect(3.U)
-      dut.io.uncertainOut(0).bits.src(0).expect(123.U); dut.io.uncertainOut(0).bits.src(1).expect(456.U)
+      dut.io.in.valid.poke(false.B); dut.clock.step(); dut.io.uncertainOut(0).bits.robIdx.expect(3.U)
+      dut.io.uncertainOut(0).bits.src.get(0).expect(123.U); dut.io.uncertainOut(0).bits.src.get(1).expect(456.U)
       dut.io.uncertainOut(0).ready.poke(true.B)
       dut.clock.step(); dut.io.uncertainBusy.expect(0.U)
     }
@@ -76,6 +76,7 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
 
   it should "flush each input slot by its own ROB identity" in {
     test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(1))) { dut =>
+      dut.io.frm.poke(0.U)
       dut.io.uncertainOut.foreach(_.ready.poke(false.B)); zero(dut.io.flush); zero(dut.io.in.bits);
       dut.io.in.valid.poke(false.B); dut.io.out.ready.poke(false.B)
       dut.reset.poke(true.B); dut.clock.step(); dut.reset.poke(false.B)
@@ -91,6 +92,7 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
 
   it should "hold DIV and CSR requests independently with complete operands and conservative refill" in {
     test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(1))) { d =>
+      d.io.frm.poke(0.U)
       zero(d.io.flush); zero(d.io.in.bits); d.io.in.valid.poke(false.B)
       d.io.out.ready.poke(true.B); d.io.uncertainOut.foreach(_.ready.poke(false.B))
       d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B)
@@ -104,8 +106,13 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       d.io.uncertainBusy.expect((FuType.div | FuType.csr | FuType.fence).U)
       for ((out, i) <- d.io.uncertainOut.zipWithIndex) {
         out.valid.expect(true.B); out.bits.robIdx.expect((i + 1).U)
-        out.bits.src(0).expect((100 + i).U); out.bits.pdest.expect((20 + i).U)
-        out.bits.commitSelfFlush.expect((i == 1).B)
+        if (i == 0) {
+          out.bits.src.get(0).expect(100.U); out.bits.pdest.get.expect(20.U)
+        } else {
+          val body = out.bits.controlBody.get.peek().litValue
+          ((body >> 41) & ((BigInt(1) << 64) - 1)) shouldBe BigInt(101)
+          ((body >> 1) & 255) shouldBe BigInt(21)
+        }
       }
       d.io.uncertainOut(1).ready.poke(true.B); d.io.in.ready.expect(false.B)
       d.clock.step(); d.io.in.ready.expect(true.B)
@@ -117,6 +124,7 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   it should "assert if a fixed EXU input is refused" in {
     assertThrows[chiseltest.ChiselAssertionError] {
       test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(0))) { dut =>
+        dut.io.frm.poke(0.U)
         dut.io.uncertainOut.foreach(_.ready.poke(false.B)); zero(dut.io.flush); zero(dut.io.in.bits);
         dut.io.in.valid.poke(false.B); dut.io.out.ready.poke(false.B)
         dut.reset.poke(true.B); dut.clock.step(); dut.reset.poke(false.B)
@@ -125,4 +133,26 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       }
     }
   }
+  it should "retain fence operands and x0 semantics in the compact control union" in {
+    test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(1))) { d =>
+      zero(d.io.flush); zero(d.io.in.bits); d.io.frm.poke(0.U)
+      d.io.in.valid.poke(false.B); d.io.out.ready.poke(true.B)
+      d.io.uncertainOut.foreach(_.ready.poke(false.B))
+      d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B)
+      d.io.in.valid.poke(true.B); d.io.in.bits.fuType.poke(FuType.fence.U)
+      d.io.in.bits.src(0).poke(0.U); d.io.in.bits.src(1).poke(0xabc.U)
+      // rs1=x5 has value zero; it must not become architectural x0.
+      val raw  = (BigInt(0xabc) << 20) | (5 << 15) | 0x0f
+      d.io.in.bits.instr.poke(raw.U)
+      d.clock.step(); d.io.in.valid.poke(false.B); zero(d.io.in.bits); d.clock.step(3)
+      val out  = d.io.uncertainOut(1)
+      out.valid.expect(true.B); out.bits.controlIsFence.get.expect(true.B)
+      val body = out.bits.controlBody.get.peek().litValue
+      (body >> 78) shouldBe BigInt(0)
+      ((body >> 14) & ((BigInt(1) << 64) - 1)) shouldBe BigInt(0xabc)
+      ((body >> 2) & 4095) shouldBe BigInt(0xabc)
+      (body & 2) shouldBe BigInt(0)
+    }
+  }
+
 }

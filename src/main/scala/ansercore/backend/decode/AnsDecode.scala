@@ -904,7 +904,7 @@ object AnsSystemDecode extends AnsDecodeConstants with AnsDecodeSources {
   import FuType.{alu, csr, fence, stu}
 
   val decodeArray: Array[(BitPat, AnsDecodeBase)] = Array(
-    // Zicsr。立即数类型为 Z：{rd, rs1, csr} 拼接，CSR 地址位于低 12 位。
+    // Zicsr：Z immediate 保存 CSR 地址；原始 instr 随请求传至 CSR，保留 rs1/zimm 和 rd。
     entry(
       CSRRW,
       Seq(SrcType.integer, SrcType.immediate, SrcType.none),
@@ -967,9 +967,9 @@ object AnsSystemDecode extends AnsDecodeConstants with AnsDecodeSources {
     ),
     entry(ECALL, noSources, csr, CSROpType.ecall, blockBackward                      = true, commitSelfFlush = true),
     entry(EBREAK, noSources, csr, CSROpType.ebreak, blockBackward                    = true, commitSelfFlush = true),
-    entry(SRET, noSources, csr, CSROpType.sret, blockBackward                        = true, commitSelfFlush = true),
-    entry(MRET, noSources, csr, CSROpType.mret, blockBackward                        = true, commitSelfFlush = true),
-    entry(WFI, noSources, csr, CSROpType.wfi, blockBackward                          = true),
+    entry(SRET, noSources, csr, CSROpType.sret, waitForward                          = true, blockBackward   = true, commitSelfFlush = true),
+    entry(MRET, noSources, csr, CSROpType.mret, waitForward                          = true, blockBackward   = true, commitSelfFlush = true),
+    entry(WFI, noSources, csr, CSROpType.wfi, waitForward                            = true, blockBackward   = true),
     entry(WRS_NTO, noSources, csr, CSROpType.wrsNto, blockBackward                   = true),
     entry(WRS_STO, noSources, csr, CSROpType.wrsSto, blockBackward                   = true),
     // 排序与缓存管理。
@@ -1325,15 +1325,16 @@ class AnsDecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   decoded := 0.U.asTypeOf(new DecodedInst(params))
 
   // 身份信息即使非法也要透传。
-  decoded.instr            := ctrlFlow.instr
-  decoded.pc               := ctrlFlow.pc
-  decoded.nextPc           := ctrlFlow.pc + Mux(isCompressed, 2.U, 4.U)
-  decoded.retireCount      := 1.U
-  decoded.commitFtqOffset  := ctrlFlow.ftqOffset
-  decoded.predictedTaken   := ctrlFlow.predictedTaken
-  decoded.ftqPtr           := ctrlFlow.ftqPtr
-  decoded.ftqOffset        := ctrlFlow.ftqOffset
-  decoded.isLastInFtqEntry := ctrlFlow.isLastInFtqEntry
+  decoded.instr             := ctrlFlow.instr
+  decoded.fetchFaultAddress := ctrlFlow.fetchFaultAddress
+  decoded.pc                := ctrlFlow.pc
+  decoded.nextPc            := ctrlFlow.pc + Mux(isCompressed, 2.U, 4.U)
+  decoded.retireCount       := 1.U
+  decoded.commitFtqOffset   := ctrlFlow.ftqOffset
+  decoded.predictedTaken    := ctrlFlow.predictedTaken
+  decoded.ftqPtr            := ctrlFlow.ftqPtr
+  decoded.ftqOffset         := ctrlFlow.ftqOffset
+  decoded.isLastInFtqEntry  := ctrlFlow.isLastInFtqEntry
 
   decoded.fuType            := fuType
   decoded.fuOpType          := fuOpType

@@ -31,9 +31,8 @@ class AnsExuStubSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       // MUL0 的 DIV 进入 uncertain 槽并保持。
       dut.io.outReady(mul0).poke(false.B)
       dut.io.uncertainIn(0).valid.poke(true.B)
-      dut.io.uncertainIn(0).bits.fuType.poke(FuType.div.U)
-      dut.io.uncertainIn(0).bits.intWen.poke(true.B)
-      dut.io.uncertainIn(0).bits.pdest.poke(5.U)
+      dut.io.uncertainIn(0).bits.wen.get.poke(true.B)
+      dut.io.uncertainIn(0).bits.pdest.get.poke(5.U)
       dut.io.uncertainIn(0).bits.robIdx.poke(2.U)
       dut.io.uncertainIn(0).ready.expect(true.B)
       dut.clock.step()
@@ -63,11 +62,11 @@ class AnsExuStubSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.reset.poke(true.B); dut.clock.step(); dut.reset.poke(false.B)
       val in = dut.io.uncertainIn(0)
       dut.io.outReady(1).poke(false.B)
-      in.valid.poke(true.B); in.bits.fuType.poke(FuType.div.U); in.bits.robIdx.poke(5.U)
+      in.valid.poke(true.B); in.bits.robIdx.poke(5.U)
       dut.clock.step()
       dut.io.flush.valid.poke(true.B); dut.io.flush.bits.robIdx.poke(5.U)
       dut.io.flush.bits.flushItself.poke(true.B)
-      in.bits.robIdx.poke(3.U); in.bits.src(0).poke(9.U); in.bits.src(1).poke(4.U)
+      in.bits.robIdx.poke(3.U); in.bits.src.get(0).poke(9.U); in.bits.src.get(1).poke(4.U)
       in.ready.expect(true.B); dut.clock.step(); in.valid.poke(false.B); zero(dut.io.flush)
       dut.io.uncertainOut.valid.expect(true.B); dut.io.uncertainOut.bits.robIdx.expect(3.U)
       dut.io.uncertainOut.bits.data(0).expect(13.U)
@@ -82,7 +81,7 @@ class AnsExuStubSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
         dut.io.in.foreach { in => in.valid.poke(false.B); zero(in.bits) }
         dut.io.outReady.foreach(_.poke(true.B))
         dut.reset.poke(true.B); dut.clock.step(); dut.reset.poke(false.B)
-        dut.io.in(0).valid.poke(true.B); dut.io.in(0).bits.fuType.poke(FuType.alu.U)
+        dut.io.in(0).valid.poke(true.B);
         dut.io.outReady(0).poke(false.B); dut.clock.step()
       }
     }
@@ -94,19 +93,65 @@ class AnsExuStubSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.outReady.foreach(_.poke(true.B)); dut.io.uncertainOut.ready.poke(false.B)
       dut.reset.poke(true.B); dut.clock.step(); dut.reset.poke(false.B)
       val div = dut.io.uncertainIn(0)
-      div.valid.poke(true.B); div.bits.fuType.poke(FuType.div.U); div.bits.robIdx.poke(1.U)
-      div.bits.intWen.poke(true.B); div.bits.src(0).poke(9.U); div.bits.src(1).poke(4.U)
-      div.bits.commitSelfFlush.poke(true.B); div.bits.pdest.poke(17.U)
+      div.valid.poke(true.B); div.bits.robIdx.poke(1.U)
+      div.bits.wen.get.poke(true.B); div.bits.src.get(0).poke(9.U); div.bits.src.get(1).poke(4.U)
+      div.bits.pdest.get.poke(17.U)
       dut.clock.step(); div.valid.poke(false.B)
       val in  = dut.io.in(1)
-      in.valid.poke(true.B); in.bits.fuType.poke(FuType.mul.U); in.bits.robIdx.poke(2.U); dut.clock.step()
+      in.valid.poke(true.B); in.bits.robIdx.poke(2.U); dut.clock.step()
       in.bits.robIdx.poke(3.U); dut.clock.step(); in.valid.poke(false.B)
       dut.io.out(1).bits.robIdx.expect(2.U)
       dut.io.uncertainOut.valid.expect(true.B); dut.io.uncertainOut.bits.robIdx.expect(1.U)
-      dut.io.uncertainOut.bits.commitSelfFlush.expect(true.B); dut.io.uncertainOut.bits.pdest.expect(17.U)
+      dut.io.uncertainOut.bits.commitSelfFlush.expect(false.B); dut.io.uncertainOut.bits.pdest.expect(17.U)
       dut.io.uncertainOut.bits.data(0).expect(13.U)
       dut.io.uncertainOut.ready.poke(true.B); dut.clock.step()
       dut.io.out(1).bits.robIdx.expect(3.U); dut.io.uncertainOut.valid.expect(false.B)
     }
   }
+  it should "report actual jump and branch successors independently of prediction" in {
+    test(new AnsExuBlockStub()) { d =>
+      zero(d.io.flush); d.io.control.ready.poke(false.B)
+      d.io.controlResult.valid.poke(false.B); zero(d.io.controlResult.bits)
+      (d.io.in ++ d.io.uncertainIn).foreach { in => in.valid.poke(false.B); zero(in.bits) }
+      d.io.outReady.foreach(_.poke(true.B)); d.io.uncertainOut.ready.poke(true.B)
+      def check(
+        fu:                Int,
+        op:                UInt,
+        immType:           Int,
+        imm:               Int,
+        a:                 BigInt,
+        b:                 BigInt,
+        target:            Int,
+        correctPrediction: Boolean,
+      ): Unit = {
+        val port = AnsIssueParams.allExus.indexWhere(_.fuTypes.contains(fu))
+        port should be >= 0
+        val in   = d.io.in(port)
+        zero(in.bits)
+        in.bits.localFu.get.poke((if (fu == FuType.jmp) 1 else 0).U); in.bits.op.get.poke(op)
+        in.bits.imm.get.poke(imm.U)
+        in.bits.src.get(0).poke(a.U); in.bits.src.get(1).poke(b.U)
+        in.bits.pc.get.poke(0x1000.U); in.bits.isRvc.get.poke(true.B)
+        in.valid.poke(true.B)
+        var seen = 0
+        for (_ <- 0 until 8) {
+          if (d.io.out(port).valid.peek().litToBoolean) {
+            seen += 1
+            d.io.out(port).bits.branchTarget.get.expect(target.U)
+            if (fu == FuType.jmp) d.io.out(port).bits.data(0).expect(0x1002.U)
+            d.io.out(port).bits.branchRedirect.get.expect(true.B)
+          }
+          d.clock.step(); in.valid.poke(false.B)
+        }
+        seen shouldBe 1
+      }
+      check(FuType.jmp, JumpOpType.jal, ImmType.j, 8, 0, 0, 0x1010, true)
+      check(FuType.jmp, JumpOpType.jalr, ImmType.i, 0xfff, 0x2002, 0, 0x2000, false)
+      check(FuType.brh, BRUOpType.beq, ImmType.b, 8, 5, 5, 0x1010, true)
+      check(FuType.brh, BRUOpType.bne, ImmType.b, 8, 5, 5, 0x1002, false)
+      check(FuType.brh, BRUOpType.blt, ImmType.b, 8, (BigInt(1) << 64) - 1, 1, 0x1010, true)
+      check(FuType.brh, BRUOpType.bltu, ImmType.b, 8, (BigInt(1) << 64) - 1, 1, 0x1002, true)
+    }
+  }
+
 }

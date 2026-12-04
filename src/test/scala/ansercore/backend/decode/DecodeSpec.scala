@@ -78,6 +78,8 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private def clearStatic(inst: StaticInst): Unit = {
     inst.instr.poke(0.U)
     inst.pc.poke(0.U)
+    inst.fetchFaultAddress.valid.poke(false.B)
+    inst.fetchFaultAddress.bits.poke(0.U)
     inst.exceptionBits.poke(0.U)
     inst.predictedTaken.poke(false.B)
     inst.isLastInFtqEntry.poke(false.B)
@@ -315,4 +317,14 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       }
     }
   }
+  it should "serialize trap returns and WFI in both dispatch directions" in {
+    test(new AnsDecodeUnit(params)) { d =>
+      for (instruction <- Seq(0x30200073L, 0x10200073L, 0x10500073L)) {
+        driveUnit(d, BigInt(instruction))
+        d.io.deq.decodedInst.waitForward.expect(true.B)
+        d.io.deq.decodedInst.blockBackward.expect(true.B)
+      }
+    }
+  }
+
 }

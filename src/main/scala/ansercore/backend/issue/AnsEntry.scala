@@ -155,7 +155,7 @@ class AnsEntry(
     val responses = ports.flatMap(_.responses)
     val hits      = responses.map { r =>
       val feedback = r.bits
-      r.valid && feedback.robIdx === entryReg.payload.robIdx &&
+      r.valid && feedback.robIdx === entryReg.status.robIdx &&
       feedback.robUopIdx === entryReg.payload.robUopIdx && feedback.lqIdx === entryReg.payload.lqIdx &&
       feedback.sqIdx === entryReg.payload.sqIdx
     }

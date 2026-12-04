@@ -20,7 +20,7 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       d.io.demand.poke(4.U); d.io.commitSize.poke(0.U)
       d.io.walkSize.poke(0.U); d.io.walkLast.poke(false.B)
       d.io.redirect.poke(false.B); d.io.recovering.poke(false.B); d.io.finish.poke(false.B)
-      for (base <- 0 until 504 by 4) {
+      for (base <- 0 until (c.rabSize - 2 * c.renameWidth) by 4) {
         d.io.canAccept.expect(true.B)
         for (lane <- 0 until 4) {
           val e = d.io.enq(lane)
@@ -87,8 +87,8 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         }
         d.clock.step(); zero(d.io.enq)
       }
-      // Pass both the 512-entry storage boundary and the 1024-tag boundary.
-      for (base <- 0 until 1020 by 4) {
+      // Pass both the physical RAB boundary and the 2x flag boundary.
+      for (base <- 0 until (2 * c.rabSize - 4) by 4) {
         enqueue(base)
         d.io.commitSize.poke(4.U); d.clock.step(); d.io.commitSize.poke(0.U)
         for (lane <- 0 until 4) {
@@ -97,21 +97,21 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         }
         d.clock.step(); d.io.occupancy.expect(0.U)
       }
-      d.io.deqPtr.flag.expect(true.B); d.io.deqPtr.value.expect(508.U)
-      enqueue(1020); enqueue(1024)
+      d.io.deqPtr.flag.expect(true.B); d.io.deqPtr.value.expect((c.rabSize - 4).U)
+      enqueue(2 * c.rabSize - 4); enqueue(2 * c.rabSize)
       d.io.enqPtr.flag.expect(false.B); d.io.enqPtr.value.expect(4.U)
       d.io.occupancy.expect(8.U)
       d.io.redirect.poke(true.B); d.io.recovering.poke(true.B); d.clock.step()
       d.io.redirect.poke(false.B)
       d.io.startWalk.valid.poke(true.B)
-      d.io.startWalk.bits.flag.poke(true.B); d.io.startWalk.bits.value.poke(508.U)
+      d.io.startWalk.bits.flag.poke(true.B); d.io.startWalk.bits.value.poke((c.rabSize - 4).U)
       d.clock.step(); d.io.startWalk.valid.poke(false.B)
       d.io.walkSize.poke(6.U); d.io.walkLast.poke(true.B); d.clock.step()
       d.io.walkSize.poke(0.U); d.io.walkLast.poke(false.B)
       for (base <- Seq(0, 4)) {
         for (lane <- 0 until 4) {
           d.io.rabCommits.walkValid(lane).expect((base + lane < 6).B)
-          if (base + lane < 6) d.io.rabCommits.info(lane).pdest.expect(((1020 + base + lane) % 128 + 1).U)
+          if (base + lane < 6) d.io.rabCommits.info(lane).pdest.expect(((2 * c.rabSize - 4 + base + lane) % 128 + 1).U)
         }
         d.clock.step()
       }
@@ -172,12 +172,12 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         ptr.flag.poke(((encoded & 128) != 0).B); ptr.value.poke((encoded & 127).U)
       }
       def rabPtr(ptr: AnsRabPtr, encoded: Int): Unit = {
-        ptr.flag.poke(((encoded & 512) != 0).B); ptr.value.poke((encoded & 511).U)
+        ptr.flag.poke(((encoded & c.rabSize) != 0).B); ptr.value.poke((encoded & (c.rabSize - 1)).U)
       }
       for (n <- 0 until 12) {
-        val slot = n              % 4
-        val rob  = (124 + 13 * n) % 256
-        val rab  = (508 + 61 * n) % 1024
+        val slot = n                        % 4
+        val rob  = (124 + 13 * n)           % 256
+        val rab  = (c.rabSize - 4 + 61 * n) % (2 * c.rabSize)
         robPtr(d.io.deqPtr, rob)
         d.io.create.valid.poke(true.B); d.io.create.bits.slot.poke(slot.U)
         robPtr(d.io.create.bits.robPtr, rob)
@@ -192,8 +192,8 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         d.io.selection.valid.expect(true.B); d.io.selection.bits.slot.expect(slot.U)
         d.io.selection.bits.robPtr.flag.expect(((rob & 128) != 0).B)
         d.io.selection.bits.robPtr.value.expect((rob & 127).U)
-        d.io.selection.bits.rabPtr.flag.expect(((rab & 512) != 0).B)
-        d.io.selection.bits.rabPtr.value.expect((rab & 511).U)
+        d.io.selection.bits.rabPtr.flag.expect(((rab & c.rabSize) != 0).B)
+        d.io.selection.bits.rabPtr.value.expect((rab & (c.rabSize - 1)).U)
         robPtr(d.io.deqPtr, (rob + 1) % 256)
         d.io.control.snptDeq.expect(true.B); d.clock.step()
         d.io.lastSnapshot.valid.expect(false.B)
@@ -219,6 +219,7 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
   behavior of "AnsRobRedirect"
   it should "broadcast the oldest candidate, prefer precise traps on ties and reject stale branches" in {
     test(new AnsRobRedirect(p, c, 2)) { d =>
+      d.io.precisePending.poke(false.B)
       zero(d.io.rob); zero(d.io.branches); zero(d.io.head); zero(d.io.tail)
       d.io.head.value.poke(120.U); d.io.tail.flag.poke(true.B); d.io.tail.value.poke(12.U)
       d.io.branches(0).valid.poke(true.B); d.io.branches(0).bits.robIdx.poke(132.U)
@@ -238,40 +239,44 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     }
   }
   behavior of "AnsRobCommit"
-  it should "preserve the local exception bitmap and apply serializing and floating retirement boundaries" in {
+  it should "wait for the selected event and query the singleton fault anchor" in {
     test(new AnsRobCommit(p, c)) { d =>
-      zero(d.io.candidates); zero(d.io.oldestException)
-      d.io.blocked.poke(false.B); d.io.mmioBusy.poke(false.B)
-      d.io.interruptPending.poke(false.B); d.io.hasWaitForward.poke(false.B)
-      d.io.wfiEvent.poke(false.B); d.io.criticalError.poke(false.B)
-      d.io.trapTarget.poke(0x8000.U)
-      val head = d.io.candidates(0)
-      head.valid.poke(true.B); head.received.poke(1.U); head.instrSize.poke(1.U)
-      head.exceptionBits.poke((1 << ExceptionBits.fetchPageFault).U)
-      d.io.exception.valid.expect(true.B)
-      d.io.exception.bits.isFetchFault.expect(true.B)
-      d.io.exception.bits.isBreakpoint.expect(false.B)
-      d.io.commits.commitValid(0).expect(false.B)
-      head.exceptionBits.poke((1 << ExceptionBits.breakpoint).U)
-      d.io.exception.bits.isFetchFault.expect(false.B)
-      d.io.exception.bits.isBreakpoint.expect(true.B)
-      head.exceptionBits.poke(0.U)
-      head.interruptSafe.poke(true.B)
-      d.io.interruptPending.poke(true.B); d.io.hasWaitForward.poke(true.B)
-      d.io.exception.valid.expect(false.B)
-      d.io.hasWaitForward.poke(false.B)
-      d.io.exception.valid.expect(true.B)
-      d.io.interruptPending.poke(false.B)
-      head.flushPipe.poke(true.B); head.flushTarget.valid.poke(true.B)
-      head.flushTarget.bits.poke(0x5000.U)
-      val next = d.io.candidates(1)
-      next.valid.poke(true.B); next.robIdx.poke(1.U)
-      next.received.poke(1.U); next.instrSize.poke(1.U)
-      d.io.commits.commitValid(0).expect(true.B)
-      d.io.commits.commitValid(1).expect(false.B)
-      d.io.flush.bits.target.expect(0x5000.U)
-      d.io.flush.bits.flushItself.expect(false.B)
+      zero(d.io.candidates); zero(d.io.oldestException); zero(d.io.target); zero(d.io.consumed); zero(d.io.lineTag);
+      d.io.lineValid.poke(true.B)
+      d.io.blocked.poke(false.B); d.io.mmioBusy.poke(false.B); d.io.nonSpecBusy.poke(false.B)
+      d.io.interruptPending.poke(false.B); d.io.wfiEvent.poke(false.B); d.io.criticalError.poke(false.B)
+      val h = d.io.candidates(0)
+      h.normalReady.poke(true.B); h.readyForFault.poke(true.B); h.valid.poke(true.B); h.enqueuedUops.poke(1.U);
+      h.group.numUops.poke(1.U)
+      h.group.retireCount.poke(1.U); h.needFlush.poke(true.B); h.ftqOffset.poke(5.U)
+      d.io.commits.commitValid(0).expect(false.B); d.io.boundary.valid.expect(false.B)
+      d.io.oldestException.valid.poke(true.B)
+      d.io.oldestException.bits.exceptionBits.poke((1 << ExceptionBits.loadAccessFault).U)
+      d.io.oldestException.bits.trapValue.poke(0x111.U)
+      d.io.boundary.valid.expect(true.B); d.io.boundary.bits.trapValue.expect(0x111.U)
+      d.io.boundary.bits.cause.expect(5.U); d.io.pcQuery.bits.ftqOffset.expect(5.U)
+      d.io.pcSequential.expect(false.B)
+      d.io.oldestException.bits.robIdx.poke(1.U); d.io.boundary.valid.expect(false.B)
     }
   }
-
+  it should "retire a resolved successor before the interrupt boundary and block younger entries" in {
+    test(new AnsRobCommit(p, c)) { d =>
+      zero(d.io.candidates); zero(d.io.oldestException); zero(d.io.target); zero(d.io.consumed); zero(d.io.lineTag);
+      d.io.lineValid.poke(true.B)
+      d.io.blocked.poke(false.B); d.io.mmioBusy.poke(false.B); d.io.nonSpecBusy.poke(false.B)
+      d.io.interruptPending.poke(true.B); d.io.wfiEvent.poke(false.B); d.io.criticalError.poke(false.B)
+      for (i <- 0 until 2) {
+        val h = d.io.candidates(i)
+        h.normalReady.poke(true.B); h.readyForFault.poke(true.B); h.valid.poke(true.B); h.enqueuedUops.poke(1.U);
+        h.group.numUops.poke(1.U)
+      }
+      d.io.candidates(0).targetSlot.valid.poke(true.B); d.io.candidates(0).normalReady.poke(false.B)
+      d.io.commits.commitValid(0).expect(false.B)
+      d.io.candidates(0).normalReady.poke(true.B); d.io.target.poke(0x5000.U)
+      d.io.commits.commitValid(0).expect(true.B); d.io.commits.commitValid(1).expect(false.B)
+      d.io.boundary.valid.expect(true.B); d.io.boundary.bits.cut.expect(1.U)
+      d.io.pcOverride.valid.expect(true.B); d.io.pcOverride.bits.expect(0x5000.U)
+      d.io.nonSpecBusy.poke(true.B); d.io.commits.commitValid.foreach(_.expect(false.B))
+    }
+  }
 }

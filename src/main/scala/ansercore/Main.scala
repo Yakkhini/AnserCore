@@ -4,9 +4,16 @@
 package ansercore
 
 import ansercore.backend.AnsBackend
+import ansercore.backend.Bundles.BundleParams
 import circt.stage.ChiselStage
 
 object Main extends App {
-  val targetDir = args.headOption.getOrElse("build")
-  ChiselStage.emitSystemVerilogFile(new AnsBackend(), Array("--target-dir", targetDir))
+  val targetDir   = args.headOption.getOrElse("build")
+  // Optional second argument selects the retirement-width comparison; Rename/RAB remain four-wide.
+  val commitWidth = args.lift(1).map(_.toInt).getOrElse(BundleParams().commitWidth)
+  require(Set(4, 8).contains(commitWidth), "backend retirement configuration must be 4 or 8")
+  ChiselStage.emitSystemVerilogFile(
+    new AnsBackend(BundleParams(commitWidth = commitWidth)),
+    Array("--target-dir", targetDir),
+  )
 }

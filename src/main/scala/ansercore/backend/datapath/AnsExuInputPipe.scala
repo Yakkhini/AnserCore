@@ -3,6 +3,7 @@
  */
 package ansercore.backend.datapath
 
+import ansercore.backend.exu.{AnsExecKind, AnsExecRequest}
 import chisel3._
 import chisel3.util._
 import ansercore.backend.Bundles._
@@ -12,8 +13,13 @@ import ansercore.backend.rename.AnsRenameRedirect
 class AnsExuInputPipeIO(val params: BundleParams, val exu: AnsExuParams) extends Bundle {
   val flush         = Input(Valid(new AnsRenameRedirect(params)))
   val in            = Flipped(Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc))))
-  val out           = Decoupled(in.bits.cloneType)
-  val uncertainOut  = Vec(exu.uncertainGroups.size, Decoupled(in.bits.cloneType))
+  val frm           = Input(UInt(3.W))
+  val out           = Decoupled(new AnsExecRequest(params, AnsExecKind.ports(exu.exuIdx)))
+  val uncertainOut  = MixedVec(
+    exu.uncertainGroups.indices.map(i =>
+      Decoupled(new AnsExecRequest(params, if (i == 0) AnsExecKind.div else AnsExecKind.control))
+    )
+  )
   val uncertainBusy = Output(UInt(FuType.width.W))
 }
 
@@ -26,10 +32,10 @@ class AnsExuInputPipe(
 
   if (exu.splitUncertain || !exu.hasUncertainFu) {
     val valid = RegInit(false.B)
-    val bits  = Reg(chiselTypeOf(io.in.bits))
+    val bits  = Reg(chiselTypeOf(io.out.bits))
     val fixed = exu.isFixedFu(io.in.bits.fuType)
     valid        := io.in.fire && fixed && !inFlushed
-    when(io.in.fire && fixed)(bits := io.in.bits)
+    when(io.in.fire && fixed)(bits.fromFull(io.in.bits, io.frm))
     io.out.valid := valid && !AnsIssueUtils.needFlush(bits.robIdx, io.flush)
     io.out.bits  := bits
     io.in.ready  := fixed
@@ -49,7 +55,7 @@ class AnsExuInputPipe(
   val busy   = groups.zipWithIndex.map { case (fus, i) =>
     val out      = if (exu.splitUncertain) io.uncertainOut(i) else io.out
     val valid    = RegInit(false.B)
-    val bits     = Reg(chiselTypeOf(io.in.bits))
+    val bits     = Reg(chiselTypeOf(out.bits))
     val flushed  = AnsIssueUtils.needFlush(bits.robIdx, io.flush)
     val selected = fus.map(f => io.in.bits.fuType === f.U).reduce(_ || _)
     out.valid := valid && !flushed
@@ -57,10 +63,10 @@ class AnsExuInputPipe(
     when(selected)(io.in.ready := !valid || flushed)
     when(io.in.fire && selected && !inFlushed) {
       valid                                         := true.B
-      bits                                          := io.in.bits
-      if (exu.memRole.nonEmpty) bits.loadDependency := AnsIssueUtils.shiftLoadDependency(io.in.bits.loadDependency)
+      bits.fromFull(io.in.bits, io.frm)
+      if (exu.memRole.nonEmpty) bits.dependency.get := AnsIssueUtils.shiftLoadDependency(io.in.bits.loadDependency)
     }.otherwise {
-      if (exu.memRole.nonEmpty) bits.loadDependency := AnsIssueUtils.shiftLoadDependency(bits.loadDependency)
+      if (exu.memRole.nonEmpty) bits.dependency.get := AnsIssueUtils.shiftLoadDependency(bits.dependency.get)
       when(flushed || out.fire)(valid := false.B)
     }
     Mux(valid && !flushed, fus.reduce(_ | _).U(FuType.width.W), 0.U(FuType.width.W))

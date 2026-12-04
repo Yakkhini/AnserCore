@@ -31,7 +31,7 @@ class AnsBypassNetworkSpec extends AnyFlatSpec with ChiselScalatestTester with M
 
       dut.io.fromExu.foreach { exu =>
         exu.valid.poke(false.B)
-        exu.bits.data(0).poke(0.U)
+        exu.bits.poke(0.U)
       }
 
       out.valid.expect(true.B)
@@ -51,7 +51,7 @@ class AnsBypassNetworkSpec extends AnyFlatSpec with ChiselScalatestTester with M
 
       // forward：同拍读取生产者组合输出。
       dut.io.fromExu(1).valid.poke(true.B)
-      dut.io.fromExu(1).bits.data(0).poke(33.U)
+      dut.io.fromExu(1).bits.poke(33.U)
       in.bits.dataSources(0).poke(DataSource.forward.U)
       out.bits.src(0).expect(33.U)
 
@@ -63,4 +63,20 @@ class AnsBypassNetworkSpec extends AnyFlatSpec with ChiselScalatestTester with M
       out.bits.src(0).expect(33.U)
     }
   }
+  it should "lower AUIPC into ordinary ALU operands on every ALU lane" in {
+    test(new AnsBypassNetwork()) { d =>
+      d.io.fromDataPath.foreach { x => x.valid.poke(false.B); zero(x.bits) }
+      d.io.toExu.foreach(_.ready.poke(true.B)); zero(d.io.fromExu); zero(d.io.rcData)
+      for (lane <- Seq(0, 2, 4)) {
+        val in = d.io.fromDataPath(lane)
+        in.valid.poke(true.B); in.bits.fuType.poke(FuType.alu.U)
+        in.bits.instr.poke(0x17.U); in.bits.pc.poke(0x12345678.U)
+        in.bits.imm.poke(0xfffff.U); in.bits.immType.poke(ImmType.u.U)
+        in.bits.dataSources.foreach(_.poke(DataSource.zero.U))
+        d.io.toExu(lane).bits.src(0).expect(0x12345678.U)
+        d.io.toExu(lane).bits.src(1).expect(BigInt("fffffffffffff000", 16).U)
+      }
+    }
+  }
+
 }

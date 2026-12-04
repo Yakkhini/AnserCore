@@ -73,8 +73,8 @@ class AnsRobEnqPtr(val config: AnsRobParams) extends Module {
     }
   }
   val demand    = occupancy +& PopCount(io.needAlloc)
-  io.canAccept            := !io.blocked && demand <= (config.robSize - config.renameWidth).U
-  io.canAcceptForDispatch := !io.blocked && demand <= (config.robSize - 2 * config.renameWidth).U
+  io.canAccept            := !io.blocked && demand <= (config.robSize - config.renameReserve).U
+  io.canAcceptForDispatch := !io.blocked && demand <= (config.robSize - config.dispatchReserve).U
   io.isEmpty              := occupancy === 0.U
   io.isFull               := occupancy === config.robSize.U
   io.occupancy            := occupancy

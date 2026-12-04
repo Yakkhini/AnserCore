@@ -99,12 +99,10 @@ class AnsLsqEnqCtrl(val params: BundleParams = BundleParams()) extends Module {
   }
 
   // ---- 送往 LSQ 的寄存器化请求 ----
-  io.toLsq.needAlloc := RegNext(io.enq.needAlloc)
-  io.toLsq.iqAccept  := RegNext(io.enq.iqAccept)
   for (i <- 0 until width) {
-    val doEnq = io.enq.req(i).valid && !io.redirect.valid && canAccept
-    val bits  = Wire(new DynInst(params))
-    bits                  := io.enq.req(i).bits
+    val doEnq = io.enq.req(i).valid && io.enq.iqAccept(i) && !io.redirect.valid && canAccept
+    val bits  = Wire(new AnsLsqAllocation(params))
+    bits.fromDyn(io.enq.req(i).bits)
     bits.lqIdx            := io.enq.resp(i).lqIdx
     bits.sqIdx            := io.enq.resp(i).sqIdx
     io.toLsq.req(i).valid := RegNext(doEnq, false.B)
