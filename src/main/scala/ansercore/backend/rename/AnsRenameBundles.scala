@@ -63,7 +63,6 @@ class AnsSnapshotPort(val params: BundleParams = BundleParams()) extends Bundle 
 class AnsRenameRedirect(val params: BundleParams = BundleParams()) extends Bundle {
   val robIdx      = UInt(params.robIndexWidth.W)
   val flushItself = Bool()
-  val isInterrupt = Bool()
 }
 
 /** 标量宏融合后，源 2 需要从哪一路读取（与 decode 的 AnsFusionDecodeInfo 对应）。 */

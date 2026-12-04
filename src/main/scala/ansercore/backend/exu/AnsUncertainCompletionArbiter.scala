@@ -14,8 +14,8 @@ class AnsUncertainCompletionArbiter(val params: BundleParams = BundleParams()) e
   require(n == 2, "scalar completion arbitration supports exactly DIV and CSR/FENCE")
   val io        = IO(new Bundle {
     val flush = Input(Valid(new AnsRenameRedirect(params)))
-    val in    = Vec(n, Flipped(Decoupled(new ExuOutput(params, ExecutionUnitParams()))))
-    val out   = Decoupled(new ExuOutput(params, ExecutionUnitParams()))
+    val in    = Vec(n, Flipped(Decoupled(new AnsExecResult(params, "control"))))
+    val out   = Decoupled(new AnsExecResult(params, "control"))
   })
   val preferCsr = RegInit(false.B)
   val locked    = RegInit(false.B)

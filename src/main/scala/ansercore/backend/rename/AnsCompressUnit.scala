@@ -9,6 +9,7 @@
  */
 package ansercore.backend.rename
 
+import ansercore.backend.AnsRetireGroupingPolicy
 import chisel3._
 import chisel3.util._
 
@@ -33,13 +34,13 @@ class AnsCompressUnit(val params: BundleParams = BundleParams()) extends Module 
 
   // 一条指令可被压缩的充分条件：有效、无异常、译码标记可压缩。
   val canCompress = io.in.map { in =>
-    in.valid && !in.bits.hasException && in.bits.canRobCompress &&
-    !in.bits.waitForward && !in.bits.blockBackward && !in.bits.commitSelfFlush &&
-    !FuType.isMemory(in.bits.fuType) && !FuType.isControlFlow(in.bits.fuType) &&
-    in.bits.fuType =/= FuType.csr.U && in.bits.fuType =/= FuType.fence.U
+    in.valid && in.bits.canRobCompress && AnsRetireGroupingPolicy.safe(in.bits)
   }
   val linked      = (0 until width - 1).map { lane =>
-    canCompress(lane) && canCompress(lane + 1) && !io.in(lane).bits.isLastInFtqEntry
+    canCompress(lane) && canCompress(lane + 1) && AnsRetireGroupingPolicy.adjacent(
+      io.in(lane).bits,
+      io.in(lane + 1).bits,
+    )
   }
 
   for (i <- 0 until width) {

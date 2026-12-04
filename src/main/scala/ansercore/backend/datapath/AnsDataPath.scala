@@ -4,7 +4,7 @@
  * data1：锁存控制信息与 PRF/RegCache 读数据，产生 data0/data1 响应与 cancel。
  * 操作数的最终选择（forward/bypass/imm/zero 等）在 AnsBypassNetwork 完成。
  *
- * PRF、RegCache、PcTargetMem 与中央 WbFuBusyTable 都由本模块持有；issue 包不再
+ * PRF、RegCache 与中央 WbFuBusyTable 由本模块持有；PC 通过 ROB 生命周期管理的 FTQ 服务读取；issue 包不再
  * 包含这些结构。PRF 采用 AnsRegFile 的地址 bank × 数据 split（默认 4×4）。
  */
 package ansercore.backend.datapath
@@ -153,16 +153,16 @@ class AnsDataPath(
   // ------------------------------------------------------------------
   // PC / target
   // ------------------------------------------------------------------
-  val pcExus      = AnsIssueParams.allExus.filter(_.needPc)
+  val prevFlush   = RegNext(io.flush, 0.U.asTypeOf(io.flush))
+  val pcExus      = AnsIssueParams.allExus.filter(e => e.needPc || Seq(0, 2, 4).contains(e.exuIdx))
   val pcPortOfExu = pcExus.zipWithIndex.map { case (e, i) => e.exuIdx -> i }.toMap
-  val pcMem       = Module(new AnsPcTargetMem(params, pcExus.size))
-
-  pcMem.io.write := io.pcMemWrite
   pcExus.zipWithIndex.foreach { case (e, i) =>
     val data0 = io.fromIQ(e.exuIdx)
-    pcMem.io.read(i).valid     := data0.valid
-    pcMem.io.read(i).ftqPtr    := data0.bits.common.ftqPtr
-    pcMem.io.read(i).ftqOffset := data0.bits.common.ftqOffset
+    io.pcRead(i).valid     := data0.valid && !AnsIssueUtils.needFlush(data0.bits.common.robIdx, io.flush) &&
+      !AnsIssueUtils.needFlush(data0.bits.common.robIdx, prevFlush) &&
+      (e.needPc.B || data0.bits.common.instr(6, 0) === "b0010111".U)
+    io.pcRead(i).ftqPtr    := data0.bits.common.ftqPtr
+    io.pcRead(i).ftqOffset := data0.bits.common.ftqOffset
   }
 
   // ------------------------------------------------------------------
@@ -182,7 +182,6 @@ class AnsDataPath(
   // 只传播前一拍固定 latency0 的 data0 失败；不可按 EXU 身份撤销更早的结果。
   val blocked0Lat   = Wire(Vec(nExu, Bool()))
   val blocked0LatD1 = RegNext(blocked0Lat, 0.U.asTypeOf(blocked0Lat))
-  val prevFlush     = RegNext(io.flush, 0.U.asTypeOf(io.flush))
 
   val srcNotBlockVec = Wire(Vec(nExu, Bool()))
   val intWbOkVec     = Wire(Vec(nExu, Bool()))
@@ -291,10 +290,9 @@ class AnsDataPath(
       exuIn.src(s) := Mux(intSel, intData, Mux(fpSel, fpData, 0.U(params.xlen.W)))
     }
 
-    if (exu.needPc) {
+    if (pcPortOfExu.contains(e)) {
       val port = pcPortOfExu(e)
-      exuIn.pc            := pcMem.io.read(port).pc
-      exuIn.predictTarget := pcMem.io.read(port).target
+      exuIn.pc := io.pcRead(port).pc
     }
 
     io.toBypassNetwork(e).valid := data1Valid(e) && !data1OutFlush && !data1LoadCancel

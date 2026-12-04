@@ -15,7 +15,6 @@ class AnsUncertainCompletionArbiterSpec extends AnyFlatSpec with ChiselScalatest
       d.io.out.ready.poke(false.B)
       for ((in, i) <- d.io.in.zipWithIndex) {
         in.valid.poke(false.B); zero(in.bits)
-        in.bits.fuType.poke((if (i == 0) FuType.div else FuType.fence).U)
         in.bits.robIdx.poke((if (i == 0) 12 else 11).U); in.bits.data(0).poke((100 + i).U)
         in.bits.pdest.poke((20 + i).U); in.bits.commitSelfFlush.poke((i == 1).B)
       }
@@ -45,7 +44,7 @@ class AnsUncertainCompletionArbiterSpec extends AnyFlatSpec with ChiselScalatest
       d.io.out.valid.expect(false.B)
       // Reset tie favors DIV, including when neither operation writes a register.
       d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B)
-      d.io.in.foreach(_.valid.poke(true.B)); d.io.out.bits.fuType.expect(FuType.div.U)
+      d.io.in.foreach(_.valid.poke(true.B)); d.io.in(0).ready.expect(true.B)
     }
   }
 }

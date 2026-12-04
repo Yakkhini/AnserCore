@@ -16,7 +16,7 @@ import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles
-import ansercore.backend.Bundles.{BundleParams, DecodedInst, DynInst, FuType, SrcType}
+import ansercore.backend.Bundles.{BundleParams, DecodedInst, DynInst, FuType, LSUOpType, SrcType}
 import AnsRenameParams._
 import ansercore.backend.AnsSnapshotCreate
 import ansercore.backend.rob.{AnsRobParams, AnsRobPtr}
@@ -61,6 +61,9 @@ class AnsRenameIO(val params: BundleParams = BundleParams()) extends Bundle {
 
 class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: Boolean = false) extends Module {
   val width    = params.renameWidth
+  require(params.uop.maxUopsPerEntry >= params.renameWidth)
+  require(params.uop.maxWbPerEntry >= params.renameWidth && params.uop.maxWbPerEntry >= 2)
+  require(params.uop.maxArchDestsPerEntry >= params.renameWidth)
   val numSrc   = params.numSrc
   val phyWidth = params.physicalRegWidth
   val robWidth = params.robIndexWidth
@@ -238,12 +241,30 @@ class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: B
 
   // ---- 组装输出 DynInst ----
   for (i <- 0 until width) {
-    uops(i)                   := 0.U.asTypeOf(new DynInst(params))
+    uops(i)        := 0.U.asTypeOf(new DynInst(params))
     Bundles.connectSamePort(uops(i), io.in(i).bits)
-    uops(i).psrc              := psrc(i)
-    uops(i).pdest             := pdest(i)
-    uops(i).robIdx            := robIdxHead +% robOffset(i)
-    uops(i).instrSize         := instrSizes(i)
+    uops(i).psrc   := psrc(i)
+    uops(i).pdest  := pdest(i)
+    uops(i).robIdx := robIdxHead +% robOffset(i)
+    val groupMembers = (0 until width).map(k => io.in(k).valid && compressUnit.io.out.masks(i)(k))
+    val wbCount      = groupMembers.zipWithIndex
+      .map { case (member, k) =>
+        Mux(member, AnsScalarCompletion.count(io.in(k).bits, isMove(k)), 0.U)
+      }
+      .reduce(_ +& _)
+    val archCount    = groupMembers
+      .zip(io.in)
+      .map { case (member, in) =>
+        Mux(member, in.bits.retireCount, 0.U)
+      }
+      .reduce(_ +& _)
+    uops(i).group.numUops := instrSizes(i)
+    uops(i).group.numWB       := wbCount
+    uops(i).group.retireCount := archCount
+    when(io.out(i).fire) {
+      assert(wbCount <= params.uop.maxWbPerEntry.U, "scalar group exceeds completion capacity")
+      assert(archCount <= params.uop.maxArchInstrsPerEntry.U, "scalar group exceeds retirement capacity")
+    }
     uops(i).robUopIdx         := PopCount((0 until i).map(k => io.in(k).valid && robOffset(k) === robOffset(i)))
     uops(i).snapshotFirst     := genSnapshot && !VecInit(io.in.take(i).map(_.valid) :+ false.B).asUInt.orR
     uops(i).snapshotSlot      := intFreeList.io.snapshotEnqIndex
@@ -341,4 +362,15 @@ class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: B
     intFreeList.io.snapshotEnqIndex === fpFreeList.io.snapshotEnqIndex,
     "free-list snapshot indices differ",
   )
+}
+
+/** Scalar compatibility policy. ROB consumes counts and never decodes these operation kinds. */
+private[rename] object AnsScalarCompletion {
+  def count(inst: DecodedInst, eliminated: Bool): UInt = {
+    val cbo        = Seq(LSUOpType.cboInval, LSUOpType.cboClean, LSUOpType.cboFlush, LSUOpType.cboZero)
+      .map(inst.fuOpType === _)
+      .reduce(_ || _)
+    val splitStore = FuType.isStore(inst.fuType) && !cbo
+    Mux(eliminated || inst.hasException, 0.U, Mux(splitStore, 2.U, 1.U))
+  }
 }

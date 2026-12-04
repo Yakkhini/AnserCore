@@ -16,7 +16,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
     test(new AnsDataPath()).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       zero(dut.io.flush)
       zero(dut.io.ldCancel)
-      zero(dut.io.pcMemWrite)
+      dut.io.pcRead.foreach(_.pc.poke(0.U))
       zero(dut.io.intWriteBack)
       zero(dut.io.fpWriteBack)
       zero(dut.io.wbBusyTableWrite)
@@ -104,7 +104,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
       Seq(
         dut.io.flush,
         dut.io.ldCancel,
-        dut.io.pcMemWrite,
+
         dut.io.intWriteBack,
         dut.io.fpWriteBack,
         dut.io.wbBusyTableWrite,
@@ -168,7 +168,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
         Seq(
           dut.io.flush,
           dut.io.ldCancel,
-          dut.io.pcMemWrite,
+
           dut.io.intWriteBack,
           dut.io.fpWriteBack,
           dut.io.wbBusyTableWrite,

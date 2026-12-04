@@ -759,11 +759,11 @@ object AnsIssueParams {
   val nUncertainGroups: Int        = uncertainOwner.uncertainGroups.size
   val loadPipelineWidth: Int       = loadExus.size
   // 每个 STA / STD 出口有独立的 ROB 完成事件，不与 load lane 数量绑定。
-  val storeCompletionWidth: Int    = memExus.count(_.isStore)
-  val uncertainCompletionIdx: Int  = nExu
+  val lsuCompletionWidth: Int      = memExus.count(_.isStore)
+  val uncertainCompletionIdx: Int  = allExus.count(e => !e.isLoad && !e.isStore)
   val lsuResultCompletionBase: Int = uncertainCompletionIdx + 1
   val lsuEventCompletionBase: Int  = lsuResultCompletionBase + loadPipelineWidth
-  val nCompletion: Int             = lsuEventCompletionBase + storeCompletionWidth
+  val nCompletion: Int             = lsuEventCompletionBase + lsuCompletionWidth
   val uncertainIntWbPort: Int      = uncertainOwner.uncertainIntWbPort
   // LSU 最终结果独占连续写口，排在所有普通 EXU / 不定长完成写口之后。
   val lsuIntWbBase: Int            = allExus.flatMap(e => Seq(e.intWbPort, e.uncertainIntWbPort)).max + 1

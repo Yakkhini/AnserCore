@@ -17,7 +17,7 @@ import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles._
-import ansercore.backend.issue.AnsIssueParams
+import ansercore.backend.issue.{AnsIssueParams, AnsScheduleRequest}
 import ansercore.backend.rename.{AnsRenameParams, AnsRenameRedirect}
 
 class AnsDispatchIO(val params: BundleParams = BundleParams()) extends Bundle {
@@ -31,11 +31,11 @@ class AnsDispatchIO(val params: BundleParams = BundleParams()) extends Bundle {
   val toRenameAllFire = Output(Bool())
   val redirect        = Input(Valid(new AnsRenameRedirect(params)))
 
-  val toIssueQueues = Vec(iqSum, Decoupled(new DynInst(params)))
+  val toIssueQueues = Vec(iqSum, Decoupled(new AnsScheduleRequest(params)))
   val IQValidNumVec = Input(Vec(AnsIssueParams.nExu, UInt(AnsDispatchParams.iqValidNumWidth.W)))
 
   val enqRob = Flipped(new AnsRobEnqIO(params))
-  val lsqEnq = Flipped(new AnsLsqEnqIO(params))
+  val lsqEnq = Output(new AnsLsqEnqOut(params))
 
   val wbPregsInt            = Input(Vec(AnsDispatchParams.nIntWb, Valid(UInt(phyWidth.W))))
   val wbPregsFp             = Input(Vec(AnsDispatchParams.nFpWb, Valid(UInt(phyWidth.W))))
@@ -209,9 +209,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
     fromRenameUpdate(i).bits.lqIdx := lsqCtrl.io.enq.resp(i).lqIdx
     fromRenameUpdate(i).bits.sqIdx := lsqCtrl.io.enq.resp(i).sqIdx
   }
-  io.lsqEnq.needAlloc := lsqCtrl.io.toLsq.needAlloc
   io.lsqEnq.req       := lsqCtrl.io.toLsq.req
-  io.lsqEnq.iqAccept  := lsqCtrl.io.toLsq.iqAccept
 
   val lsqCanAccept = lsqCtrl.io.enq.canAccept
 
@@ -375,9 +373,22 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
 
   // ---- ROB / LSQ 入队 ----
   for (i <- 0 until width) {
-    io.enqRob.needAlloc(i) := io.fromRename(i).valid
-    io.enqRob.req(i).valid := io.fromRename(i).fire
-    io.enqRob.req(i).bits  := fromRenameUpdate(i).bits
+    val req = io.fromRename(i)
+    io.enqRob.probe(i).valid           := req.valid
+    io.enqRob.probe(i).bits.ftqPtr     := req.bits.ftqPtr
+    io.enqRob.probe(i).bits.base       := req.bits.pc - (req.bits.ftqOffset << 1)
+    io.enqRob.probe(i).bits.first      := req.bits.robUopIdx === 0.U
+    io.enqRob.probe(i).bits.needTarget := FuType.isControlFlow(req.bits.fuType) ||
+      (req.bits.fuType === FuType.csr.U && (req.bits.fuOpType === CSROpType.mret || req.bits.fuOpType === CSROpType.sret))
+    io.enqRob.needAlloc(i)             := io.fromRename(i).valid
+    io.enqRob.req(i).valid             := io.fromRename(i).fire
+    io.enqRob.req(i).bits.fromDyn(fromRenameUpdate(i).bits)
+    when(io.enqRob.req(i).valid && io.enqRob.req(i).bits.group.retireCount > 1.U) {
+      assert(
+        ansercore.backend.AnsRetireGroupingPolicy.safe(fromRenameUpdate(i).bits),
+        "unsafe multi-instruction ROB group",
+      )
+    }
   }
 
   // ---- IQ 输出 ----
@@ -390,7 +401,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
     val port = AnsDispatchParams.iqEnqPort(iq, e)
     val oh   = VecInit((0 until width).map(i => uopSelIQMatrix(i)(iq) === (e + 1).U))
     val hit  = oh.asUInt.orR
-    io.toIssueQueues(port).bits  := PriorityMux(oh, fromRenameUpdate.map(_.bits))
+    io.toIssueQueues(port).bits.fromDyn(PriorityMux(oh, fromRenameUpdate.map(_.bits)))
     io.toIssueQueues(port).valid := Mux(hit, PriorityMux(oh, fromRenameUpdate.map(_.valid)), false.B)
   }
 

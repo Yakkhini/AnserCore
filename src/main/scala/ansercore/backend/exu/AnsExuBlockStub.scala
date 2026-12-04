@@ -17,7 +17,7 @@ import ansercore.backend.Bundles._
 import ansercore.backend.issue.{AnsIssueParams, AnsIssueUtils}
 import ansercore.backend.rename.AnsRenameRedirect
 
-class AnsExuDelayPipe(val depth: Int, gen: ExuInput, val params: BundleParams = BundleParams()) extends Module {
+class AnsExuDelayPipe(val depth: Int, gen: AnsExecRequest, val params: BundleParams = BundleParams()) extends Module {
   require(depth >= 0)
   val io = IO(new Bundle {
     val flush = Input(Valid(new AnsRenameRedirect(params)))
@@ -47,22 +47,24 @@ class AnsExuDelayPipe(val depth: Int, gen: ExuInput, val params: BundleParams = 
 class AnsExuBlockStubIO(val params: BundleParams = BundleParams()) extends Bundle {
   val flush = Input(Valid(new AnsRenameRedirect(params)))
   val in    =
-    Vec(AnsIssueParams.nExu, Flipped(Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc)))))
-  val out   = Vec(AnsIssueParams.nExu, Valid(new ExuOutput(params, ExecutionUnitParams())))
+    MixedVec(AnsExecKind.ports.map(k => Flipped(Decoupled(new AnsExecRequest(params, k)))))
+  val out   = MixedVec(AnsExecResult.ports.map(k => Valid(new AnsExecResult(params, k))))
 
   /** WbDataPath 是否接收本拍结果；不确定结果在 outReady=0 时保持。 */
   val outReady = Vec(AnsIssueParams.nExu, Input(Bool()))
 
+  val control       = Decoupled(new AnsExecRequest(params, AnsExecKind.control))
+  val controlResult = Flipped(Decoupled(new AnsExecResult(params, "control")))
+
   val uncertainBusy = Vec(AnsIssueParams.nExu, Output(UInt(FuType.width.W)))
-  val uncertainIn   = Vec(
-    AnsIssueParams.nUncertainGroups,
-    Flipped(Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc)))),
+  val uncertainIn   = MixedVec(
+    Seq(AnsExecKind.div, AnsExecKind.control).map(k => Flipped(Decoupled(new AnsExecRequest(params, k))))
   )
-  val uncertainOut  = Decoupled(new ExuOutput(params, ExecutionUnitParams()))
+  val uncertainOut  = Decoupled(new AnsExecResult(params, "control"))
 
 }
 
-class AnsExuBlockStub(val params: BundleParams = BundleParams()) extends Module {
+class AnsExuBlockStub(val params: BundleParams = BundleParams(), val externalControl: Boolean = false) extends Module {
   val io = IO(new AnsExuBlockStubIO(params))
 
   def makeOut(uop: ExuInput): ExuOutput = {
@@ -79,11 +81,32 @@ class AnsExuBlockStub(val params: BundleParams = BundleParams()) extends Module 
     out.commitSelfFlush := uop.commitSelfFlush
     out.lqIdx           := uop.lqIdx
     out.sqIdx           := uop.sqIdx
+    val sequential = uop.pc + uop.nextPcOffset
+    val offset     = ImmPacking.extend(uop.imm, uop.immType, params.xlen)
+    when(uop.fuType === FuType.alu.U && uop.immType === ImmType.u.U && uop.instr(6, 0) === "b0010111".U) {
+      out.data(0) := uop.pc + offset
+    }
+    val jump       = uop.fuType === FuType.jmp.U
+    val branch     = uop.fuType === FuType.brh.U
+    val comparison = MuxLookup(BRUOpType.cmpType(uop.fuOpType), uop.src(0) === uop.src(1))(
+      Seq(2.U -> (uop.src(0).asSInt < uop.src(1).asSInt), 4.U -> (uop.src(0) < uop.src(1)))
+    )
+    val taken      = comparison ^ BRUOpType.isInvert(uop.fuOpType)
+    val jumpTarget =
+      Mux(uop.fuOpType === JumpOpType.jalr, (uop.src(0) + offset) & (~1.U(params.pcWidth.W)), uop.pc + offset)
+    val actual     = Mux(jump, jumpTarget, Mux(taken, uop.pc + offset, sequential))
+    when(jump || branch) {
+      out.resolvedNextPc.valid := true.B
+      out.resolvedNextPc.bits  := actual
+      out.data(0)              := sequential
+      out.redirect.valid       := !uop.predictValid || actual =/= uop.predictTarget
+      out.redirect.bits.target := actual
+    }
     out
   }
 
   // Stub computes on acceptance, then retains the complete result until completion.
-  def heldResult(in: DecoupledIO[ExuInput], out: DecoupledIO[ExuOutput]): Bool = {
+  def heldResult(in: DecoupledIO[AnsExecRequest], out: DecoupledIO[AnsExecResult]): Bool = {
     val valid   = RegInit(false.B)
     val result  = Reg(chiselTypeOf(out.bits))
     val flushed = AnsIssueUtils.needFlush(result.robIdx, io.flush)
@@ -91,19 +114,35 @@ class AnsExuBlockStub(val params: BundleParams = BundleParams()) extends Module 
     out.valid := valid && !flushed
     out.bits  := result
     when(in.fire && !AnsIssueUtils.needFlush(in.bits.robIdx, io.flush)) {
-      valid  := true.B
-      result := makeOut(in.bits)
+      valid := true.B
+      result.fromFull(makeOut(in.bits.full))
     }.elsewhen(flushed || out.fire) {
       valid := false.B
     }
     valid && !flushed
   }
-  val arb = Module(new AnsUncertainCompletionArbiter(params))
-  arb.io.flush    := io.flush
-  io.uncertainOut <> arb.io.out
+  val arb                                                                                = Module(new AnsUncertainCompletionArbiter(params))
+  arb.io.flush           := io.flush
+  io.uncertainOut        <> arb.io.out
+  io.control.valid       := false.B
+  io.control.bits        := 0.U.asTypeOf(io.control.bits)
+  io.controlResult.ready := false.B
   val splitBusy = io.uncertainIn.zipWithIndex
     .map { case (in, i) =>
-      val busy = heldResult(in, arb.io.in(i))
+      val busy = if (externalControl && i == 1) {
+        val occupied = RegInit(false.B)
+        val owner    = Reg(UInt(params.robIndexWidth.W))
+        io.control.valid := in.valid && !occupied
+        io.control.bits  := in.bits
+        in.ready         := io.control.ready && !occupied
+        arb.io.in(i)     <> io.controlResult
+        when(in.fire) { occupied := true.B; owner := in.bits.robIdx }
+        when(io.controlResult.fire)(occupied := false.B)
+        when(occupied && AnsIssueUtils.needFlush(owner, io.flush)) {
+          assert(false.B, "non-speculative control operation cannot be flushed before completion")
+        }
+        occupied
+      } else heldResult(in, arb.io.in(i))
       Mux(busy, AnsIssueParams.uncertainOwner.uncertainGroups(i).reduce(_ | _).U(FuType.width.W), 0.U(FuType.width.W))
     }
     .reduce(_ | _)
@@ -116,7 +155,7 @@ class AnsExuBlockStub(val params: BundleParams = BundleParams()) extends Module 
     }.toMap
     val fixedLatSet                    = fixedLatencyMap.values.toSet
 
-    val latSel = fixedLatencyMap.toSeq.map { case (fu, lat) => (io.in(e).bits.fuType === fu.U, lat.U) }
+    val latSel = fixedLatencyMap.toSeq.map { case (fu, lat) => (io.in(e).bits.full.fuType === fu.U, lat.U) }
     val lat    = if (latSel.nonEmpty) Mux1H(latSel) else 0.U
 
     val fixedPipes = fixedLatSet.toSeq.sorted.map { d =>
@@ -124,7 +163,7 @@ class AnsExuBlockStub(val params: BundleParams = BundleParams()) extends Module 
     }
     fixedPipes.foreach { case (d, pipe) =>
       pipe.io.flush     := io.flush
-      pipe.io.enq.valid := io.in(e).fire && exu.isFixedFu(io.in(e).bits.fuType) && lat === d.U &&
+      pipe.io.enq.valid := io.in(e).fire && exu.isFixedFu(io.in(e).bits.full.fuType) && lat === d.U &&
         !AnsIssueUtils.needFlush(io.in(e).bits.robIdx, io.flush)
       pipe.io.enq.bits  := io.in(e).bits
     }
@@ -135,18 +174,18 @@ class AnsExuBlockStub(val params: BundleParams = BundleParams()) extends Module 
     val fixedUop   =
       if (fixedPipes.isEmpty) 0.U.asTypeOf(io.in(e).bits)
       else Mux1H(fixedPipes.map(_._2.io.out.valid), fixedPipes.map(_._2.io.out.bits))
-    val fixedOut   = makeOut(fixedUop)
+    val fixedOut   = makeOut(fixedUop.full)
 
     io.in(e).ready      := true.B
     io.out(e).valid     := fixedValid
-    io.out(e).bits      := fixedOut
+    io.out(e).bits.fromFull(fixedOut)
     io.uncertainBusy(e) := 0.U
     if (exu.splitUncertain) {
       io.uncertainBusy(e) := splitBusy
-      when(io.in(e).valid)(assert(exu.isFixedFu(io.in(e).bits.fuType)))
+      when(io.in(e).valid)(assert(exu.isFixedFu(io.in(e).bits.full.fuType)))
     } else if (exu.hasUncertainFu) {
       require(!exu.hasCertainFu)
-      val result = Wire(Decoupled(new ExuOutput(params, ExecutionUnitParams())))
+      val result = Wire(Decoupled(new AnsExecResult(params, AnsExecResult.ports(e))))
       val busy   = heldResult(io.in(e), result)
       result.ready        := io.outReady(e)
       io.out(e).valid     := result.valid

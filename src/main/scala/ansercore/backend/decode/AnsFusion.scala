@@ -1,6 +1,7 @@
 /* Scalar RVB23 macro-op fusion for Decode. */
 package ansercore.backend.decode
 
+import ansercore.backend.AnsRetireGroupingPolicy
 import chisel3._
 import chisel3.util._
 
@@ -207,11 +208,9 @@ class AnsFusionDecoder(val params: BundleParams = BundleParams()) extends Module
     )
 
     val pairValid    = pair.map(_.valid).reduce(_ && _)
-    val pairSafe     = !pair(0).bits.hasException &&
-      !pair(1).bits.hasException &&
-      !pair(0).bits.isLastInFtqEntry &&
-      pair(0).bits.ftqPtr === pair(1).bits.ftqPtr
-    val pairEligible = pairValid && pairSafe
+    val safe         = AnsRetireGroupingPolicy.safe(pair(0).bits) && AnsRetireGroupingPolicy.safe(pair(1).bits) &&
+      AnsRetireGroupingPolicy.adjacent(pair(0).bits, pair(1).bits)
+    val pairEligible = pairValid && safe
     val hit          = VecInit(rules.map(_.isValid))
     val hitReg       = RegInit(VecInit(Seq.fill(rules.size)(false.B)))
     val validReg     = RegInit(false.B)

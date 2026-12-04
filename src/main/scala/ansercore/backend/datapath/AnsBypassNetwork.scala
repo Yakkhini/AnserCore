@@ -22,7 +22,7 @@ class AnsBypassNetworkIO(val params: BundleParams = BundleParams()) extends Bund
   val rcData = Input(Vec(AnsIssueParams.nExu, Vec(params.numSrc, UInt(params.xlen.W))))
 
   /** EXU 组合输出：forward / bypass 的来源。 */
-  val fromExu = Vec(AnsIssueParams.nExu, Flipped(Valid(new ExuOutput(params, ExecutionUnitParams()))))
+  val fromExu = Vec(AnsIssueParams.nExu, Flipped(Valid(UInt(params.xlen.W))))
 
   val toExu = Vec(AnsIssueParams.nExu, Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc))))
 }
@@ -33,7 +33,7 @@ class AnsBypassNetwork(val params: BundleParams = BundleParams()) extends Module
   val nExu   = AnsIssueParams.nExu
   val numSrc = params.numSrc
 
-  private val forwardData  = VecInit(io.fromExu.map(_.bits.data(0)))
+  private val forwardData  = VecInit(io.fromExu.map(_.bits))
   private val forwardValid = VecInit(io.fromExu.map(_.valid))
   private val bypass1Data  = RegNext(forwardData)
   private val bypass1Valid = RegNext(forwardValid, 0.U.asTypeOf(forwardValid))
@@ -73,6 +73,10 @@ class AnsBypassNetwork(val params: BundleParams = BundleParams()) extends Module
           DataSource.readZero(dataSource)     -> 0.U(params.xlen.W),
         )
       )
+    }
+    when(in.bits.fuType === FuType.alu.U && in.bits.instr(6, 0) === "b0010111".U) {
+      out.bits.src(0) := in.bits.pc
+      out.bits.src(1) := ImmPacking.extend(in.bits.imm, ImmType.u.U, params.xlen)
     }
   }
 }

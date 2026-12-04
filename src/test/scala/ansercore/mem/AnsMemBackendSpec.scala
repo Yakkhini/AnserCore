@@ -24,8 +24,16 @@ class AnsMemBackendHarness extends Module {
     val debug      = Output(new AnsBackendDebugIO(p))
   })
   val backend = Module(new AnsBackend(p))
-  backend.io.in <> io.in
-  io.debug      := backend.io.debug
+  backend.io.platform                      := 0.U.asTypeOf(backend.io.platform)
+  backend.io.bootPc                        := 0.U.asTypeOf(backend.io.bootPc)
+  backend.io.mem.nonSpecRequest.valid      := false.B
+  backend.io.mem.nonSpecRequest.bits       := 0.U.asTypeOf(backend.io.mem.nonSpecRequest.bits)
+  backend.io.mem.nonSpecDone               := 0.U.asTypeOf(backend.io.mem.nonSpecDone)
+  backend.io.mem.maintenanceRequest.ready  := false.B
+  backend.io.mem.maintenanceResponse.valid := false.B
+  backend.io.mem.maintenanceResponse.bits  := 0.U.asTypeOf(backend.io.mem.maintenanceResponse.bits)
+  backend.io.in                            <> io.in
+  io.debug                                 := backend.io.debug
   val mem   = backend.io.mem
   val loads = Seq.fill(p.loadPipelineWidth)(Module(new AnsLoadUnitStub(p)))
   for ((load, lane) <- loads.zipWithIndex) {
@@ -49,10 +57,10 @@ class AnsMemBackendHarness extends Module {
   store.io.acceptData    := true.B
   store.io.retryAddress  := io.storeRetry
   mem.feedback(2)        := store.io.feedback
-  mem.storeCompletion    := store.io.completion
+  mem.completion         := store.io.completion
   io.feedback            := store.io.feedback
   io.storeData.valid     := store.io.data.fire
-  io.storeData.bits      := store.io.data.bits.src(0)
+  io.storeData.bits      := store.io.data.bits.storeData.get
   // Only resource accounting is modeled. This test does not emulate an LSQ or memory.
   mem.release            := 0.U.asTypeOf(mem.release)
   mem.release.lcommit    := mem.commit.lcommit
@@ -93,7 +101,7 @@ class AnsMemBackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         for (
           (valid, info) <- d.io.debug.robCommits.commitValid.zip(d.io.debug.robCommits.info)
           if valid.peek().litToBoolean
-        ) retired += info.instrSize.peek().litValue.toInt
+        ) retired += info.retireCount.peek().litValue.toInt
         d.clock.step()
       }
       attempts shouldBe 2

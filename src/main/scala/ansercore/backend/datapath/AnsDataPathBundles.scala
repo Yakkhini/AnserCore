@@ -77,22 +77,6 @@ class AnsDataPathToIqIO(val params: BundleParams = BundleParams()) extends Bundl
   val rcDest = Vec(AnsIssueParams.nExu, UInt(params.regCacheIndexWidth.W))
 }
 
-/** DataPath 的 PC/target 查询接口（PcTargetMem 由 CtrlBlock 维护副本）。 */
-class AnsPcTargetRead(val params: BundleParams = BundleParams()) extends Bundle {
-  val valid     = Bool()
-  val ftqPtr    = new FtqPtr(params)
-  val ftqOffset = UInt(params.ftqOffsetWidth.W)
-  val pc        = UInt(params.pcWidth.W)
-  val target    = UInt(params.pcWidth.W)
-}
-
-class AnsPcMemWrite(val params: BundleParams = BundleParams()) extends Bundle {
-  val wen    = Bool()
-  val ftqPtr = new FtqPtr(params)
-  val pc     = UInt(params.pcWidth.W)
-  val target = UInt(params.pcWidth.W)
-}
-
 class AnsDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
   val ldCancel = Input(Vec(params.loadPipelineWidth, new LoadCancel))
   val flush    = Flipped(Valid(new AnsRenameRedirect(params)))
@@ -116,7 +100,7 @@ class AnsDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
   val wbBusyTableWrite = Vec(AnsIssueParams.nExu, Input(new WbFuBusyTableWriteBundle(ExecutionUnitParams(), params)))
   val wbBusyTableRead  = Vec(AnsIssueParams.nExu, Output(new WbFuBusyTableReadBundle(ExecutionUnitParams(), params)))
 
-  val pcMemWrite = Input(new AnsPcMemWrite(params))
+  val pcRead = Flipped(Vec(4, new AnsPcTargetReadPort(params)))
 
   val toIq = new AnsDataPathToIqIO(params)
 

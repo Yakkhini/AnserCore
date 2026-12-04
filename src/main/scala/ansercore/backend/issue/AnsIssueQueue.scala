@@ -38,10 +38,10 @@ class AnsIssueQueue(
   // ------------------------------------------------------------------
   // 入队：Dispatch DynInst -> EntryBundle
   // ------------------------------------------------------------------
-  def makeEntryBundle(uop: DynInst): AnsEntryBundle = {
+  def makeEntryBundle(uop: AnsScheduleRequest): AnsEntryBundle = {
     val entry = Wire(new AnsEntryBundle(params, iq))
     entry                   := 0.U.asTypeOf(entry)
-    entry.payload           := uop
+    entry.payload.fromDyn(uop)
     entry.imm               := uop.imm
     entry.status.robIdx     := uop.robIdx
     entry.status.fuType     := uop.fuType
@@ -270,7 +270,7 @@ class AnsIssueQueue(
     val payload = entry.bits.entry.payload
     val status  = entry.bits.entry.status
 
-    deqBeforeDly(d).bits.srcType     := payload.srcType
+    deqBeforeDly(d).bits.srcType     := VecInit(status.srcStatus.map(_.srcType))
     deqBeforeDly(d).bits.psrc        := VecInit(status.srcStatus.map(_.psrc))
     deqBeforeDly(d).bits.regCacheIdx := VecInit(status.srcStatus.map(_.regCacheIdx))
     deqBeforeDly(d).bits.immType     := payload.immType
@@ -281,10 +281,11 @@ class AnsIssueQueue(
     common.fuType            := status.fuType
     common.fuOpType          := payload.fuOpType
     common.immType           := payload.immType
-    common.srcType           := payload.srcType
+    common.srcType           := VecInit(status.srcStatus.map(_.srcType))
     common.src               := 0.U.asTypeOf(common.src)
+    common.instr             := payload.instr
     common.imm               := entry.bits.entry.imm
-    common.nextPcOffset      := payload.nextPc - payload.pc
+    common.nextPcOffset      := Mux(payload.instIsRvc, 2.U, 4.U)
     common.robIdx            := status.robIdx
     common.robUopIdx         := payload.robUopIdx
     common.iqIdx             := OHToUInt(entries.io.deqSelOH(d).bits)
@@ -294,10 +295,10 @@ class AnsIssueQueue(
     common.fpWen             := payload.fpWen
     common.needsRoundingMode := payload.needsRoundingMode
     common.commitSelfFlush   := payload.commitSelfFlush
-    common.pc                := payload.pc
+    common.pc                := 0.U
     common.ftqPtr            := payload.ftqPtr
     common.ftqOffset         := payload.ftqOffset
-    common.predictTarget     := payload.pc + 4.U
+    common.predictTarget     := 0.U
     common.predictTaken      := payload.predictedTaken
     common.predictValid      := false.B
     common.lqIdx             := payload.lqIdx

@@ -12,7 +12,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   private val params = BundleParams(renameWidth = 4)
   private val iq     = AnsIssueParams.intScheduler.iqs(0) // Int-IQ0: ALU0 + MUL0
 
-  private def clearDynInst(uop: DynInst): Unit = {
+  private def clearDynInst(uop: AnsScheduleRequest): Unit = {
     uop.fuType.poke(0.U)
     uop.fuOpType.poke(0.U)
     uop.pdest.poke(0.U)
@@ -27,14 +27,12 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
     uop.intWen.poke(false.B)
     uop.fpWen.poke(false.B)
-    uop.exceptionBits.poke(0.U)
   }
 
   private def idle(dut: AnsIssueQueue): Unit = {
     dut.io.flush.valid.poke(false.B)
     dut.io.flush.bits.robIdx.poke(0.U)
     dut.io.flush.bits.flushItself.poke(false.B)
-    dut.io.flush.bits.isInterrupt.poke(false.B)
 
     for (i <- 0 until iq.numEnq) {
       dut.io.enq(i).valid.poke(false.B)

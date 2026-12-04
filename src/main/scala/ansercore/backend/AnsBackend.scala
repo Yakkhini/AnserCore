@@ -1,12 +1,12 @@
 /* AnserCore backend top level，对应设计文档 §4.1 的 Backend 子图。
  *
- * Backend 是后端的组合根：CtrlBlock（Decode -> T1 -> Rename -> Dispatch）以及未来的
- * CSR / ROB / LSQ / IQ / Scheduler / DataPath / MemBlock 都在其内部连接。对外的端口只有
- * 前端接口（指令输入、stall/redirect）和未来的访存接口；ROB 提交、CSR 状态、调度反馈等
- * 都属于后端内部总线，不再出现在 AnsBackendIO 中。
+ * Backend 是后端的组合根：CtrlBlock（Decode -> T1 -> Rename -> Dispatch）、
+ * CSR / ROB / IQ / Scheduler / DataPath 在内部连接，LSU 经 mem 接口对接。对外提供
+ * 前端指令与重定向、平台中断/time/bootPc、访存协议；ROB 提交和调度反馈属于内部总线，
+ * CSR 与流水状态仅通过 debug 镜像供测试观察。
  *
- * 当前 CtrlBlock（内含 Dispatch）已存在；CSR 仍使用 `AnsCsrStub`，ROB 已接入
- * `AnsRob` 的提交与恢复路径；LSU 通过 mem 接口连接；CSR 状态仍使用占位输入。
+ * CSR 指令与精确 trap 使用真实 AnsCsr；ROB 退休后边界统一产生 redirect。
+ * LSU 与维护操作经 mem 接口授权和确认，普通算术 EXU 仍为 bring-up stub。
  */
 package ansercore.backend
 
@@ -18,7 +18,7 @@ import ansercore.mem._
 import ansercore.backend.datapath._
 import ansercore.backend.dispatch._
 import ansercore.backend.exu.AnsExuBlockStub
-import ansercore.backend.exu.csr.AnsCsrStub
+import ansercore.backend.exu.csr._
 import ansercore.backend.issue._
 import ansercore.backend.rename._
 import ansercore.backend.rob.{AnsRob, AnsRobCommitIO, AnsRobDebugIO, AnsRobFlushInfo, AnsRobParams}
@@ -30,10 +30,11 @@ class AnsBackendDebugIO(override val params: BundleParams = BundleParams()) exte
   val trapInstInfo = Output(Valid(new TrapInstInfo(params)))
 
   /** Dispatch -> IQ 的调试镜像；真实 IQ 实现后由 IQ 消费 ready。 */
-  val iqEnq = Output(Vec(AnsDispatchParams.IQEnqSum, Valid(new DynInst(params))))
+  val iqEnq = Output(Vec(AnsDispatchParams.IQEnqSum, Valid(new ansercore.backend.issue.AnsScheduleRequest(params))))
 
   /** DataPath 只读性能计数器。 */
   val datapathPerf = Output(new AnsDataPathPerf(params))
+  val csr          = Output(new AnsCsrState)
   val rob          = Output(new AnsRobDebugIO(params, AnsRobParams.from(params)))
   val robCommits   = Output(new AnsRobCommitIO(params, AnsRobParams.from(params)))
 }
@@ -53,11 +54,14 @@ class AnsBackendIO(val params: BundleParams = BundleParams()) extends Bundle {
   val frontendRedirect = Output(Valid(new AnsRobFlushInfo(params)))
   val ftqCommit        = Output(Valid(new FtqCommitInfo(params)))
 
-  val mem   = new AnsBackendMemIO(params)
-  val debug = Output(new AnsBackendDebugIO(params))
+  val platform = Input(new AnsCsrPlatformIO)
+  val bootPc   = Input(Valid(UInt(params.pcWidth.W)))
+  val mem      = new AnsBackendMemIO(params)
+  val debug    = Output(new AnsBackendDebugIO(params))
 }
 
-class AnsBackend(val params: BundleParams = BundleParams()) extends Module {
+class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCsrParams = AnsCsrParams())
+    extends Module {
   val io = IO(new AnsBackendIO(params))
 
   val ctrlBlock = Module(new AnsCtrlBlock(params, integratedRob = true))
@@ -71,35 +75,45 @@ class AnsBackend(val params: BundleParams = BundleParams()) extends Module {
   io.stallReason := ctrlBlock.io.stallReason
 
   // ---- internal backend modules ----
-  val csr = Module(new AnsCsrStub(params))
+  val csr = Module(new AnsCsr(params, csrParams))
   val rob = Module(new AnsRob(params, writebackPorts = AnsIssueParams.nCompletion))
 
   // One registered redirect is broadcast to frontend, ROB, Rename and execution.
-  rob.io.redirectIn             := ctrlBlock.io.redirectOut
-  rob.io.snapshotRestore        := ctrlBlock.io.snapshotRestore
-  rob.io.restoreDone            := ctrlBlock.io.restoreDone
-  rob.io.walkApplied            := ctrlBlock.io.walkApplied
-  ctrlBlock.io.robFlush         := rob.io.flushOut
-  ctrlBlock.io.robHead          := rob.io.robDeqPtr
-  ctrlBlock.io.robTail          := rob.io.debug.enqPtr
-  ctrlBlock.io.robRecovering    := rob.io.recovering
-  ctrlBlock.io.robRestore       := rob.io.restore
-  ctrlBlock.io.snapshotCapture  := rob.io.snapshotCapture
-  io.frontendRedirect           := ctrlBlock.io.frontendRedirect
-  io.mem.commit                 <> rob.io.lsq
-  rob.io.csr.intrBitSet         := false.B
-  rob.io.csr.trapTarget         := 0.U
-  rob.io.csr.wfiEvent           := false.B
-  rob.io.csr.criticalErrorState := false.B
-
-  ctrlBlock.io.fromCsr       := csr.io.decodeState
-  ctrlBlock.io.disableFusion := csr.io.disableFusion
-  ctrlBlock.io.singleStep    := csr.io.singleStep
-  csr.io.trapInstInfo        := ctrlBlock.io.trapInstInfo
-  csr.io.robException        := rob.io.exception
-  csr.io.retiredInstr        := rob.io.csr.retiredInstr
-  csr.io.fflags              := rob.io.csr.fflags
-  csr.io.dirtyFs             := rob.io.csr.dirtyFs
+  rob.io.redirectIn              := ctrlBlock.io.redirectOut
+  rob.io.snapshotRestore         := ctrlBlock.io.snapshotRestore
+  rob.io.restoreDone             := ctrlBlock.io.restoreDone
+  rob.io.walkApplied             := ctrlBlock.io.walkApplied
+  ctrlBlock.io.robFlush          := rob.io.flushOut
+  ctrlBlock.io.robHead           := rob.io.robDeqPtr
+  ctrlBlock.io.robTail           := rob.io.debug.enqPtr
+  ctrlBlock.io.robRecovering     := rob.io.recovering
+  ctrlBlock.io.robRestore        := rob.io.restore
+  ctrlBlock.io.snapshotCapture   := rob.io.snapshotCapture
+  io.frontendRedirect            := ctrlBlock.io.frontendRedirect
+  io.mem.commit                  <> rob.io.lsq
+  rob.io.bootPc                  := io.bootPc
+  rob.io.flushAccepted           := ctrlBlock.io.robFlushAccepted
+  ctrlBlock.io.robPrecisePending := rob.io.precisePending
+  rob.io.csr.interrupt           := csr.io.interrupt
+  rob.io.csr.wfiEvent            := csr.io.wfiWake
+  rob.io.csr.criticalErrorState  := false.B
+  csr.io.trap                    <> rob.io.csr.trap
+  rob.io.csr.target              <> csr.io.target
+  csr.io.head                    := rob.io.nonSpecHead
+  csr.io.platform                := io.platform
+  csr.io.retired                 := rob.io.csr.retiredInstr
+  csr.io.fflags                  := rob.io.csr.fflags
+  csr.io.dirtyFs                 := rob.io.csr.dirtyFs
+  ctrlBlock.io.fromCsr           := csr.io.decode
+  ctrlBlock.io.disableFusion     := false.B
+  ctrlBlock.io.singleStep        := false.B
+  io.debug.csr                   := csr.io.state
+  val nonSpec = Module(new AnsNonSpecGate(params))
+  nonSpec.io.head    := rob.io.nonSpecHead
+  nonSpec.io.request <> io.mem.nonSpecRequest
+  nonSpec.io.done    := io.mem.nonSpecDone
+  nonSpec.io.flush   := ctrlBlock.io.redirectOut
+  rob.io.nonSpecBusy := nonSpec.io.busy
 
   ctrlBlock.io.redirect     := 0.U.asTypeOf(ctrlBlock.io.redirect)
   ctrlBlock.io.rabCommits   := rob.io.rabCommits
@@ -107,12 +121,11 @@ class AnsBackend(val params: BundleParams = BundleParams()) extends Module {
   ctrlBlock.io.lastSnapshot := 0.U.asTypeOf(ctrlBlock.io.lastSnapshot)
   ctrlBlock.io.snptIsFull   := false.B
 
+  rob.io.enq.probe                         := ctrlBlock.io.enqRob.probe
   rob.io.enq.needAlloc                     := ctrlBlock.io.enqRob.needAlloc
   rob.io.enq.req                           := ctrlBlock.io.enqRob.req
-  ctrlBlock.io.enqRob.canAccept            := rob.io.enq.canAccept
   ctrlBlock.io.enqRob.canAcceptForDispatch := rob.io.enq.canAcceptForDispatch
   ctrlBlock.io.enqRob.isEmpty              := rob.io.enq.isEmpty
-  ctrlBlock.io.enqRob.resp                 := rob.io.enq.resp
 
   // ---- Issue / DataPath ----
   val intSchd  = Module(new AnsSchedulerArith(params, AnsIssueParams.intScheduler))
@@ -120,12 +133,32 @@ class AnsBackend(val params: BundleParams = BundleParams()) extends Module {
   val memSchd  = Module(new AnsSchedulerMem(params, AnsIssueParams.memScheduler))
   val dataPath = Module(new AnsDataPath(params))
   val bypass   = Module(new AnsBypassNetwork(params))
-  val exuBlock = Module(new AnsExuBlockStub(params))
+  val exuBlock = Module(new AnsExuBlockStub(params, externalControl = true))
   val wbDp     = Module(new AnsWbDataPath(params))
+
+  val maintenance = Module(new AnsMaintenanceAdapter(params))
+  maintenance.io.head       := rob.io.nonSpecHead
+  io.mem.maintenanceRequest <> maintenance.io.request
+  maintenance.io.response   <> io.mem.maintenanceResponse
+  val control = exuBlock.io.control
+  val isCsr   = !control.bits.controlIsFence.get
+  csr.io.exec.valid                      := control.valid && isCsr
+  csr.io.exec.bits.fromFull(control.bits.full)
+  maintenance.io.in.valid                := control.valid && !isCsr
+  maintenance.io.in.bits.robIdx          := control.bits.robIdx
+  maintenance.io.in.bits.robUopIdx       := control.bits.robUopIdx
+  maintenance.io.in.bits.op.get          := control.bits.op.get
+  maintenance.io.in.bits.controlBody.get := control.bits.controlBody.get
+  control.ready                          := Mux(isCsr, csr.io.exec.ready, maintenance.io.in.ready)
+  exuBlock.io.controlResult.valid        := csr.io.result.valid || maintenance.io.result.valid
+  exuBlock.io.controlResult.bits         := Mux(csr.io.result.valid, csr.io.result.bits, maintenance.io.result.bits)
+  csr.io.result.ready                    := exuBlock.io.controlResult.ready
+  maintenance.io.result.ready            := exuBlock.io.controlResult.ready && !csr.io.result.valid
+  assert(!(csr.io.result.valid && maintenance.io.result.valid))
 
   rob.io.writeback             := wbDp.io.toRob
   ctrlBlock.io.branchRedirects := wbDp.io.redirects
-  wbDp.io.fromLsuCompletion    := io.mem.storeCompletion
+  wbDp.io.fromLsuCompletion    := io.mem.completion
 
   require(params.loadPipelineWidth == AnsIssueParams.loadExus.size)
   wbDp.io.fromLsu        := io.mem.loadResult
@@ -277,6 +310,7 @@ class AnsBackend(val params: BundleParams = BundleParams()) extends Module {
     bypass.io.fromDataPath(e).bits       := dataPath.io.toBypassNetwork(e).bits
     dataPath.io.toBypassNetwork(e).ready := bypass.io.fromDataPath(e).ready
 
+    exuPipe(e).io.frm        := csr.io.state.fcsr(7, 5)
     exuPipe(e).io.flush      := issueFlush
     exuPipe(e).io.in.valid   := bypass.io.toExu(e).valid
     exuPipe(e).io.in.bits    := bypass.io.toExu(e).bits
@@ -300,9 +334,13 @@ class AnsBackend(val params: BundleParams = BundleParams()) extends Module {
   exuBlock.io.uncertainIn <> exuPipe(AnsIssueParams.uncertainOwner.exuIdx).io.uncertainOut
   wbDp.io.fromUncertain <> exuBlock.io.uncertainOut
   bypass.io.rcData      := dataPath.io.rcData
-  bypass.io.fromExu     := exuBlock.io.out
+  for (e <- 0 until AnsIssueParams.nExu) {
+    bypass.io.fromExu(e).valid := exuBlock.io.out(e).valid
+    bypass.io.fromExu(e).bits  := exuBlock.io.out(e).bits.data(0)
+  }
   for ((exu, lane) <- AnsIssueParams.loadExus.zipWithIndex) {
-    bypass.io.fromExu(exu.exuIdx) := loadResults.io.forward(lane)
+    bypass.io.fromExu(exu.exuIdx).valid := loadResults.io.forward(lane).valid
+    bypass.io.fromExu(exu.exuIdx).bits  := loadResults.io.forward(lane).bits.data(0)
   }
 
   // ---- EXU -> WbDataPath ----
@@ -310,21 +348,16 @@ class AnsBackend(val params: BundleParams = BundleParams()) extends Module {
   dataPath.io.intWriteBack := wbDp.io.toIntRf
   dataPath.io.fpWriteBack  := wbDp.io.toFpRf
 
-  // PC 镜像：前端进入 Decode 的第一个槽位按 ftqPtr 更新（RVC 下需改为按实际槽位）。
-  val pcWrite = Wire(new AnsPcMemWrite(params))
-  pcWrite.wen            := io.in(0).valid && ctrlBlock.io.in(0).ready
-  pcWrite.ftqPtr         := io.in(0).bits.ftqPtr
-  pcWrite.pc             := io.in(0).bits.pc
-  pcWrite.target         := io.in(0).bits.pc + 4.U
-  dataPath.io.pcMemWrite := pcWrite
+  for (i <- 0 until 4) {
+    rob.io.pcRead(i).valid     := dataPath.io.pcRead(i).valid
+    rob.io.pcRead(i).ftqPtr    := dataPath.io.pcRead(i).ftqPtr
+    rob.io.pcRead(i).ftqOffset := dataPath.io.pcRead(i).ftqOffset
+    dataPath.io.pcRead(i).pc   := rob.io.pcRead(i).pc
+  }
 
-  // Dispatch 的 shadow LSQ 分配器拥有索引；这两个旧返回字段不参与分配。
-  ctrlBlock.io.lsqEnq.canAccept := true.B
-  ctrlBlock.io.lsqEnq.resp      := 0.U.asTypeOf(ctrlBlock.io.lsqEnq.resp)
-  ctrlBlock.io.fromMem          := io.mem.release
-  io.mem.lsqEnq.needAlloc       := ctrlBlock.io.lsqEnq.needAlloc
-  io.mem.lsqEnq.req             := ctrlBlock.io.lsqEnq.req
-  io.mem.lsqEnq.iqAccept        := ctrlBlock.io.lsqEnq.iqAccept
+  // Dispatch 的 shadow LSQ 分配器拥有索引；访存端只返回提交/取消释放计数。
+  ctrlBlock.io.fromMem := io.mem.release
+  io.mem.lsqEnq.req    := ctrlBlock.io.lsqEnq.req
 
   // ---- debug mirrors ----
   io.debug.t1Valid       := ctrlBlock.io.debug.t1Valid

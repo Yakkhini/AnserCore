@@ -11,13 +11,14 @@
  */
 package ansercore.backend.datapath
 
+import ansercore.backend.exu.AnsExecResult
 import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles._
 import ansercore.backend.issue.{AnsExuParams, AnsIssueParams, AnsIssueUtils}
 import ansercore.backend.rename.AnsRenameRedirect
-import ansercore.backend.rob.{AnsRobFlushInfo, AnsRobWriteback}
+import ansercore.backend.rob.{AnsBranchRedirect, AnsRobFlushInfo, AnsRobWbShape, AnsRobWriteback}
 import ansercore.mem.AnsLsuResult
 
 class AnsWbDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
@@ -25,16 +26,17 @@ class AnsWbDataPathIO(val params: BundleParams = BundleParams()) extends Bundle 
 
   val flush = Flipped(Valid(new AnsRenameRedirect(params)))
 
-  val fromExu = Vec(AnsIssueParams.nExu, Flipped(Valid(new ExuOutput(params, ExecutionUnitParams()))))
+  val fromExu = MixedVec(AnsExecResult.ports.map(k => Flipped(Valid(new AnsExecResult(params, k)))))
 
   /** 结果是否被接收；只有不确定结果允许保持，固定结果拒绝触发断言。 */
   val fromExuReady  = Vec(AnsIssueParams.nExu, Output(Bool()))
-  val fromUncertain = Flipped(Decoupled(new ExuOutput(params, ExecutionUnitParams())))
+  val fromUncertain = Flipped(Decoupled(new AnsExecResult(params, "control")))
 
   /** LSU load 最终结果与独立 Store 完成事件；不接收 IQ 释放反馈。 */
   val fromLsu           = Vec(params.loadPipelineWidth, Flipped(Valid(new AnsLsuResult(params))))
-  val fromLsuCompletion = Vec(AnsIssueParams.storeCompletionWidth, Flipped(Valid(new AnsRobWriteback(params))))
-  val redirects         = Vec(AnsIssueParams.nExu + 1, Output(Valid(new AnsRobFlushInfo(params))))
+  val fromLsuCompletion =
+    Vec(AnsIssueParams.lsuCompletionWidth, Flipped(Valid(new AnsRobWriteback(params, AnsRobWbShape.store))))
+  val redirects         = Vec(1, Output(Valid(new AnsBranchRedirect(params))))
 
   val toIntRf = Vec(AnsIssueParams.nIntWb, Output(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
   val toFpRf  = Vec(AnsIssueParams.nFpWb, Output(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
@@ -43,7 +45,7 @@ class AnsWbDataPathIO(val params: BundleParams = BundleParams()) extends Bundle 
   val rcWrite = Vec(AnsIssueParams.nIntWb, Output(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
 
   /** EXU 索引后依次为不定长完成口、各 load lane 的结果口、各 STA / STD 的完成事件口。 */
-  val toRob = Vec(AnsIssueParams.nCompletion, Output(Valid(new AnsRobWriteback(params))))
+  val toRob = MixedVec(AnsRobWbShape.backend.map(s => Output(Valid(new AnsRobWriteback(params, s)))))
 }
 
 class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
@@ -153,17 +155,23 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
     wb.robIdx        := out.robIdx
     wb.robUopIdx     := out.robUopIdx
     wb.trapValue     := out.trapValue
-    wb.flushTarget   := out.flushTarget
+    wb.nextValid.get := out.flushTarget.valid || out.resolvedNextPc.valid
+    when(out.flushTarget.valid || out.resolvedNextPc.valid) {
+      assert(!out.exceptionBits.orR, "fault cannot also resolve a successor")
+      wb.value.get := Mux(out.flushTarget.valid, out.flushTarget.bits, out.resolvedNextPc.bits)
+    }
     wb.exceptionBits := out.exceptionBits
     wb.replayInst    := out.replayInst
+    // Existing scalar EXUs report terminal faults. Expanded producers must supply their own contract.
+    wb.faultFinal    := out.exceptionBits.orR || out.replayInst
     wb.flushPipe     := out.commitSelfFlush
     wb.writeFflags   := out.writeFpFlags
     wb.fflags        := out.fpFlags
     wb
   }
 
-  def makeRedirect(out: ExuOutput): AnsRobFlushInfo = {
-    val redirect = WireInit(0.U.asTypeOf(new AnsRobFlushInfo(params)))
+  def makeRedirect(out: ExuOutput): AnsBranchRedirect = {
+    val redirect = WireInit(0.U.asTypeOf(new AnsBranchRedirect(params)))
     redirect.robIdx    := out.robIdx
     redirect.ftqPtr    := out.ftqPtr
     redirect.ftqOffset := out.ftqOffset
@@ -173,7 +181,7 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
 
   // ---- 接受语义与 ROB 写回 ----
   for (e <- 0 until nExu) {
-    val out   = io.fromExu(e).bits
+    val out   = io.fromExu(e).bits.full
     // 只有不确定结果需要保持；FEX 的 F2I 整数结果按固定槽写回。
     val intOk = !intEn(e) || intGrant(e)
     val fpOk  = !fpEn(e) || fpGrant(e)
@@ -187,17 +195,21 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
     }
 
     val accepted = valid(e) && io.fromExuReady(e)
-    val rob      = io.toRob(e)
-    rob.valid             := accepted && (!AnsIssueParams.exuByIndex(e).isLoad && !AnsIssueParams.exuByIndex(e).isStore).B
-    rob.bits              := makeRobWriteback(out)
-    io.redirects(e).valid := accepted && out.redirect.valid
-    io.redirects(e).bits  := makeRedirect(out)
+    if (!AnsIssueParams.exuByIndex(e).isLoad && !AnsIssueParams.exuByIndex(e).isStore) {
+      val rob = io.toRob(e)
+      rob.valid := accepted
+      rob.bits.fromFull(makeRobWriteback(out))
+    }
+    if (e == 5) {
+      io.redirects(0).valid := accepted && out.redirect.valid
+      io.redirects(0).bits  := makeRedirect(out)
+    }
 
   }
   // IntWB3 belongs exclusively to the merged uncertain completion channel. A
   // non-writing operation still handshakes and completes at ROB exactly once.
   io.fromUncertain.ready := true.B
-  val u        = io.fromUncertain.bits
+  val u        = io.fromUncertain.bits.full
   val accepted = io.fromUncertain.fire && !AnsIssueUtils.needFlush(u.robIdx, io.flush)
   when(accepted) {
     assert(!u.fpWen, "uncertain scalar completion cannot write the FP register file")
@@ -209,11 +221,7 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
   io.rcWrite(AnsIssueParams.uncertainIntWbPort) := port
   val completion = io.toRob(AnsIssueParams.uncertainCompletionIdx)
   completion.valid := accepted
-  completion.bits  := makeRobWriteback(u)
-
-  val redirect = io.redirects(AnsIssueParams.nExu)
-  redirect.valid := accepted && u.redirect.valid
-  redirect.bits  := makeRedirect(u)
+  completion.bits.fromFull(makeRobWriteback(u))
 
   // Load 最终结果：正常结果写 PRF / RegCache；异常或 replayInst 只上报 ROB。
   for (lane <- io.fromLsu.indices) {
@@ -243,7 +251,7 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
   // Store 地址 / 数据完成事件独立上报 ROB，不占 PRF 写口，也不与 load lane 配对。
   for (lane <- io.fromLsuCompletion.indices) {
     val event = io.fromLsuCompletion(lane)
-    io.toRob(AnsIssueParams.lsuEventCompletionBase + lane)       := event
+    io.toRob(AnsIssueParams.lsuEventCompletionBase + lane).bits.fromFull(event.bits)
     io.toRob(AnsIssueParams.lsuEventCompletionBase + lane).valid :=
       event.valid && !AnsIssueUtils.needFlush(event.bits.robIdx, io.flush)
   }

@@ -15,22 +15,22 @@ class AnsWbDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       zero(d.io.flush); zero(d.io.fromExu); zero(d.io.fromLsu); zero(d.io.fromLsuCompletion)
       d.io.fromUncertain.valid.poke(false.B); zero(d.io.fromUncertain.bits)
       val fixed = d.io.fromExu(1)
-      fixed.valid.poke(true.B); fixed.bits.fuType.poke(FuType.mul.U)
+      fixed.valid.poke(true.B);
       fixed.bits.intWen.poke(true.B); fixed.bits.pdest.poke(10.U)
       fixed.bits.robIdx.poke(3.U); fixed.bits.data(0).poke(99.U)
       val u     = d.io.fromUncertain
-      u.valid.poke(true.B); u.bits.fuType.poke(FuType.csr.U); u.bits.intWen.poke(true.B)
+      u.valid.poke(true.B); u.bits.intWen.poke(true.B)
       u.bits.pdest.poke(11.U); u.bits.robIdx.poke(4.U); u.bits.data(0).poke(123.U)
-      u.bits.exceptionBits.poke(8.U); u.bits.commitSelfFlush.poke(true.B); u.bits.replayInst.poke(true.B)
+      u.bits.exceptionBits.poke(8.U); u.bits.commitSelfFlush.poke(true.B)
       u.ready.expect(true.B)
       d.io.toIntRf(1).wen.expect(true.B); d.io.toIntRf(1).data.expect(99.U)
       d.io.toIntRf(3).wen.expect(false.B); d.io.rcWrite(3).wen.expect(false.B)
       d.io.toRob(1).valid.expect(true.B); d.io.toRob(1).bits.robIdx.expect(3.U)
-      val rob   = d.io.toRob(AnsIssueParams.nExu)
+      val rob   = d.io.toRob(AnsIssueParams.uncertainCompletionIdx)
       rob.valid.expect(true.B); rob.bits.robIdx.expect(4.U)
-      rob.bits.exceptionBits.expect(8.U); rob.bits.flushPipe.expect(true.B); rob.bits.replayInst.expect(true.B)
+      rob.bits.exceptionBits.expect(8.U); rob.bits.flushPipe.expect(true.B); rob.bits.exceptionBits.expect(8.U)
       for (fu <- Seq(FuType.fence, FuType.csr, FuType.div)) {
-        u.bits.fuType.poke(fu.U); u.bits.intWen.poke(false.B)
+        u.bits.intWen.poke(false.B)
         d.io.toIntRf(3).wen.expect(false.B); d.io.rcWrite(3).wen.expect(false.B)
         rob.valid.expect(true.B); d.io.toRob(1).valid.expect(true.B)
       }
@@ -45,7 +45,7 @@ class AnsWbDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         zero(d.io.flush); zero(d.io.fromExu); zero(d.io.fromLsu); zero(d.io.fromLsuCompletion)
         d.io.fromUncertain.valid.poke(false.B); zero(d.io.fromUncertain.bits)
         for ((e, fu) <- Seq(1 -> FuType.mul, 2 -> FuType.alu)) {
-          d.io.fromExu(e).valid.poke(true.B); d.io.fromExu(e).bits.fuType.poke(fu.U)
+          d.io.fromExu(e).valid.poke(true.B);
           d.io.fromExu(e).bits.intWen.poke(true.B)
         }
         d.clock.step()
@@ -53,17 +53,12 @@ class AnsWbDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
     }
   }
 
-  it should "reject a live FP write on the integer-only uncertain completion channel" in {
-    assertThrows[chiseltest.ChiselAssertionError] {
-      test(new AnsWbDataPath()) { d =>
-        zero(d.io.flush); zero(d.io.fromExu); zero(d.io.fromLsu); zero(d.io.fromLsuCompletion)
-        zero(d.io.fromUncertain.bits)
-        d.io.fromUncertain.valid.poke(true.B)
-        d.io.fromUncertain.bits.fpWen.poke(true.B)
-        d.clock.step()
-      }
+  it should "omit FP write capability from the integer control result" in {
+    test(new AnsWbDataPath()) { d =>
+      assert(d.io.fromUncertain.bits.fpField.isEmpty)
     }
   }
+
   it should "separate LSU final results and store events from memory EXU placeholders and branch redirects" in {
     test(new AnsWbDataPath()) { d =>
       zero(d.io.flush); zero(d.io.fromExu); zero(d.io.fromLsu); zero(d.io.fromLsuCompletion)
@@ -72,7 +67,7 @@ class AnsWbDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       for (e <- memory) {
         d.io.fromExu(e.exuIdx).valid.poke(true.B)
         d.io.fromExu(e.exuIdx).bits.intWen.poke(true.B)
-        d.io.toRob(e.exuIdx).valid.expect(false.B)
+        d.io.toRob.take(9).foreach(_.valid.expect(false.B))
       }
       d.io.toIntRf(4).wen.expect(false.B)
       val load   = d.io.fromLsu(0)
@@ -84,13 +79,13 @@ class AnsWbDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       load.bits.exceptionBits.poke((1 << ExceptionBits.loadAccessFault).U)
       d.io.toIntRf(4).wen.expect(false.B); result.valid.expect(true.B)
       val store  = d.io.fromLsuCompletion(0)
-      store.valid.poke(true.B); store.bits.robIdx.poke(8.U); store.bits.storeData.poke(true.B)
-      d.io.toRob(AnsIssueParams.lsuEventCompletionBase).bits.storeData.expect(true.B)
-      val branch = d.io.fromExu(0)
+      store.valid.poke(true.B); store.bits.robIdx.poke(8.U); store.bits.completionIdx.poke(1.U)
+      d.io.toRob(AnsIssueParams.lsuEventCompletionBase).bits.completionIdx.expect(1.U)
+      val branch = d.io.fromExu(5)
       branch.valid.poke(true.B); branch.bits.robIdx.poke(7.U)
-      branch.bits.redirect.valid.poke(true.B); branch.bits.redirect.bits.target.poke(0x4000.U)
+      branch.bits.branchRedirect.get.poke(true.B); branch.bits.branchTarget.get.poke(0x4000.U)
       d.io.redirects(0).valid.expect(true.B); d.io.redirects(0).bits.target.expect(0x4000.U)
-      d.io.toRob(0).bits.flushPipe.expect(false.B)
+      assert(d.io.toRob(0).bits.flushField.isEmpty)
       d.io.flush.valid.poke(true.B); d.io.flush.bits.robIdx.poke(8.U)
       d.io.flush.bits.flushItself.poke(true.B)
       result.valid.expect(false.B)
@@ -112,7 +107,7 @@ class AnsWbDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         event.valid.poke(true.B)
         event.bits.robIdx.poke((4 + lane).U)
         event.bits.robUopIdx.poke(lane.U)
-        event.bits.storeData.poke((lane == 1).B)
+        event.bits.completionIdx.poke(lane.U)
       }
 
       for (writeFp <- Seq(false, true)) {
@@ -180,7 +175,7 @@ class AnsWbDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         completion.valid.expect(true.B)
         completion.bits.robIdx.expect((4 + lane).U)
         completion.bits.robUopIdx.expect(lane.U)
-        completion.bits.storeData.expect((lane == 1).B)
+        completion.bits.completionIdx.expect(lane.U)
       }
       d.clock.step()
     }

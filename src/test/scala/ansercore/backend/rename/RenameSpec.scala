@@ -61,7 +61,6 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.redirect.valid.poke(false.B)
     dut.io.redirect.bits.robIdx.poke(0.U)
     dut.io.redirect.bits.flushItself.poke(false.B)
-    dut.io.redirect.bits.isInterrupt.poke(false.B)
 
     dut.io.rabCommits.isCommit.poke(false.B)
     dut.io.rabCommits.isWalk.poke(false.B)
@@ -409,6 +408,10 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       for (lane <- 0 until params.renameWidth) {
         dut.io.in(lane).valid.poke(true.B)
         zeroDecodedBits(dut.io.in(lane).bits)
+        dut.io.in(lane).bits.pc.poke((4 * lane).U)
+        dut.io.in(lane).bits.nextPc.poke((4 * lane + 4).U)
+        dut.io.in(lane).bits.ftqOffset.poke((2 * lane).U)
+        dut.io.in(lane).bits.commitFtqOffset.poke((2 * lane).U)
         dut.io.in(lane).bits.canRobCompress.poke(true.B)
         dut.io.in(lane).bits.fuType.poke(FuType.alu.U)
       }
@@ -497,4 +500,64 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.valids(3).expect(false.B)
     }
   }
+  it should "describe scalar completion counts independently of members and architectural retirement" in {
+    test(new AnsRename(params)) { d =>
+      idle(d); d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B); d.clock.step(5)
+      for (lane <- 0 until 4) {
+        val r = d.io.in(lane)
+        zeroDecodedBits(r.bits); r.valid.poke(true.B); r.bits.retireCount.poke(1.U)
+        r.bits.fuType.poke(FuType.alu.U)
+      }
+      d.io.in(0).bits.fuType.poke(FuType.stu.U); d.io.in(0).bits.fuOpType.poke(LSUOpType.sd)
+      d.io.in(1).bits.fuType.poke(FuType.mou.U); d.io.in(1).bits.fuOpType.poke(LSUOpType.amoaddD)
+      d.io.in(2).bits.fuType.poke(FuType.stu.U); d.io.in(2).bits.fuOpType.poke(LSUOpType.cboZero)
+      d.io.in(3).bits.isMove.poke(true.B)
+      for ((count, lane) <- Seq(2, 1, 1, 0).zipWithIndex) {
+        d.io.out(lane).bits.group.numUops.expect(1.U)
+        d.io.out(lane).bits.group.numWB.expect(count.U)
+        d.io.out(lane).bits.group.retireCount.expect(1.U)
+      }
+      for (lane <- 0 until 4) {
+        val r = d.io.in(lane)
+        zeroDecodedBits(r.bits); r.valid.poke(true.B); r.bits.fuType.poke(FuType.alu.U)
+        // Lane zero is a fused pair of compressed instructions (four bytes total).
+        r.bits.pc.poke((4 * lane).U); r.bits.nextPc.poke((4 * lane + 4).U)
+        r.bits.ftqOffset.poke((2 * lane).U); r.bits.commitFtqOffset.poke((if (lane == 0) 1 else 2 * lane).U)
+        r.bits.canRobCompress.poke(true.B); r.bits.retireCount.poke((if (lane == 0) 2 else 1).U)
+      }
+      d.io.in(1).bits.isMove.poke(true.B)
+      for (lane <- 0 until 4) {
+        d.io.out(lane).bits.group.numUops.expect(4.U)
+        d.io.out(lane).bits.group.numWB.expect(3.U)
+        d.io.out(lane).bits.group.retireCount.expect(5.U)
+      }
+    }
+  }
+
+  it should "refuse single-offset grouping across faults control flow and FTQ identities" in {
+    test(new AnsCompressUnit(params)) { d =>
+      for (lane <- 0 until params.renameWidth) {
+        zeroDecodedBits(d.io.in(lane).bits)
+        d.io.in(lane).valid.poke(true.B)
+        d.io.in(lane).bits.canRobCompress.poke(true.B)
+        d.io.in(lane).bits.fuType.poke(FuType.alu.U)
+        d.io.in(lane).bits.pc.poke((4 * lane).U)
+        d.io.in(lane).bits.nextPc.poke((4 * lane + 4).U)
+        d.io.in(lane).bits.ftqOffset.poke((2 * lane).U)
+        d.io.in(lane).bits.commitFtqOffset.poke((2 * lane).U)
+      }
+      d.io.out.instrSizes(0).expect(4.U)
+      for (fu <- Seq(FuType.brh, FuType.ldu, FuType.stu, FuType.csr, FuType.fence)) {
+        d.io.in(1).bits.fuType.poke(fu.U)
+        d.io.out.instrSizes(0).expect(1.U); d.io.out.instrSizes(1).expect(1.U)
+      }
+      d.io.in(1).bits.fuType.poke(FuType.alu.U)
+      d.io.in(1).bits.exceptionBits.poke(4.U)
+      d.io.out.instrSizes(0).expect(1.U)
+      d.io.in(1).bits.exceptionBits.poke(0.U)
+      d.io.in(1).bits.ftqPtr.flag.poke(true.B)
+      d.io.out.instrSizes(0).expect(1.U); d.io.out.instrSizes(1).expect(1.U)
+    }
+  }
+
 }

@@ -14,7 +14,7 @@ class AnsMemFeedbackHarness extends Module {
   val p      = BundleParams()
   val config = AnsIssueParams.memScheduler.iqs.head.copy(numEntries = 4)
   val io     = IO(new Bundle {
-    val enq      = Vec(2, Flipped(Decoupled(new DynInst(p))))
+    val enq      = Vec(2, Flipped(Decoupled(new AnsScheduleRequest(p))))
     val feedback = Input(new AnsMemFeedbackPorts(p))
     val flush    = Input(Valid(new AnsRenameRedirect(p)))
     val hold     = Input(Bool())

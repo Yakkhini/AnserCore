@@ -80,13 +80,61 @@ class AnsEntryStatus(
   def canIssue: Bool = srcReady && !issued && !blocked
 }
 
+class AnsScheduleRequest(val params: BundleParams) extends Bundle {
+  val instr                      = UInt(params.instructionWidth.W)
+  val fuOpType                   = FuOpType()
+  val immType                    = ImmType()
+  val imm                        = UInt(ImmPacking.width.W)
+  val pdest                      = UInt(params.physicalRegWidth.W)
+  val intWen                     = Bool(); val fpWen                         = Bool()
+  val needsRoundingMode          = Bool(); val commitSelfFlush               = Bool()
+  val ftqPtr                     = new FtqPtr(params)
+  val ftqOffset                  = UInt(params.ftqOffsetWidth.W)
+  val predictedTaken             = Bool()
+  val robUopIdx                  = UInt(params.uop.uopIndexWidth.W)
+  val lqIdx                      = UInt(params.queueIndexWidth.W); val sqIdx = UInt(params.queueIndexWidth.W)
+  val robIdx                     = UInt(params.robIndexWidth.W); val fuType  = FuType()
+  val psrc                       = Vec(params.numSrc, UInt(params.physicalRegWidth.W))
+  val srcType                    = Vec(params.numSrc, SrcType())
+  val srcState                   = Vec(params.numSrc, SourceState())
+  val srcLoadDependency          = Vec(params.numSrc, Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W)))
+  val useRegCache                = Vec(params.numSrc, Bool())
+  val regCacheIdx                = Vec(params.numSrc, UInt(params.regCacheIndexWidth.W))
+  def fromDyn(in: DynInst): Unit = elements.foreach { case (name, data) => data := in.elements(name) }
+}
+
+/** Immutable issue payload. ROB/group, rename and source tracking stay with their owners. */
+class AnsIssuePayload(val params: BundleParams) extends Bundle {
+  val instr                                 = UInt(params.instructionWidth.W)
+  val fuOpType                              = FuOpType()
+  val immType                               = ImmType()
+  val pdest                                 = UInt(params.physicalRegWidth.W)
+  val intWen                                = Bool()
+  val fpWen                                 = Bool()
+  val needsRoundingMode                     = Bool()
+  val commitSelfFlush                       = Bool()
+  val ftqPtr                                = new FtqPtr(params)
+  val ftqOffset                             = UInt(params.ftqOffsetWidth.W)
+  val instIsRvc                             = Bool()
+  val predictedTaken                        = Bool()
+  val robUopIdx                             = UInt(params.uop.uopIndexWidth.W)
+  val lqIdx                                 = UInt(params.queueIndexWidth.W)
+  val sqIdx                                 = UInt(params.queueIndexWidth.W)
+  def fromDyn(in: AnsScheduleRequest): Unit = {
+    elements.foreach { case (name, data) =>
+      if (name != "instIsRvc") data := in.elements(name)
+    }
+    instIsRvc := in.instr(1, 0) =/= 3.U
+  }
+}
+
 class AnsEntryBundle(
   val params: BundleParams = BundleParams(),
   val iq:     AnsIssueQueueParams,
 ) extends Bundle {
   val status  = new AnsEntryStatus(params, iq)
   val imm     = UInt(ImmPacking.width.W)
-  val payload = new DynInst(params)
+  val payload = new AnsIssuePayload(params)
 }
 
 /** 一次发射选择的完整结果；条目与操作数元数据必须经过同一个选择器。
@@ -156,7 +204,7 @@ class AnsIssueQueueIO(
   val iq:     AnsIssueQueueParams,
 ) extends Bundle {
   val flush = Flipped(Valid(new AnsRenameRedirect(params)))
-  val enq   = Vec(iq.numEnq, Flipped(Decoupled(new DynInst(params))))
+  val enq   = Vec(iq.numEnq, Flipped(Decoupled(new AnsScheduleRequest(params))))
 
   val wakeUpFromWB = Vec(iq.wbWakeUpCount, Flipped(Valid(new AnsWbWakeUp(params))))
   val wakeUpFromIQ = Vec(iq.wakeupSourceExuIdx.size, Flipped(Valid(new AnsIqWakeUp(params))))
@@ -189,7 +237,7 @@ class AnsSchedulerIO(
 ) extends Bundle {
   val flush = Flipped(Valid(new AnsRenameRedirect(params)))
 
-  val fromDispatch = Vec(schd.dispatchEnqPorts, Flipped(Decoupled(new DynInst(params))))
+  val fromDispatch = Vec(schd.dispatchEnqPorts, Flipped(Decoupled(new AnsScheduleRequest(params))))
 
   val intWriteBack = Vec(AnsIssueParams.nIntWb, Flipped(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
   val fpWriteBack  = Vec(AnsIssueParams.nFpWb, Flipped(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
