@@ -50,7 +50,7 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         d.clock.step()
       }
       d.io.commitEnd.expect(true.B)
-      d.io.startWalk.valid.poke(true.B); d.io.startWalk.bits.poke(16.U)
+      d.io.startWalk.valid.poke(true.B); d.io.startWalk.bits.flag.poke(false.B); d.io.startWalk.bits.value.poke(16.U)
       d.clock.step()
       d.io.startWalk.valid.poke(false.B)
       d.io.walkSize.poke(9.U); d.io.walkLast.poke(true.B)
@@ -67,7 +67,62 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       d.io.walkEnd.expect(true.B)
       d.io.finish.poke(true.B); d.clock.step(); d.io.finish.poke(false.B)
       d.io.occupancy.expect(9.U)
-      d.io.enqPtr.expect(25.U)
+      d.io.enqPtr.flag.expect(false.B); d.io.enqPtr.value.expect(25.U)
+    }
+  }
+
+  it should "replay and truncate RAB entries across physical and flag wrap boundaries" in {
+    test(new AnsRobRab(p, c)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+      zero(d.io.enq); zero(d.io.startWalk)
+      d.io.demand.poke(4.U); d.io.commitSize.poke(0.U); d.io.walkSize.poke(0.U)
+      d.io.walkLast.poke(false.B); d.io.redirect.poke(false.B)
+      d.io.recovering.poke(false.B); d.io.finish.poke(false.B)
+      def enqueue(base: Int): Unit = {
+        d.io.canAccept.expect(true.B)
+        for (lane <- 0 until 4) {
+          val req = d.io.enq(lane)
+          req.valid.poke(true.B); req.bits.intWen.poke(true.B)
+          req.bits.logicalDest.poke((lane + 1).U)
+          req.bits.pdest.poke(((base + lane) % 128 + 1).U)
+        }
+        d.clock.step(); zero(d.io.enq)
+      }
+      // Pass both the 512-entry storage boundary and the 1024-tag boundary.
+      for (base <- 0 until 1020 by 4) {
+        enqueue(base)
+        d.io.commitSize.poke(4.U); d.clock.step(); d.io.commitSize.poke(0.U)
+        for (lane <- 0 until 4) {
+          d.io.rabCommits.commitValid(lane).expect(true.B)
+          d.io.rabCommits.info(lane).pdest.expect(((base + lane) % 128 + 1).U)
+        }
+        d.clock.step(); d.io.occupancy.expect(0.U)
+      }
+      d.io.deqPtr.flag.expect(true.B); d.io.deqPtr.value.expect(508.U)
+      enqueue(1020); enqueue(1024)
+      d.io.enqPtr.flag.expect(false.B); d.io.enqPtr.value.expect(4.U)
+      d.io.occupancy.expect(8.U)
+      d.io.redirect.poke(true.B); d.io.recovering.poke(true.B); d.clock.step()
+      d.io.redirect.poke(false.B)
+      d.io.startWalk.valid.poke(true.B)
+      d.io.startWalk.bits.flag.poke(true.B); d.io.startWalk.bits.value.poke(508.U)
+      d.clock.step(); d.io.startWalk.valid.poke(false.B)
+      d.io.walkSize.poke(6.U); d.io.walkLast.poke(true.B); d.clock.step()
+      d.io.walkSize.poke(0.U); d.io.walkLast.poke(false.B)
+      for (base <- Seq(0, 4)) {
+        for (lane <- 0 until 4) {
+          d.io.rabCommits.walkValid(lane).expect((base + lane < 6).B)
+          if (base + lane < 6) d.io.rabCommits.info(lane).pdest.expect(((1020 + base + lane) % 128 + 1).U)
+        }
+        d.clock.step()
+      }
+      d.io.walkEnd.expect(true.B)
+      d.io.finish.poke(true.B); d.clock.step(); d.io.finish.poke(false.B)
+      d.io.enqPtr.flag.expect(false.B); d.io.enqPtr.value.expect(2.U)
+      d.io.occupancy.expect(6.U)
+      d.io.recovering.poke(false.B); d.io.commitSize.poke(6.U); d.clock.step()
+      d.io.commitSize.poke(0.U); d.clock.step(2)
+      d.io.occupancy.expect(0.U)
+      d.io.deqPtr.flag.expect(false.B); d.io.deqPtr.value.expect(2.U)
     }
   }
 
@@ -78,10 +133,10 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       d.io.recovering.poke(false.B)
       for (slot <- 0 until 4) {
         d.io.create.valid.poke(true.B)
-        d.io.create.bits.slot.poke(slot.U); d.io.create.bits.robIdx.poke((slot * 16).U)
+        d.io.create.bits.slot.poke(slot.U); d.io.create.bits.robPtr.value.poke((slot * 16).U)
         d.clock.step(); d.io.create.valid.poke(false.B)
         d.io.capture.valid.poke(true.B); d.io.capture.bits.slot.poke(slot.U)
-        d.io.capture.bits.robIdx.poke((slot * 16).U); d.io.capture.bits.rabPtr.poke((slot * 30).U)
+        d.io.capture.bits.robPtr.value.poke((slot * 16).U); d.io.capture.bits.rabPtr.value.poke((slot * 30).U)
         d.clock.step(); d.io.capture.valid.poke(false.B)
       }
       d.io.full.expect(true.B)
@@ -92,9 +147,10 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       d.clock.step(2)
       d.io.redirect.valid.poke(true.B); d.io.redirect.bits.robIdx.poke(40.U)
       d.clock.step(); d.io.redirect.valid.poke(false.B)
-      d.io.selection.bits.robIdx.expect(32.U); d.io.selection.bits.rabPtr.expect(60.U)
+      d.io.selection.bits.robPtr.flag.expect(false.B); d.io.selection.bits.robPtr.value.expect(32.U);
+      d.io.selection.bits.rabPtr.flag.expect(false.B); d.io.selection.bits.rabPtr.value.expect(60.U)
       d.io.full.expect(false.B)
-      d.io.create.valid.poke(true.B); d.io.create.bits.slot.poke(3.U); d.io.create.bits.robIdx.poke(40.U)
+      d.io.create.valid.poke(true.B); d.io.create.bits.slot.poke(3.U); d.io.create.bits.robPtr.value.poke(40.U)
       d.clock.step(); d.io.create.valid.poke(false.B)
       d.io.full.expect(true.B)
       d.io.deqPtr.value.poke(17.U)
@@ -105,6 +161,43 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       d.io.redirect.bits.flushItself.poke(true.B)
       d.clock.step(); d.io.redirect.valid.poke(false.B)
       d.io.selection.valid.expect(false.B)
+    }
+  }
+
+  it should "keep snapshot slots distinct from independently wrapping ROB and RAB positions" in {
+    test(new AnsRobSnapshot(p, c)) { d =>
+      zero(d.io.create); zero(d.io.capture); zero(d.io.redirect); zero(d.io.deqPtr)
+      d.io.recovering.poke(false.B)
+      def robPtr(ptr: AnsRobPtr, encoded: Int): Unit = {
+        ptr.flag.poke(((encoded & 128) != 0).B); ptr.value.poke((encoded & 127).U)
+      }
+      def rabPtr(ptr: AnsRabPtr, encoded: Int): Unit = {
+        ptr.flag.poke(((encoded & 512) != 0).B); ptr.value.poke((encoded & 511).U)
+      }
+      for (n <- 0 until 12) {
+        val slot = n              % 4
+        val rob  = (124 + 13 * n) % 256
+        val rab  = (508 + 61 * n) % 1024
+        robPtr(d.io.deqPtr, rob)
+        d.io.create.valid.poke(true.B); d.io.create.bits.slot.poke(slot.U)
+        robPtr(d.io.create.bits.robPtr, rob)
+        d.clock.step(); d.io.create.valid.poke(false.B)
+        d.io.lastSnapshot.valid.expect(true.B); d.io.lastSnapshot.bits.slot.expect(slot.U)
+        d.io.capture.valid.poke(true.B); d.io.capture.bits.slot.poke(slot.U)
+        robPtr(d.io.capture.bits.robPtr, rob); rabPtr(d.io.capture.bits.rabPtr, rab)
+        d.clock.step(); d.io.capture.valid.poke(false.B); d.clock.step(2)
+        d.io.redirect.valid.poke(true.B); d.io.redirect.bits.robIdx.poke(rob.U)
+        d.io.redirect.bits.flushItself.poke(false.B)
+        d.clock.step(); d.io.redirect.valid.poke(false.B)
+        d.io.selection.valid.expect(true.B); d.io.selection.bits.slot.expect(slot.U)
+        d.io.selection.bits.robPtr.flag.expect(((rob & 128) != 0).B)
+        d.io.selection.bits.robPtr.value.expect((rob & 127).U)
+        d.io.selection.bits.rabPtr.flag.expect(((rab & 512) != 0).B)
+        d.io.selection.bits.rabPtr.value.expect((rab & 511).U)
+        robPtr(d.io.deqPtr, (rob + 1) % 256)
+        d.io.control.snptDeq.expect(true.B); d.clock.step()
+        d.io.lastSnapshot.valid.expect(false.B)
+      }
     }
   }
 

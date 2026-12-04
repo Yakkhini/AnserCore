@@ -114,21 +114,9 @@ object Bundles {
     * `flag` distinguishes the two halves of the circular queue, so age comparisons remain correct across wrap-around.
     * 与香山一致：`flag` 用于区分环形队列的两个半区，跨回绕比较不能退化成裸 `UInt >`。
     */
-  class FtqPtr(val params: BundleParams = BundleParams()) extends Bundle {
-    val flag  = Bool()
-    val value = UInt(params.ftqPtrWidth.W)
-
-    def ===(that: FtqPtr): Bool = this.asUInt === that.asUInt
-
-    def =/=(that: FtqPtr): Bool = this.asUInt =/= that.asUInt
-
-    def >(that: FtqPtr): Bool = (flag ^ that.flag) ^ (value > that.value)
-
-    def <(that: FtqPtr): Bool = (flag ^ that.flag) ^ (value < that.value)
-
-    def isAfter(that: FtqPtr): Bool = this > that
-
-    def isBefore(that: FtqPtr): Bool = this < that
+  class FtqPtr(val params: BundleParams = BundleParams())
+      extends ansercore.utils.CircularQueuePtr[FtqPtr](params.ftqEntries) {
+    override protected def newPtr: FtqPtr = new FtqPtr(params)
   }
 
   object FtqPtr {
@@ -1704,11 +1692,9 @@ object Bundles {
 
   /** 每条 load 流水线独立提供的取消信号。
     *
-    * first/second 对应依赖 bit0/bit1 的两个取消时间位置，不表示失败原因或 load/DCache 总时延。
-    * 对照当前参考香山版本的 mem/pipeline/LoadUnit.scala、HybridUnit.scala：接口保留
-    * ld1Cancel/ld2Cancel，但 ld1Cancel 固定为 0，仅 ld2Cancel 根据失败条件产生取消。
-    * 本接口保留对应的 first/second；即使 LSU 仅使用 second，仍需保留两位依赖年龄，
-    * 通过 01 -> 10 -> 00 对齐同一次 load 的取消窗口，不能据此把依赖缩成一位。
+    * first/second 对应依赖 bit0/bit1 的两个取消时间位置，不表示失败原因或 load/DCache 总时延。 对照当前参考香山版本的
+    * mem/pipeline/LoadUnit.scala、HybridUnit.scala：接口保留 ld1Cancel/ld2Cancel，但 ld1Cancel 固定为 0，仅 ld2Cancel 根据失败条件产生取消。
+    * 本接口保留对应的 first/second；即使 LSU 仅使用 second，仍需保留两位依赖年龄， 通过 01 -> 10 -> 00 对齐同一次 load 的取消窗口，不能据此把依赖缩成一位。
     */
   class LoadCancel extends Bundle {
     val first  = Bool()
@@ -1717,8 +1703,7 @@ object Bundles {
 
   object LoadShouldCancel {
 
-    /** 对每条 load 流水线同时匹配 first 与依赖 bit0、second 与依赖 bit1，再对所有流水线取 OR。
-      * 是否取消取决于依赖年龄，不按消费者处于 data0/data1 来选择 first/second。
+    /** 对每条 load 流水线同时匹配 first 与依赖 bit0、second 与依赖 bit1，再对所有流水线取 OR。 是否取消取决于依赖年龄，不按消费者处于 data0/data1 来选择 first/second。
       * 返回值表示携带这些依赖的源或执行尝试需要取消，消费者也可以是 ALU 等非 load 指令。
       */
     def apply(loadDependency: Seq[UInt], ldCancel: Seq[LoadCancel]): Bool = {

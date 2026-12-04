@@ -45,7 +45,7 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
       }
       is(waitRestore) {
         when(io.restoreDone) {
-          walkPtr := Mux(snapshot.valid, AnsRobPtr.fromUInt(snapshot.bits.robIdx, config), commit.io.deqPtr)
+          walkPtr := Mux(snapshot.valid, snapshot.bits.robPtr, commit.io.deqPtr)
           state   := walk
         }
       }
@@ -82,7 +82,7 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
   val liveWb = Wire(chiselTypeOf(wb))
   for (port <- 0 until config.writebackPorts) {
     val ptr      = AnsRobPtr.fromUInt(wb(port).bits.robIdx, config)
-    val distance = (ptr.asUInt - commit.io.deqPtr.asUInt)(config.ptrWidth - 1, 0)
+    val distance = (ptr.toUInt - commit.io.deqPtr.toUInt)(config.ptrWidth - 1, 0)
     val killed   = io.redirectIn.valid &&
       ptr.needFlush(AnsRobPtr.fromUInt(io.redirectIn.bits.robIdx, config), io.redirectIn.bits.flushItself)
     liveWb(port)       := wb(port)
@@ -116,7 +116,7 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
     when(accepted(lane) && req.snapshotFirst) {
       io.snapshotCapture.valid       := true.B
       io.snapshotCapture.bits.slot   := req.snapshotSlot
-      io.snapshotCapture.bits.robIdx := req.robIdx
+      io.snapshotCapture.bits.robPtr := AnsRobPtr.fromUInt(req.robIdx, config)
       io.snapshotCapture.bits.rabPtr := rab.io.enqPtr +
         PopCount((0 until lane).map(i => accepted(i) && io.enq.req(i).bits.needWriteRf))
     }
@@ -229,12 +229,12 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
 
   io.commits        := commit.io.commits
   io.commits.isWalk := state === walk && !io.redirectIn.valid
-  val walkRemaining = (retainedTail.asUInt - walkPtr.asUInt)(config.ptrWidth - 1, 0)
+  val walkRemaining = (retainedTail.toUInt - walkPtr.toUInt)(config.ptrWidth - 1, 0)
   for (lane <- 0 until config.walkWidth) {
     io.commits.walkValid(lane) := io.commits.isWalk && lane.U < walkRemaining
     io.commits.walkInfo(lane).fromEntry(ordered(lane))
     when(io.commits.walkValid(lane)) {
-      assert(ordered(lane).valid && ordered(lane).robIdx === scanPtrs(lane).asUInt, "Walk crossed a missing ROB entry")
+      assert(ordered(lane).valid && ordered(lane).robIdx === scanPtrs(lane).toUInt, "Walk crossed a missing ROB entry")
     }
   }
   rab.io.demand := PopCount(io.enq.needAlloc)

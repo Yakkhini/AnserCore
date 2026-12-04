@@ -11,6 +11,7 @@ package ansercore.backend.rename
 
 import chisel3._
 import chisel3.util._
+import ansercore.utils.BitUtils
 
 import ansercore.backend.Bundles.BundleParams
 import AnsRenameParams._
@@ -81,8 +82,8 @@ class AnsRenameTable(val isInteger: Boolean, val params: BundleParams = BundlePa
   val t1WSpecOH = t1WSpec.map(w => Mux(w.wen, UIntToOH(w.addr), 0.U))
   for ((next, entry) <- specTableNext.zipWithIndex) {
     val matchVec = t1WSpecOH.map(_.apply(entry))
-    // bypass youngest write for same physical register 
-    val wMatch   = AnsRenameUtil.priorityMux(matchVec.reverse, t1WSpec.map(_.data).reverse)
+    // bypass youngest write for same physical register
+    val wMatch   = BitUtils.priorityMux(matchVec.reverse, t1WSpec.map(_.data).reverse)
     next := Mux(
       t2Redirect,
       Mux(t2Snpt.useSnpt, snapshots(t2Snpt.snptSelect)(entry), archTable(entry)),
@@ -97,8 +98,8 @@ class AnsRenameTable(val isInteger: Boolean, val params: BundleParams = BundlePa
       w.wen && Mux(port.hold, w.addr === t1Raddr(i), w.addr === port.addr)
     }
     val t1Bypass   = RegNext(Mux(io.redirect, 0.U.asTypeOf(VecInit(t0Bypass)), VecInit(t0Bypass)))
-    // bypass youngest write for same physical register 
-    val bypassData = AnsRenameUtil.priorityMux(t1Bypass.reverse, t1WSpec.map(_.data).reverse)
+    // bypass youngest write for same physical register
+    val bypassData = BitUtils.priorityMux(t1Bypass.reverse, t1WSpec.map(_.data).reverse)
     port.data := Mux(t1Bypass.asUInt.orR, bypassData, t1Rdata(i))
   }
 
