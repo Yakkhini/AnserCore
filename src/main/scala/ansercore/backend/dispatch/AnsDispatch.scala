@@ -26,7 +26,7 @@ class AnsDispatchIO(val params: BundleParams = BundleParams()) extends Bundle {
   private val phyWidth  = params.physicalRegWidth
 
   /** 融合补丁后的 T1 组，仅用于 fuType 识别（绕过 Rename 的延迟）。 */
-  val renameIn        = Input(Vec(laneCount, Valid(new DecodedInst(params))))
+  val renameIn        = Input(Vec(laneCount, Valid(new AnsDispatchPreselect)))
   val fromRename      = Vec(laneCount, Flipped(Decoupled(new DynInst(params))))
   val toRenameAllFire = Output(Bool())
   val redirect        = Input(Valid(new AnsRenameRedirect(params)))
@@ -113,34 +113,38 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
   fpBusyTable.io.wakeUp     := io.wakeUpAll.wakeUpFp
 
   // ---- RegCacheTagTable ----
-  val rcTagTable = Module(
-    new AnsRegCacheTagTable(
-      params,
-      numReadPorts  = width * numIntSrc,
-      numWritePorts = AnsDispatchParams.nIntWakeUp + AnsDispatchParams.nMemWakeUp,
-      nAlloc        = width,
-      nCancel       = AnsDispatchParams.nExu,
-    )
-  )
-  rcTagTable.io.allocPregs := allocInt
-  rcTagTable.io.ldCancel := io.ldCancel
-  rcTagTable.io.wbPregs  := io.wbPregsInt
-  rcTagTable.io.cancel   := io.data0CancelToDispatch
-  for ((port, k) <- rcTagTable.io.write.zipWithIndex) {
-    val wake = (io.wakeUpAll.wakeUpInt ++ io.wakeUpAll.wakeUpMem)(k)
-    port.wen            := wake.valid && wake.bits.rfWen && (k < AnsDispatchParams.nIntWakeUp).B
-    port.addr           := wake.bits.rcDest
-    port.tag            := wake.bits.pdest
-    port.is0Lat         := wake.bits.is0Lat
-    port.loadDependency := wake.bits.loadDependency
-  }
+  private val rcTagTable =
+    if (params.enableRegCache) {
+      val table = Module(
+        new AnsRegCacheTagTable(
+          params,
+          numReadPorts  = width * numIntSrc,
+          numWritePorts = AnsDispatchParams.nIntWakeUp + AnsDispatchParams.nMemWakeUp,
+          nAlloc        = width,
+          nCancel       = AnsDispatchParams.nExu,
+        )
+      )
+      table.io.allocPregs := allocInt
+      table.io.ldCancel := io.ldCancel
+      table.io.wbPregs  := io.wbPregsInt
+      table.io.cancel   := io.data0CancelToDispatch
+      for ((port, k) <- table.io.write.zipWithIndex) {
+        val wake = (io.wakeUpAll.wakeUpInt ++ io.wakeUpAll.wakeUpMem)(k)
+        port.wen            := wake.valid && wake.bits.rfWen && (k < AnsDispatchParams.nIntWakeUp).B
+        port.addr           := wake.bits.rcDest.get
+        port.tag            := wake.bits.pdest
+        port.is0Lat         := wake.bits.is0Lat
+        port.loadDependency := wake.bits.loadDependency
+      }
+      Some(table)
+    } else None
 
   // ---- 组装进入 IQ/ROB/LSQ 的 uop ----
   // 标量整数指令最多 2 个源寄存器，只有 FP FMA 需要第 3 个源槽。
-  val fromRenameUpdate = Wire(Vec(width, Valid(new DynInst(params))))
+  val fromRenameUpdate = Wire(Vec(width, Valid(new AnsScheduleRequest(params))))
   for (i <- 0 until width) {
     val uop = io.fromRename(i).bits
-    fromRenameUpdate(i).bits := uop
+    fromRenameUpdate(i).bits.fromDyn(uop)
     for (j <- 0 until numSrc) {
       val intReady =
         if (j < numIntSrc) {
@@ -164,25 +168,27 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
 
       val intDep =
         if (j < numIntSrc) intBusyTable.io.read(i * numIntSrc + j).loadDependency
-        else 0.U.asTypeOf(uop.srcLoadDependency(j))
+        else 0.U.asTypeOf(fromRenameUpdate(i).bits.srcLoadDependency(j))
       val fpDep  =
         if (j < numFpSrc) fpBusyTable.io.read(i * numFpSrc + j).loadDependency
-        else 0.U.asTypeOf(uop.srcLoadDependency(j))
+        else 0.U.asTypeOf(fromRenameUpdate(i).bits.srcLoadDependency(j))
       fromRenameUpdate(i).bits.srcLoadDependency(j) := Mux(
         SrcType.isInteger(uop.srcType(j)),
         intDep,
         Mux(SrcType.isFloating(uop.srcType(j)), fpDep, 0.U.asTypeOf(intDep)),
       )
 
-      if (j < numIntSrc) {
-        val rcPort = rcTagTable.io.read(i * numIntSrc + j)
-        rcPort.ren                              := io.fromRename(i).valid && SrcType.isInteger(uop.srcType(j))
-        rcPort.tag                              := uop.psrc(j)
-        fromRenameUpdate(i).bits.useRegCache(j) := rcPort.valid
-        fromRenameUpdate(i).bits.regCacheIdx(j) := rcPort.addr
-      } else {
-        fromRenameUpdate(i).bits.useRegCache(j) := false.B
-        fromRenameUpdate(i).bits.regCacheIdx(j) := 0.U
+      if (params.enableRegCache) {
+        if (j < numIntSrc) {
+          val rcPort = rcTagTable.get.io.read(i * numIntSrc + j)
+          rcPort.ren := io.fromRename(i).valid && SrcType.isInteger(uop.srcType(j))
+          rcPort.tag := uop.psrc(j)
+          fromRenameUpdate(i).bits.useRegCache.get(j) := rcPort.valid
+          fromRenameUpdate(i).bits.regCacheIdx.get(j) := rcPort.addr
+        } else {
+          fromRenameUpdate(i).bits.useRegCache.get(j) := false.B
+          fromRenameUpdate(i).bits.regCacheIdx.get(j) := 0.U
+        }
       }
     }
   }
@@ -203,7 +209,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
       Mux(isMem, Mux(isAtomic, 2.U, 1.U), 0.U),
     )
     lsqCtrl.io.enq.req(i).valid := fire && isMem
-    lsqCtrl.io.enq.req(i).bits  := fromRenameUpdate(i).bits
+    lsqCtrl.io.enq.req(i).bits.fromDyn(io.fromRename(i).bits)
     lsqCtrl.io.enq.iqAccept(i)  := !io.fromRename(i).valid || fire
 
     fromRenameUpdate(i).bits.lqIdx := lsqCtrl.io.enq.resp(i).lqIdx
@@ -374,18 +380,12 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
   // ---- ROB / LSQ 入队 ----
   for (i <- 0 until width) {
     val req = io.fromRename(i)
-    io.enqRob.probe(i).valid           := req.valid
-    io.enqRob.probe(i).bits.ftqPtr     := req.bits.ftqPtr
-    io.enqRob.probe(i).bits.base       := req.bits.pc - (req.bits.ftqOffset << 1)
-    io.enqRob.probe(i).bits.first      := req.bits.robUopIdx === 0.U
-    io.enqRob.probe(i).bits.needTarget := FuType.isControlFlow(req.bits.fuType) ||
-      (req.bits.fuType === FuType.csr.U && (req.bits.fuOpType === CSROpType.mret || req.bits.fuOpType === CSROpType.sret))
-    io.enqRob.needAlloc(i)             := io.fromRename(i).valid
-    io.enqRob.req(i).valid             := io.fromRename(i).fire
-    io.enqRob.req(i).bits.fromDyn(fromRenameUpdate(i).bits)
+    io.enqRob.needAlloc(i) := io.fromRename(i).valid
+    io.enqRob.req(i).valid := io.fromRename(i).fire
+    io.enqRob.req(i).bits.fromDyn(req.bits)
     when(io.enqRob.req(i).valid && io.enqRob.req(i).bits.group.retireCount > 1.U) {
       assert(
-        ansercore.backend.AnsRetireGroupingPolicy.safe(fromRenameUpdate(i).bits),
+        ansercore.backend.AnsRetireGroupingPolicy.safe(req.bits),
         "unsafe multi-instruction ROB group",
       )
     }
@@ -401,7 +401,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
     val port = AnsDispatchParams.iqEnqPort(iq, e)
     val oh   = VecInit((0 until width).map(i => uopSelIQMatrix(i)(iq) === (e + 1).U))
     val hit  = oh.asUInt.orR
-    io.toIssueQueues(port).bits.fromDyn(PriorityMux(oh, fromRenameUpdate.map(_.bits)))
+    io.toIssueQueues(port).bits  := PriorityMux(oh, fromRenameUpdate.map(_.bits))
     io.toIssueQueues(port).valid := Mux(hit, PriorityMux(oh, fromRenameUpdate.map(_.valid)), false.B)
   }
 

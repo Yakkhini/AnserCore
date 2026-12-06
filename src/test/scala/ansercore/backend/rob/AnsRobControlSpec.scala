@@ -238,44 +238,58 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       d.io.out.valid.expect(false.B)
     }
   }
+  it should "withhold branch completion while the precise boundary owns its cancellation" in {
+    test(new AnsRobRedirect(p, c, 1)) { d =>
+      zero(d.io.rob); zero(d.io.branches); zero(d.io.head); zero(d.io.tail)
+      d.io.tail.value.poke(2.U); d.io.precisePending.poke(true.B)
+      d.io.branches(0).valid.poke(true.B); d.io.branches(0).bits.robIdx.poke(1.U)
+      d.io.branchAccepted(0).expect(false.B); d.clock.step(); d.io.out.valid.expect(false.B)
+      d.io.rob.valid.poke(true.B); d.io.rob.bits.robIdx.poke(1.U)
+      d.io.rob.bits.flushItself.poke(true.B); d.io.rob.bits.target.poke(0x8000.U)
+      d.io.robAccepted.expect(true.B); d.io.branchAccepted(0).expect(false.B)
+      d.clock.step(); d.io.out.valid.expect(true.B)
+      d.io.out.bits.isBranch.expect(false.B); d.io.control.bits.flushItself.expect(true.B)
+    }
+  }
+
   behavior of "AnsRobCommit"
   it should "wait for the selected event and query the singleton fault anchor" in {
     test(new AnsRobCommit(p, c)) { d =>
-      zero(d.io.candidates); zero(d.io.oldestException); zero(d.io.target); zero(d.io.consumed); zero(d.io.lineTag);
+      zero(d.io.candidates); zero(d.io.oldestException); zero(d.io.consumed); zero(d.io.lineTag);
       d.io.lineValid.poke(true.B)
       d.io.blocked.poke(false.B); d.io.mmioBusy.poke(false.B); d.io.nonSpecBusy.poke(false.B)
       d.io.interruptPending.poke(false.B); d.io.wfiEvent.poke(false.B); d.io.criticalError.poke(false.B)
       val h = d.io.candidates(0)
-      h.normalReady.poke(true.B); h.readyForFault.poke(true.B); h.valid.poke(true.B); h.enqueuedUops.poke(1.U);
-      h.group.numUops.poke(1.U)
-      h.group.retireCount.poke(1.U); h.needFlush.poke(true.B); h.ftqOffset.poke(5.U)
+      h.normalReady.poke(true.B); h.readyForFault.poke(true.B); h.valid.poke(true.B); h.allEnqueued.poke(true.B);
+
+      h.retireCount.poke(1.U); h.needFlush.poke(true.B); h.ftqOffset.poke(5.U)
       d.io.commits.commitValid(0).expect(false.B); d.io.boundary.valid.expect(false.B)
       d.io.oldestException.valid.poke(true.B)
       d.io.oldestException.bits.exceptionBits.poke((1 << ExceptionBits.loadAccessFault).U)
       d.io.oldestException.bits.trapValue.poke(0x111.U)
       d.io.boundary.valid.expect(true.B); d.io.boundary.bits.trapValue.expect(0x111.U)
       d.io.boundary.bits.cause.expect(5.U); d.io.pcQuery.bits.ftqOffset.expect(5.U)
-      d.io.pcSequential.expect(false.B)
+      d.io.pcQuery.bits.successor.expect(false.B)
       d.io.oldestException.bits.robIdx.poke(1.U); d.io.boundary.valid.expect(false.B)
     }
   }
   it should "retire a resolved successor before the interrupt boundary and block younger entries" in {
     test(new AnsRobCommit(p, c)) { d =>
-      zero(d.io.candidates); zero(d.io.oldestException); zero(d.io.target); zero(d.io.consumed); zero(d.io.lineTag);
+      zero(d.io.candidates); zero(d.io.oldestException); zero(d.io.consumed); zero(d.io.lineTag);
       d.io.lineValid.poke(true.B)
       d.io.blocked.poke(false.B); d.io.mmioBusy.poke(false.B); d.io.nonSpecBusy.poke(false.B)
       d.io.interruptPending.poke(true.B); d.io.wfiEvent.poke(false.B); d.io.criticalError.poke(false.B)
       for (i <- 0 until 2) {
         val h = d.io.candidates(i)
-        h.normalReady.poke(true.B); h.readyForFault.poke(true.B); h.valid.poke(true.B); h.enqueuedUops.poke(1.U);
-        h.group.numUops.poke(1.U)
+        h.normalReady.poke(true.B); h.readyForFault.poke(true.B); h.valid.poke(true.B); h.allEnqueued.poke(true.B);
+
       }
-      d.io.candidates(0).targetSlot.valid.poke(true.B); d.io.candidates(0).normalReady.poke(false.B)
+      d.io.candidates(0).normalReady.poke(false.B)
       d.io.commits.commitValid(0).expect(false.B)
-      d.io.candidates(0).normalReady.poke(true.B); d.io.target.poke(0x5000.U)
+      d.io.candidates(0).normalReady.poke(true.B)
       d.io.commits.commitValid(0).expect(true.B); d.io.commits.commitValid(1).expect(false.B)
       d.io.boundary.valid.expect(true.B); d.io.boundary.bits.cut.expect(1.U)
-      d.io.pcOverride.valid.expect(true.B); d.io.pcOverride.bits.expect(0x5000.U)
+      d.io.pcQuery.valid.expect(true.B); d.io.pcQuery.bits.successor.expect(true.B)
       d.io.nonSpecBusy.poke(true.B); d.io.commits.commitValid.foreach(_.expect(false.B))
     }
   }

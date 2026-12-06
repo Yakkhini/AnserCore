@@ -15,7 +15,7 @@ class AnsLoadResultBridge(val params: BundleParams) extends Module {
     val wakeup  = Input(Vec(params.loadPipelineWidth, Valid(new AnsLoadWakeup(params))))
     val cancel  = Input(Vec(params.loadPipelineWidth, new LoadCancel))
     val result  = Input(Vec(params.loadPipelineWidth, Valid(new AnsLsuResult(params))))
-    val forward = Output(Vec(params.loadPipelineWidth, Valid(new ExuOutput(params, ExecutionUnitParams()))))
+    val forward = Output(Vec(params.loadPipelineWidth, Valid(UInt(params.xlen.W))))
   })
 
   for (lane <- 0 until params.loadPipelineWidth) {
@@ -46,14 +46,7 @@ class AnsLoadResultBridge(val params: BundleParams) extends Module {
     }
 
     val out = io.forward(lane)
-    out.valid          := good
-    out.bits           := 0.U.asTypeOf(out.bits)
-    out.bits.data(0)   := result.bits.data
-    out.bits.pdest     := result.bits.pdest
-    out.bits.robIdx    := result.bits.robIdx
-    out.bits.robUopIdx := result.bits.robUopIdx
-    out.bits.intWen    := result.bits.intWen
-    out.bits.fpWen     := result.bits.fpWen
-    out.bits.fuType    := FuType.ldu.U
+    out.valid := good
+    out.bits  := result.bits.data
   }
 }

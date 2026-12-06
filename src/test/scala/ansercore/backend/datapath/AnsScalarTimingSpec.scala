@@ -75,14 +75,15 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
   dp.io.flush                := io.flush
   dp.io.ldCancel             := loadCancel
   dp.io.pcRead.foreach(_.pc := 0x1000.U)
+  dp.io.bjuPcRead.pc         := 0x1000.U; dp.io.bjuPcRead.predictedTaken := false.B; dp.io.bjuPcRead.predictedNext := 0x1004.U
   exu.io.control.ready       := false.B
   exu.io.controlResult.valid := false.B
   exu.io.controlResult.bits  := 0.U.asTypeOf(exu.io.controlResult.bits)
   exu.io.flush               := io.flush
+  wb.io.branchAccepted       := true.B
   wb.io.flush                := io.flush
   wb.io.fromLsu              := 0.U.asTypeOf(wb.io.fromLsu)
   wb.io.fromLsuCompletion    := 0.U.asTypeOf(wb.io.fromLsuCompletion)
-  bn.io.rcData               := dp.io.rcData
   for (e <- 0 until n) {
     bn.io.fromExu(e).valid := exu.io.out(e).valid
     bn.io.fromExu(e).bits  := exu.io.out(e).bits.data(0)
@@ -113,7 +114,7 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
       bridge.io.wakeup(lane)                                    := load.io.wakeup
       bridge.io.result(lane)                                    := load.io.result
       bn.io.fromExu(AnsIssueParams.loadExus(lane).exuIdx).valid := bridge.io.forward(lane).valid
-      bn.io.fromExu(AnsIssueParams.loadExus(lane).exuIdx).bits  := bridge.io.forward(lane).bits.data(0)
+      bn.io.fromExu(AnsIssueParams.loadExus(lane).exuIdx).bits  := bridge.io.forward(lane).bits
       io.memAttempt(lane).valid                                 := load.io.attempt.valid
       io.memAttempt(lane).bits                                  := load.io.attempt.bits.full
       io.memFeedback(lane)                                      := load.io.feedback
@@ -128,12 +129,20 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
     wb.io.fromLsuCompletion := st.io.completion
   }
 
+  bn.io.frm                 := 0.U
+  for (i <- 0 until 2) {
+    val owner  = AnsIssueParams.uncertainOwner.exuIdx
+    val source = bn.io.uncertainToExu(i)
+    val sink   = pipes(owner).io.uncertainIn(i)
+    sink.valid   := source.valid && !io.refuseUncertainData1(owner)
+    sink.bits    := source.bits
+    source.ready := sink.ready && !io.refuseUncertainData1(owner)
+  }
   for (e <- 0 until n) {
     val ep = AnsIssueParams.exuByIndex(e)
     bn.io.fromDataPath(e) <> dp.io.toBypassNetwork(e)
-    pipes(e).io.frm       := 0.U
     pipes(e).io.flush     := io.flush
-    val refuse = io.refuseUncertainData1(e) && ep.isUncertainFu(bn.io.toExu(e).bits.fuType)
+    val refuse = io.refuseUncertainData1(e) && ep.isUncertainFu(dp.io.toBypassNetwork(e).bits.fuType)
     pipes(e).io.in.valid := bn.io.toExu(e).valid && !refuse
     pipes(e).io.in.bits  := bn.io.toExu(e).bits
     bn.io.toExu(e).ready := pipes(e).io.in.ready && !refuse
@@ -159,9 +168,12 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
     wb.io.fromExu(e).valid := exu.io.out(e).valid && !holdOut
     exu.io.outReady(e)     := wb.io.fromExuReady(e) && !holdOut
     io.data0(e).valid      := dp.io.fromIQ(e).valid
-    io.data0(e).bits       := dp.io.fromIQ(e).bits.common
-    io.data1(e).valid      := bn.io.toExu(e).fire
-    io.data1(e).bits       := bn.io.toExu(e).bits
+    io.data0(e).bits       := dp.io.fromIQ(e).bits.full
+    io.data1(e).valid      := bn.io.fromDataPath(e).fire
+    io.data1(e).bits       := bn.io.toExu(e).bits.full
+    if (e == AnsIssueParams.uncertainOwner.exuIdx) {
+      for (u <- bn.io.uncertainToExu) when(u.valid)(io.data1(e).bits := u.bits.full)
+    }
     io.execute(e).valid    := pipes(e).io.out.fire
     io.execute(e).bits     := pipes(e).io.out.bits.full
   }
@@ -216,8 +228,8 @@ class AnsScalarTimingHarness(val memory: Boolean = false) extends Module {
       )
       q.io.wbBusyTableRead(d)                         := dp.io.wbBusyTableRead(e)
       when(io.holdSelection(e)) {
-        q.io.wbBusyTableRead(d).intWbBusyTable := Fill(p.maxLatency + 1, 1.U)
-        q.io.wbBusyTableRead(d).fpWbBusyTable  := Fill(p.maxLatency + 1, 1.U)
+        q.io.wbBusyTableRead(d).intWbBusyTable := Fill(AnsIssueParams.wbBusyTableWidth, 1.U)
+        q.io.wbBusyTableRead(d).fpWbBusyTable  := Fill(AnsIssueParams.wbBusyTableWidth, 1.U)
       }
       dp.io.wbBusyTableWrite(e)                       := q.io.wbBusyTableWrite(d)
       dp.io.fromIQ(e)                                 <> q.io.deq(d)
@@ -312,7 +324,7 @@ class AnsScalarTimingSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
               "block1",
               cycle,
               e,
-              dut.io.response.data1Resp(e).bits.robIdx.peek().litValue.toInt,
+              dut.io.data1(e).bits.robIdx.peek().litValue.toInt,
               0,
               0,
               0,

@@ -17,8 +17,7 @@ object AnsRetireGroupingPolicy {
   def safe(inst: DecodedInst): Bool                                                                 =
     safe(inst.fuType, inst.hasException, inst.waitForward, inst.blockBackward, inst.commitSelfFlush)
   def safe(inst: DynInst): Bool                                                                     =
-    safe(inst.fuType, inst.hasException || inst.replayInst, inst.waitForward, inst.blockBackward, inst.commitSelfFlush)
+    safe(inst.fuType, inst.hasException, inst.waitForward, inst.blockBackward, inst.commitSelfFlush)
   def adjacent(a: DecodedInst, b: DecodedInst): Bool                                                =
-    a.ftqPtr === b.ftqPtr && !a.isLastInFtqEntry && a.nextPc === b.pc &&
-      a.commitFtqOffset < b.ftqOffset
+    a.ftqPtr === b.ftqPtr && !a.isLastInFtqEntry && (a.commitFtqOffset +& Mux(a.lastIsRvc, 1.U, 2.U)) === b.ftqOffset
 }

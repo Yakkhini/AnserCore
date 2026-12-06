@@ -14,8 +14,8 @@ class AnsWbFuBusyTable(val params: BundleParams = BundleParams()) extends Module
   val nExu = AnsIssueParams.nExu
 
   val io = IO(new Bundle {
-    val write = Vec(nExu, Input(new WbFuBusyTableWriteBundle(ExecutionUnitParams(), params)))
-    val read  = Vec(nExu, Output(new WbFuBusyTableReadBundle(ExecutionUnitParams(), params)))
+    val write = Vec(nExu, Input(new WbFuBusyTableWriteBundle(AnsIssueParams.wbBusyTableWidth)))
+    val read  = Vec(nExu, Output(new WbFuBusyTableReadBundle(AnsIssueParams.wbBusyTableWidth)))
   })
 
   for (e <- 0 until nExu) {

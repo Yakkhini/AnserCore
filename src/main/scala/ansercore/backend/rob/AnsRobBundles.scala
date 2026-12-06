@@ -37,16 +37,34 @@ class AnsRobEntry(val params: BundleParams = BundleParams()) extends Bundle {
   def faultReady: Bool    = allEnqueued && (faultFinal || pendingWB === 0.U)
   val needFlush           = Bool()
   val lastIsRvc           = Bool()
-  val targetSlot          = Valid(UInt(5.W))
 }
 
-/** A captured row carries completion summaries, but no replicated PC or physical slot index. */
-class AnsRobCommitEntry(params: BundleParams) extends AnsRobEntry(params) {
-  val normalReady                                             = Bool()
-  val readyForFault                                           = Bool()
-  def fromStored(entry: AnsRobEntry, targetReady: Bool): Unit = {
+/** Retirement-only metadata. Completion counters stay in the main array. */
+class AnsRobCommitEntry(val params: BundleParams) extends Bundle {
+  val valid                                = Bool()
+  val allocFlag                            = Bool()
+  val ftqPtr                               = new FtqPtr(params)
+  val ftqOffset                            = UInt(params.ftqOffsetWidth.W)
+  val commitType                           = CommitType()
+  val retireCount                          = UInt(params.uop.retireCountWidth.W)
+  val realDestSize                         = UInt(params.uop.archDestCountWidth.W)
+  val fpWen                                = Bool()
+  val wflags                               = Bool()
+  val fflags                               = UInt(5.W)
+  val mmio                                 = Bool()
+  val flushPipe                            = Bool()
+  val blockBackward                        = Bool()
+  val isWfi                                = Bool()
+  val needFlush                            = Bool()
+  val lastIsRvc                            = Bool()
+  val allEnqueued                          = Bool()
+  val normalReady                          = Bool()
+  val readyForFault                        = Bool()
+  def fromStored(entry: AnsRobEntry): Unit = {
     elements.foreach { case (name, data) => entry.elements.get(name).foreach(data := _) }
-    normalReady   := entry.isWritebacked && (!entry.targetSlot.valid || targetReady)
+    retireCount   := entry.retireCount
+    allEnqueued   := entry.allEnqueued
+    normalReady   := entry.isWritebacked
     readyForFault := entry.faultReady
   }
 }
@@ -65,18 +83,17 @@ class AnsRobEntryView(params: BundleParams = BundleParams()) extends AnsRobEntry
 }
 
 class AnsRobCommitInfo(val params: BundleParams = BundleParams()) extends Bundle {
-  val ftqPtr                                  = new FtqPtr(params)
-  val ftqOffset                               = UInt(params.ftqOffsetWidth.W)
-  val realDestSize                            = UInt(params.uop.archDestCountWidth.W)
-  val retireCount                             = UInt(params.uop.retireCountWidth.W)
-  val commitType                              = CommitType()
-  val fpWen                                   = Bool()
-  val wflags                                  = Bool()
-  val fflags                                  = UInt(5.W)
-  def fromEntry(entry: AnsRobEntryView): Unit =
-    elements.foreach { case (name, data) =>
-      data := (if (name == "retireCount") entry.retireCount else entry.elements(name))
-    }
+  val ftqPtr                                     = new FtqPtr(params)
+  val ftqOffset                                  = UInt(params.ftqOffsetWidth.W)
+  val realDestSize                               = UInt(params.uop.archDestCountWidth.W)
+  val retireCount                                = UInt(params.uop.retireCountWidth.W)
+  val commitType                                 = CommitType()
+  val fpWen                                      = Bool()
+  val wflags                                     = Bool()
+  val fflags                                     = UInt(5.W)
+  def fromCommit(entry: AnsRobCommitEntry): Unit =
+    elements.foreach { case (name, data) => data := entry.elements(name) }
+
 }
 
 class AnsRobWalkInfo(val params: BundleParams)                           extends Bundle {
@@ -98,33 +115,17 @@ final case class AnsRobWbShape(
   finalFault: Boolean = true,
   replay:     Boolean = true,
   flush:      Boolean = true,
-  next:       Boolean = true,
   flags:      Boolean = true,
   mmio:       Boolean = true,
 )
 object AnsRobWbShape   {
-  val integer  = AnsRobWbShape(false, false, false, false, false, false, false)
-  val branch   = integer.copy(next = true)
-  val floating = integer.copy(flags = true)
-  val control  = integer.copy(fault = true, flush = true, next = true)
-  val load     = integer.copy(fault = true, replay = true, mmio = true)
-  val store    = load.copy(finalFault = true, flush = true)
-  val backend  = Seq(
-    integer,
-    integer,
-    integer,
-    integer,
-    integer,
-    branch,
-    floating,
-    floating,
-    floating,
-    control,
-    load,
-    load,
-    store,
-    store,
-  )
+  val integer                     = AnsRobWbShape(false, false, false, false, false, false)
+  val branch                      = integer
+  val floating                    = integer.copy(flags = true)
+  val control                     = integer.copy(fault = true, flush = true)
+  val load                        = integer.copy(fault = true, replay = true, mmio = true)
+  val store                       = load.copy(finalFault = true, flush = true)
+  def backend: Seq[AnsRobWbShape] = AnsRobWbTopology.backend.sources.map(_.shape)
 }
 class AnsRobWriteback(val params: BundleParams = BundleParams(), val shape: AnsRobWbShape = AnsRobWbShape())
     extends Bundle     {
@@ -133,11 +134,10 @@ class AnsRobWriteback(val params: BundleParams = BundleParams(), val shape: AnsR
   val completionIdx                       = UInt(params.uop.completionIndexWidth.W)
   val faultFinalField                     = Option.when(shape.finalFault)(Bool())
   val exceptionField                      = Option.when(shape.fault)(UInt(params.exceptionBits.W))
-  // CSR successor and tval are mutually exclusive. Other shapes have only their required payload.
-  val value                               = Option.when(shape.fault || shape.next)(UInt(params.xlen.W))
+  // Only fault-capable ports carry the architectural trap value.
+  val value                               = Option.when(shape.fault)(UInt(params.xlen.W))
   val replayField                         = Option.when(shape.replay)(Bool())
   val flushField                          = Option.when(shape.flush)(Bool())
-  val nextValid                           = Option.when(shape.next && shape.fault)(Bool())
   val flagsField                          = Option.when(shape.flags)(Valid(UInt(5.W)))
   val mmioField                           = Option.when(shape.mmio)(Bool())
   def exceptionBits: UInt                 = exceptionField.getOrElse(0.U(params.exceptionBits.W))
@@ -148,26 +148,19 @@ class AnsRobWriteback(val params: BundleParams = BundleParams(), val shape: AnsR
   def writeFflags: Bool                   = flagsField.map(_.valid).getOrElse(false.B)
   def fflags: UInt                        = flagsField.map(_.bits).getOrElse(0.U(5.W))
   def mmio: Bool                          = mmioField.getOrElse(false.B)
-  def resolvedNextPc: Valid[UInt]         = {
-    val v = Wire(Valid(UInt(params.pcWidth.W)))
-    v.valid := nextValid.getOrElse(shape.next.B)
-    v.bits  := value.getOrElse(0.U)
-    v
-  }
   def fromFull(in: AnsRobWriteback): Unit = {
     robIdx := in.robIdx; robUopIdx := in.robUopIdx; completionIdx := in.completionIdx
     faultFinalField.foreach(_ := in.faultFinal)
     exceptionField.foreach(_ := in.exceptionBits)
     value.foreach(_ := in.trapValue)
     replayField.foreach(_ := in.replayInst); flushField.foreach(_ := in.flushPipe)
-    nextValid.foreach(_ := in.nextValid.getOrElse(false.B))
     flagsField.foreach { f => f.valid := in.writeFflags; f.bits := in.fflags }
     mmioField.foreach(_ := in.mmio)
   }
 }
 object AnsRobWriteback {
   def ports(params: BundleParams, count: Int) = MixedVec(
-    (if (count == 14) AnsRobWbShape.backend else Seq.fill(count)(AnsRobWbShape())).map(new AnsRobWriteback(params, _))
+    AnsRobWbTopology.generic(count).sources.map(s => new AnsRobWriteback(params, s.shape))
   )
 }
 
@@ -191,33 +184,39 @@ class AnsRobCsrIO(val params: BundleParams = BundleParams()) extends Bundle {
 }
 
 class AnsRobExceptionInfo(val params: BundleParams = BundleParams()) extends Bundle {
-  val robIdx        = UInt(params.robIndexWidth.W)
-  val exceptionBits = UInt(params.exceptionBits.W)
-  val robUopIdx     = UInt(params.uop.uopIndexWidth.W)
-  val completionIdx = UInt(params.uop.completionIndexWidth.W)
-  val faultFinal    = Bool()
-  val trapValue     = UInt(params.xlen.W)
-  val replayInst    = Bool()
-  val flushPipe     = Bool()
+  val robIdx           = UInt(params.robIndexWidth.W)
+  val exceptionBits    = UInt(params.exceptionBits.W)
+  val robUopIdx        = UInt(params.uop.uopIndexWidth.W)
+  val completionIdx    = UInt(params.uop.completionIndexWidth.W)
+  val faultFinal       = Bool()
+  val trapValue        = UInt(params.xlen.W)
+  val tvalIsPcRelative = Bool()
+  val replayInst       = Bool()
+  val flushPipe        = Bool()
 }
 
 class AnsBranchRedirect(val params: BundleParams) extends Bundle {
-  val robIdx    = UInt(params.robIndexWidth.W)
-  val ftqPtr    = new FtqPtr(params)
-  val ftqOffset = UInt(params.ftqOffsetWidth.W)
-  val target    = UInt(params.pcWidth.W)
+  val robIdx            = UInt(params.robIndexWidth.W)
+  val ftqPtr            = new FtqPtr(params)
+  val ftqOffset         = UInt(params.ftqOffsetWidth.W)
+  val target            = UInt(params.pcWidth.W)
+  val taken             = Bool()
+  val targetAccessFault = Bool()
 }
 
 /** Precise flush candidate; branch candidates use the same control payload. */
 class AnsRobFlushInfo(val params: BundleParams = BundleParams()) extends Bundle {
-  val robIdx      = UInt(params.robIndexWidth.W)
-  val ftqPtr      = new FtqPtr(params)
-  val ftqOffset   = UInt(params.ftqOffsetWidth.W)
-  val ftqValid    = Bool()
-  val target      = UInt(params.pcWidth.W)
-  val flushItself = Bool()
-  val replayInst  = Bool()
-  val isInterrupt = Bool()
+  val robIdx            = UInt(params.robIndexWidth.W)
+  val ftqPtr            = new FtqPtr(params)
+  val ftqOffset         = UInt(params.ftqOffsetWidth.W)
+  val ftqValid          = Bool()
+  val target            = UInt(params.pcWidth.W)
+  val flushItself       = Bool()
+  val replayInst        = Bool()
+  val isInterrupt       = Bool()
+  val taken             = Bool()
+  val targetAccessFault = Bool()
+  val isBranch          = Bool()
 }
 
 class AnsRobDebugIO(val params: BundleParams, val config: AnsRobParams) extends Bundle {
@@ -230,7 +229,8 @@ class AnsRobDebugIO(val params: BundleParams, val config: AnsRobParams) extends 
 }
 
 class AnsRobIO(val params: BundleParams, val config: AnsRobParams) extends Bundle {
-  val pcRead          = Vec(4, new ansercore.backend.datapath.AnsPcTargetReadPort(params))
+  val pcQuery         = Output(Valid(new ansercore.backend.datapath.AnsRetirePcQuery(params)))
+  val pcResponse      = Input(Valid(UInt(params.pcWidth.W)))
   val nonSpecBusy     = Input(Bool())
   val bootPc          = Input(Valid(UInt(params.pcWidth.W)))
   val flushAccepted   = Input(Bool())
@@ -239,7 +239,8 @@ class AnsRobIO(val params: BundleParams, val config: AnsRobParams) extends Bundl
   val enq             = new AnsRobEnqIO(params)
   val writeback       = Input(
     MixedVec(
-      (if (config.writebackPorts == 14) AnsRobWbShape.backend else Seq.fill(config.writebackPorts)(AnsRobWbShape()))
+      config.wbTopology.sources
+        .map(_.shape)
         .map(s => Valid(new AnsRobWriteback(params, s)))
     )
   )

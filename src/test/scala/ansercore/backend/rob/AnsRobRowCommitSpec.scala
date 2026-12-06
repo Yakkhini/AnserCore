@@ -9,10 +9,10 @@ import ansercore.backend.Bundles._
 import ansercore.backend.issue.IssueTestUtils.zero
 
 class AnsRobRowCommitSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  private val p                                          = BundleParams(commitWidth = 8)
-  private def idle(d: AnsRob): Unit                      = {
-    zero(d.io.enq.probe); zero(d.io.enq.needAlloc); zero(d.io.enq.req); zero(d.io.writeback)
-    d.io.pcRead.foreach { r => zero(r.valid); zero(r.ftqPtr); zero(r.ftqOffset) }
+  private val p                                                     = BundleParams(commitWidth = 8)
+  private def idle(d: AnsRobTestHarness): Unit                      = {
+    zero(d.io.enq.needAlloc); zero(d.io.enq.req); zero(d.io.writeback)
+    zero(d.io.pcResponse)
     zero(d.io.redirectIn); zero(d.io.snapshotRestore); zero(d.io.bootPc)
     zero(d.io.csr.interrupt); zero(d.io.csr.target.bits)
     d.io.restoreDone.poke(true.B); d.io.walkApplied.poke(true.B)
@@ -21,11 +21,11 @@ class AnsRobRowCommitSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     d.io.csr.wfiEvent.poke(false.B); d.io.csr.criticalErrorState.poke(false.B)
     d.io.lsq.mmioBusy.poke(false.B)
   }
-  private def reset(d: AnsRob): Unit                     = {
+  private def reset(d: AnsRobTestHarness): Unit                     = {
     idle(d); d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B)
   }
   private def admit(
-    d:       AnsRob,
+    d:       AnsRobTestHarness,
     lane:    Int,
     index:   Int,
     debt:    Int     = 0,
@@ -33,7 +33,7 @@ class AnsRobRowCommitSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     members: Int     = 1,
     arch:    Int     = 1,
     dest:    Boolean = false,
-  ): Unit                                                = {
+  ): Unit                                                           = {
     val r = d.io.enq.req(lane)
     r.valid.poke(true.B); d.io.enq.needAlloc(lane).poke(true.B)
     r.bits.robIdx.poke((index & 255).U); r.bits.robUopIdx.poke(member.U)
@@ -41,17 +41,45 @@ class AnsRobRowCommitSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     r.bits.group.retireCount.poke(arch.U); r.bits.lastOffset.poke((2 * lane).U)
     r.bits.intWen.poke(dest.B); r.bits.logicalDest.poke((member + 1).U)
     r.bits.pdest.poke((32 + member).U)
-    d.io.enq.probe(lane).valid.poke(true.B)
-    d.io.enq.probe(lane).bits.base.poke(0x1000.U)
-    d.io.enq.probe(lane).bits.first.poke((member == 0).B)
   }
-  private def wb(d: AnsRob, port: Int, index: Int): Unit = {
+  private def wb(d: AnsRobTestHarness, port: Int, index: Int): Unit = {
     d.io.writeback(port).valid.poke(true.B)
     d.io.writeback(port).bits.robIdx.poke((index & 255).U)
   }
 
+  for (width <- Seq(4, 8)) {
+    it should s"forward next-row completions on the row-advance cycle at commit width $width" in {
+      test(new AnsRobTestHarness(p.copy(commitWidth = width), 8))
+        .withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+          reset(d)
+          for (base <- 0 until 16 by 4) {
+            idle(d); d.io.nonSpecBusy.poke(true.B)
+            for (lane <- 0 until 4) admit(d, lane, base + lane, debt = if (base < 8) 0 else 1)
+            d.clock.step()
+          }
+          idle(d)
+          if (width == 4) {
+            d.io.lsq.deqCount.expect(4.U); d.clock.step()
+          }
+          // Hold the final portion of row 0 while raw WB enters its existing register.
+          d.io.nonSpecBusy.poke(true.B)
+          for (lane <- 0 until 8) wb(d, lane, 8 + lane)
+          d.clock.step(); zero(d.io.writeback)
+          // Registered WB updates row 1 in the very cycle that row 0 advances.
+          d.io.nonSpecBusy.poke(false.B)
+          d.io.lsq.deqCount.expect(width.U); d.clock.step()
+          d.io.commits.base.expect(8.U); d.io.lsq.deqCount.expect(width.U)
+          d.clock.step()
+          if (width == 4) {
+            d.io.commits.base.expect(12.U); d.io.lsq.deqCount.expect(4.U); d.clock.step()
+          }
+          d.io.debug.occupancy.expect(0.U); d.io.lsq.deqCount.expect(0.U)
+        }
+    }
+  }
+
   it should "switch rows without bubbles, preserve every head offset, and decouple eight retirements from four RAB outputs" in {
-    test(new AnsRob(p, 8)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(p, 8)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       // Maximum credits (32) and architectural count (64), followed immediately by eight LSQ permits.
       reset(d)
       for (index <- 0 until 8) {
@@ -136,7 +164,7 @@ class AnsRobRowCommitSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   }
 
   it should "reload an unaligned head after repeated redirects and reject a killed cached suffix" in {
-    test(new AnsRob(p, 8)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(p, 8)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       reset(d)
       for (base <- 0 until 32 by 4) {
         idle(d); d.io.nonSpecBusy.poke(true.B)

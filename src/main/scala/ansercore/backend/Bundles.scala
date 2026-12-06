@@ -32,7 +32,7 @@ object Bundles {
   final case class BundleParams(
     /** Integer datapath width / 整数数据通路位宽. */
     xlen:                Int          = 64,
-    /** Virtual or physical PC width carried through the backend / 后端传递的 PC 位宽. */
+    /** Width of reconstructed PCs and redirect targets / 还原 PC 与重定向目标的位宽. */
     pcWidth:             Int          = 64,
     /** Encoded instruction width / 指令编码位宽. */
     instructionWidth:    Int          = 32,
@@ -73,9 +73,9 @@ object Bundles {
     maxWakeupCopies:     Int          = 2,
     /** Integer RegCache entries / 整数寄存器缓存条目数. */
     intRegCacheEntries:  Int          = 16,
-    /** Memory RegCache entries / 访存寄存器缓存条目数. */
-    memRegCacheEntries:  Int          = 12,
     uop:                 AnsUopParams = AnsUopParams(),
+    /** Elaborate the integer RegCache data/tag path. */
+    enableRegCache:     Boolean      = false,
   ) {
     require(xlen > 0, "xlen must be positive")
     require(pcWidth > 0, "pcWidth must be positive")
@@ -96,7 +96,7 @@ object Bundles {
     )
     require(maxLatency > 0, "maximum latency must be positive")
     require(maxExuCount > 0 && maxWakeupCopies >= 0, "execution-unit parameters are invalid")
-    require(intRegCacheEntries > 0 && memRegCacheEntries > 0, "RegCache sizes must be positive")
+    require(intRegCacheEntries > 0, "integer RegCache size must be positive")
 
     /** Width of the FTQ pointer value field. */
     def ftqPtrWidth: Int = widthFor(ftqEntries)
@@ -105,7 +105,7 @@ object Bundles {
     def ftqOffsetWidth: Int = widthFor(predictWidth)
 
     /** Total RegCache entries / 寄存器缓存总条目数. */
-    def regCacheEntries: Int = intRegCacheEntries + memRegCacheEntries
+    def regCacheEntries: Int = intRegCacheEntries
 
     /** Global RegCache index width / 寄存器缓存全局索引位宽. */
     def regCacheIndexWidth: Int = widthFor(regCacheEntries)
@@ -212,7 +212,6 @@ object Bundles {
     val width       = 2
     val ready       = 0
     val waiting     = 1
-    val unavailable = 2
 
     def apply(): UInt = UInt(width.W)
 
@@ -885,15 +884,11 @@ object Bundles {
     /** 前端提供的原始指令编码；压缩指令使用低 16 bit，译码器负责展开。 */
     val instr = UInt(params.instructionWidth.W)
 
-    /** 当前指令的 PC，用于控制流目标、异常现场和提交端精确状态。 */
-    val pc                = UInt(params.pcWidth.W)
-    val fetchFaultAddress = Valid(UInt(params.pcWidth.W))
+    /** Fetch fault on the second halfword; its address is recovered from the FTQ at retirement. */
+    val fetchFaultSecondHalf = Bool()
 
     /** 前端已识别的取指异常位图；译码器会把它映射到统一异常位图并追加非法指令位。 */
     val exceptionBits = UInt(FetchExceptionBits.width.W)
-
-    /** 前端预测的跳转方向，执行阶段据此判断方向预测是否错误。 */
-    val predictedTaken = Bool()
 
     /** FTQ entry pointer; with `ftqOffset` it identifies the instruction across the frontend pipeline. */
     val ftqPtr = new FtqPtr(params)
@@ -915,18 +910,14 @@ object Bundles {
     /** 原始指令编码，用于异常报告、调试和提交端指令识别。 */
     val instr = UInt(params.instructionWidth.W)
 
-    /** 指令 PC。 */
-    val pc                = UInt(params.pcWidth.W)
-    val fetchFaultAddress = Valid(UInt(params.pcWidth.W))
-    val nextPc            = UInt(params.pcWidth.W)
-    val retireCount       = UInt(2.W)
-    val commitFtqOffset   = UInt(params.ftqOffsetWidth.W)
+    /** Fetch fault on the second halfword; its address is recovered from the FTQ at retirement. */
+    val fetchFaultSecondHalf = Bool()
+    val lastIsRvc            = Bool()
+    val retireCount          = UInt(2.W)
+    val commitFtqOffset      = UInt(params.ftqOffsetWidth.W)
 
     /** 统一异常位图，包含前端异常、取指故障和非法指令。 */
     val exceptionBits = UInt(params.exceptionBits.W)
-
-    /** 前端预测方向。 */
-    val predictedTaken = Bool()
 
     /** FTQ entry pointer; with `ftqOffset` it identifies the instruction across the frontend pipeline. */
     val ftqPtr = new FtqPtr(params)
@@ -982,12 +973,6 @@ object Bundles {
     /** ROB/提交端使用的指令类别。 */
     val commitType = CommitType()
 
-    /** 浮点运算是否需要读取动态舍入模式。 */
-    val needsRoundingMode = Bool()
-
-    /** 指令编码中的浮点舍入模式；仅在 `needsRoundingMode` 时参与合法性和执行。 */
-    val rm = UInt(3.W)
-
     /** 是否已经携带异常。异常状态只存一份，避免额外状态与位图不一致。 */
     def hasException: Bool = exceptionBits.orR
   }
@@ -1002,7 +987,6 @@ object Bundles {
   /** Minimal identity kept for an instruction that raised a frontend trap. */
   class TrapInstInfo(val params: BundleParams = BundleParams()) extends Bundle {
     val instr     = UInt(params.instructionWidth.W)
-    val pc        = UInt(params.pcWidth.W)
     val ftqPtr    = new FtqPtr(params)
     val ftqOffset = UInt(params.ftqOffsetWidth.W)
 
@@ -1016,7 +1000,6 @@ object Bundles {
 
     def fromDecodedInst(decodedInst: DecodedInst): Unit = {
       instr     := decodedInst.instr
-      pc        := decodedInst.pc
       ftqPtr    := decodedInst.ftqPtr
       ftqOffset := decodedInst.ftqOffset
     }
@@ -1031,17 +1014,13 @@ object Bundles {
     /** 原始指令编码。 */
     val instr = UInt(params.instructionWidth.W)
 
-    /** 指令 PC。 */
-    val pc                = UInt(params.pcWidth.W)
-    val fetchFaultAddress = Valid(UInt(params.pcWidth.W))
-    val nextPc            = UInt(params.pcWidth.W)
-    val commitFtqOffset   = UInt(params.ftqOffsetWidth.W)
+    /** Fetch fault on the second halfword; its address is recovered from the FTQ at retirement. */
+    val fetchFaultSecondHalf = Bool()
+    val lastIsRvc            = Bool()
+    val commitFtqOffset      = UInt(params.ftqOffsetWidth.W)
 
     /** 统一异常位图；非零时该指令不能产生正常架构写回。 */
     val exceptionBits = UInt(params.exceptionBits.W)
-
-    /** 前端预测方向，供控制流执行单元检查误预测。 */
-    val predictedTaken = Bool()
 
     /** FTQ entry pointer; with `ftqOffset` it identifies the instruction after rename. */
     val ftqPtr = new FtqPtr(params)
@@ -1082,32 +1061,8 @@ object Bundles {
     /** 打包立即数；送执行端后再扩展。 */
     val imm = UInt(ImmPacking.width.W)
 
-    /** 译码识别且满足消除条件的 move。 */
-    val isMove = Bool()
-
     /** 提交类别。 */
     val commitType = CommitType()
-
-    /** 是否读取浮点动态舍入模式。 */
-    val needsRoundingMode = Bool()
-
-    /** 译码阶段保留下来的浮点舍入模式。 */
-    val rm = UInt(3.W)
-
-    /** 每个物理源操作数在进入分派时的就绪状态。 */
-    val srcState = Vec(params.numSrc, SourceState())
-
-    /** 推测 load 唤醒依赖，用于 load 取消后的选择性回滚；它不属于 SSIT/WaitTable。 */
-    val srcLoadDependency = Vec(
-      params.numSrc,
-      Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W)),
-    )
-
-    /** 每个源操作数是否命中 RegCache；由 Dispatch 查询标签表后填写。 */
-    val useRegCache = Vec(params.numSrc, Bool())
-
-    /** 命中 RegCache 时对应的全局索引；未命中时无意义。 */
-    val regCacheIdx = Vec(params.numSrc, UInt(params.regCacheIndexWidth.W))
 
     /** 重命名后的物理源寄存器号。 */
     val psrc = Vec(params.numSrc, UInt(params.physicalRegWidth.W))
@@ -1124,29 +1079,11 @@ object Bundles {
     /** 整个 ROB 组的不可变成员、完成和架构退休描述。 */
     val group = new AnsRobGroupInfo(params.uop)
 
-    /** Load Queue 条目号，由分派/LSQ 分配。 */
-    val lqIdx = UInt(params.queueIndexWidth.W)
-
-    /** Store Queue 条目号，由分派/LSQ 分配。 */
-    val sqIdx = UInt(params.queueIndexWidth.W)
-
     /** 当前 move 是否已通过复用物理源寄存器完成消除。 */
     val eliminatedMove = Bool()
 
-    /** 当前指令是否触发一份重命名恢复快照。 */
-    val snapshot = Bool()
-
-    /** 指令是否因执行条件变化而需要重新发射。 */
-    val replayInst = Bool()
-
     /** 是否已经携带异常；由异常位图组合产生，不额外保存一份状态。 */
     def hasException: Bool = exceptionBits.orR
-
-    def srcIsReady: Vec[Bool] = {
-      VecInit(srcType.zip(srcState).map { case (sourceType, sourceState) =>
-        !SrcType.isRegister(sourceType) || SourceState.isReady(sourceState)
-      })
-    }
 
     def isMemory: Bool = FuType.isMemory(fuType)
 
@@ -1155,24 +1092,6 @@ object Bundles {
     def isStore: Bool = FuType.isStore(fuType)
 
     def isControlFlow: Bool = FuType.isControlFlow(fuType)
-
-    /** Clear selected exception state while preserving explicitly requested bits. */
-    def clearExceptions(
-      keepBits:    Seq[Int] = Seq.empty,
-      clearFlush:  Boolean  = true,
-      clearReplay: Boolean  = true,
-    ): this.type = {
-      for (bit <- 0 until params.exceptionBits if !keepBits.contains(bit)) {
-        exceptionBits(bit) := false.B
-      }
-      if (clearFlush) {
-        commitSelfFlush := false.B
-      }
-      if (clearReplay) {
-        replayInst := false.B
-      }
-      this
-    }
 
     def needWriteRf: Bool = intWen || fpWen
   }
@@ -1183,107 +1102,13 @@ object Bundles {
     var sourceIndex  = 0
   }
 
-  /** Common wakeup payload shared by writeback and issue-queue sources.
-    *
-    * A wakeup is valid only when the physical destination matches and the destination register class agrees with the
-    * consumer's source class. 唤醒必须同时满足物理目的寄存器匹配和寄存器类别匹配，不能只比较编号。
-    */
-  abstract class IssueQueueWakeUpBaseBundle(
-    val params:     BundleParams,
-    val exuIndices: Seq[Int],
-  ) extends Bundle {
-    val intWen = Bool()
-    val fpWen  = Bool()
-    val pdest  = UInt(params.physicalRegWidth.W)
-
-    def wakeUp(successor: Seq[(UInt, UInt)], valid: Bool): Seq[Bool] = {
-      successor.map { case (successorPdest, successorSrcType) =>
-        val pdestMatch = pdest === successorPdest
-        val classMatch =
-          (SrcType.isInteger(successorSrcType) && intWen) ||
-            (SrcType.isFloating(successorSrcType) && fpWen)
-        pdestMatch && classMatch && valid
-      }
-    }
-
-    def wakeUpFromIssueQueue(successor: Seq[(UInt, UInt)]): Seq[Bool] = {
-      successor.map { case (successorPdest, successorSrcType) =>
-        val pdestMatch = pdest === successorPdest
-        val classMatch =
-          (SrcType.isInteger(successorSrcType) && intWen) ||
-            (SrcType.isFloating(successorSrcType) && fpWen)
-        pdestMatch && classMatch
-      }
-    }
-
-    def hasOnlyOneSource: Boolean = exuIndices.size == 1
-
-    def hasMultiSources: Boolean = exuIndices.size > 1
-
-    def isWritebackWakeup: Boolean = this.isInstanceOf[IssueQueueWBWakeUpBundle]
-
-    def isIssueQueueWakeup: Boolean = this.isInstanceOf[IssueQueueIQWakeUpBundle]
-
-    def exuIdx: Int = {
-      require(hasOnlyOneSource, "exuIdx is meaningful only for a single source")
-      exuIndices.head
-    }
-  }
-
-  class IssueQueueWBWakeUpBundle(
-    exuIndices: Seq[Int],
-    params:     BundleParams = BundleParams(),
-  ) extends IssueQueueWakeUpBaseBundle(params, exuIndices)
-
-  /** Wakeup generated directly by an issue queue entry.
-    *
-    * Copy lanes are physically present only as a small bounded array. The `copyValid` bit tells consumers whether those
-    * lanes carry meaningful data. 复制唤醒端口采用有界小数组，`copyValid` 用来区分端口存在和数据有效。
-    */
-  class IssueQueueIQWakeUpBundle(
-    val exuIndex:  Int,
-    val exuParams: ExecutionUnitParams,
-    params:        BundleParams = BundleParams(),
-    copyWakeupOut: Boolean      = false,
-    copyNum:       Int          = 0,
-  ) extends IssueQueueWakeUpBaseBundle(params, Seq(exuIndex)) {
-    require(copyNum >= 0, "copyNum must be non-negative")
-    require(copyNum <= params.maxWakeupCopies, "copyNum exceeds configured wakeup capacity")
-
-    val loadDependency = Vec(
-      params.loadPipelineWidth,
-      UInt(params.loadDependencyWidth.W),
-    )
-    val isZeroLatency  = Bool()
-
-    /** Register-cache slot reserved for this result; consumed by dispatch tag table. */
-    val rcDest     = UInt(params.regCacheIndexWidth.W)
-    val copyValid  = Bool()
-    val copyDest   = Vec(math.max(copyNum, 1), UInt(params.physicalRegWidth.W))
-    val copyIntWen = Vec(math.max(copyNum, 1), Bool())
-    val copyFpWen  = Vec(math.max(copyNum, 1), Bool())
-
-    def fromExuInput(exuInput: ExuInput): Unit = {
-      intWen         := exuInput.intWen
-      fpWen          := exuInput.fpWen
-      pdest          := exuInput.pdest
-      loadDependency := exuInput.loadDependency
-      copyValid      := copyWakeupOut.B && (copyNum > 0).B
-    }
-  }
-
-  /** Scalar rounding-mode requirement / 标量浮点舍入模式需求. */
-  class RoundingModeUseBundle extends Bundle {
-    val needed = Bool()
-  }
-
   /** Per-stage issue response encoding / 每个流水级的响应编码.
     *
     *   - `block` : 这一级没有通过，条目必须清 issued 并重新发射；
     *   - `uncertain` : 这一级通过了，但最终结果还要等后续阶段（访存/向量反馈），条目既不清理也不重发；
     *   - `success` : 最终完成，条目可以清除。
     *
-    * 编码与香山的 RespType 一致。当前 AnserCore 只产生 block/success，uncertain 为预留语义。
+    * 编码与香山的 RespType 一致。访存请求在 DataPath 接收后会返回 uncertain，等待 LSU 终结反馈。
     */
   object IssueRespType {
     val width     = 2
@@ -1298,13 +1123,55 @@ object Bundles {
 
   /** One issue-queue entry response / 一个发射队列条目的响应.
     *
-    * `resp = block` 表示这一级没有通过，指令需要重发；`success` 表示可以清除条目； `uncertain` 表示这一级通过但还不是最终完成（当前未产生，留给访存/向量反馈）。 `fuType`
+    * `resp = block` 表示这一级没有通过，指令需要重发；`success` 表示可以清除条目； `uncertain` 表示这一级通过但还不是最终完成，访存 IQ 等待 LSU 反馈。 `fuType`
     * 回送以便忙表释放正确的延迟槽。
     */
   class IssueEntryResponse(val params: BundleParams = BundleParams()) extends Bundle {
-    val robIdx = UInt(params.robIndexWidth.W)
     val fuType = FuType()
     val resp   = UInt(IssueRespType.width.W)
+  }
+
+  final case class IssueTransportShape(
+    raw:    Boolean = true,
+    alu:    Boolean = true,
+    branch: Boolean = true,
+    fp:     Boolean = true,
+    atomic: Boolean = true,
+    mem:    Boolean = true,
+  )
+
+  /** Metadata captured before operand reads; no operand values or PC results exist yet. */
+  class IssueControl(val params: BundleParams, val exuParams: ExecutionUnitParams, val shape: IssueTransportShape)
+      extends Bundle {
+    val fuType          = FuType()
+    val fuOpType        = FuOpType()
+    val raw             = Option.when(shape.raw)(UInt(params.instructionWidth.W))
+    val usesPc          = Option.when(shape.alu)(Bool())
+    val rm              = Option.when(shape.fp)(UInt(3.W))
+    val aqrl            = Option.when(shape.atomic)(UInt(2.W))
+    def instr: UInt     = raw.getOrElse(
+      Mux(usesPc.getOrElse(false.B), "h17".U(32.W), 0.U(32.W)) |
+        (rm.getOrElse(0.U(3.W)) << 12) | (aqrl.getOrElse(0.U(2.W)) << 25)
+    )
+    val imm             = UInt(ImmPacking.width.W)
+    val isRvcField      = Option.when(shape.branch)(Bool())
+    def isRvc: Bool     = isRvcField.getOrElse(false.B)
+    val robIdx          = UInt(params.robIndexWidth.W)
+    val robUopIdx       = UInt(params.uop.uopIndexWidth.W)
+    val pdest           = UInt(params.physicalRegWidth.W)
+    val intWen          = Bool()
+    val fpWen           = Bool()
+    val commitSelfFlush = Bool()
+    val anchor          = Option.when(shape.alu || shape.branch)(new ansercore.backend.datapath.AnsPcAnchor(params))
+    def ftqPtr: FtqPtr  = anchor.map(_.ftqPtr).getOrElse(0.U.asTypeOf(new FtqPtr(params)))
+    def ftqOffset: UInt = anchor.map(_.ftqOffset).getOrElse(0.U(params.ftqOffsetWidth.W))
+    val lqIndex         = Option.when(shape.mem)(UInt(params.queueIndexWidth.W))
+    val sqIndex         = Option.when(shape.mem)(UInt(params.queueIndexWidth.W))
+    def lqIdx: UInt     = lqIndex.getOrElse(0.U(params.queueIndexWidth.W))
+    def sqIdx: UInt     = sqIndex.getOrElse(0.U(params.queueIndexWidth.W))
+    val dataSources     = Vec(exuParams.numRegSrc, DataSource())
+    val exuSources      = Vec(exuParams.numRegSrc, UInt(widthFor(params.maxExuCount + 1).W))
+    val loadDependency  = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
   }
 
   /** Issue queue to datapath / 发射队列到数据通路的接口. */
@@ -1312,51 +1179,48 @@ object Bundles {
     val issueParams: IssueQueueParams    = IssueQueueParams(),
     val exuParams:   ExecutionUnitParams = ExecutionUnitParams(),
     val params:      BundleParams        = BundleParams(),
+    val shape:       IssueTransportShape = IssueTransportShape(),
   ) extends Bundle {
     // `srcType` is separate from `src`; it selects the source of each value.
     // `srcType` 与 `src` 分开，前者决定每个数据值的选择来源。
     val srcType     = Vec(exuParams.numRegSrc, SrcType())
-    val regCacheIdx = Vec(
-      exuParams.numRegSrc,
-      UInt(params.regCacheIndexWidth.W),
+    val regCacheIdx = Option.when(params.enableRegCache)(
+      Vec(exuParams.numRegSrc, UInt(params.regCacheIndexWidth.W))
     )
     val immType     = ImmType()
 
     /** Physical source addresses used by DataPath for the PRF read ports. */
-    val psrc       = Vec(exuParams.numRegSrc, UInt(params.physicalRegWidth.W))
-    val common     = new ExuInput(params, exuParams)
-    val addrOH     = UInt(issueParams.numEntries.W)
-    val issueValid = Bool()
+    val psrc   = Vec(exuParams.numRegSrc, UInt(params.physicalRegWidth.W))
+    val common = new IssueControl(params, exuParams, shape)
+
+    /** Combinational view after metadata capture; DataPath supplies the real operand/PC values. */
+    def full: ExuInput = {
+      val out = WireInit(0.U.asTypeOf(new ExuInput(params, exuParams)))
+      out.fromIssueBundle(this)
+      out
+    }
 
     def exuIdx: Int = exuParams.exuIdx
 
     def wakeupSourceExuIdx: Seq[Int] = issueParams.wakeupSourceExuIdx
   }
 
-  /** Oldest-group response / 最老组选择结果. */
-  class OGRespBundle(val params: BundleParams = BundleParams()) extends Bundle {
-    val og0resp = Valid(new IssueEntryResponse(params))
-    val og1resp = Valid(new IssueEntryResponse(params))
-  }
-
   /** Per-EXU fixed-latency reservations / 各 EXU 已登记的固定延迟写回预约，供中央忙表按物理写口合并。 */
   class WbFuBusyTableWriteBundle(
-    val exuParams: ExecutionUnitParams,
-    val params:    BundleParams = BundleParams(),
+    val tableWidth: Int,
   ) extends Bundle {
 
-    /** Slot-reservation vector, indexed by latency; the last bit is never used. */
-    val intWbBusyTable = UInt((params.maxLatency + 1).W)
-    val fpWbBusyTable  = UInt((params.maxLatency + 1).W)
+    /** Slot reservations indexed by remaining fixed latency. */
+    val intWbBusyTable = UInt(tableWidth.W)
+    val fpWbBusyTable  = UInt(tableWidth.W)
   }
 
   /** Busy-table read payload / busy 表读取接口. */
   class WbFuBusyTableReadBundle(
-    val exuParams: ExecutionUnitParams,
-    val params:    BundleParams = BundleParams(),
+    val tableWidth: Int,
   ) extends Bundle {
-    val intWbBusyTable = UInt((params.maxLatency + 1).W)
-    val fpWbBusyTable  = UInt((params.maxLatency + 1).W)
+    val intWbBusyTable = UInt(tableWidth.W)
+    val fpWbBusyTable  = UInt(tableWidth.W)
   }
 
   class ImmInfo(val params: BundleParams = BundleParams()) extends Bundle {
@@ -1366,19 +1230,15 @@ object Bundles {
 
   /** Redirect emitted by an execution unit / 执行单元产生的控制流重定向. */
   class Redirect(val params: BundleParams = BundleParams()) extends Bundle {
-    val target = UInt(params.pcWidth.W)
-    val taken  = Bool()
-    val cause  = RedirectCause()
-    val robIdx = UInt(params.robIndexWidth.W)
+    val target            = UInt(params.pcWidth.W)
+    val taken             = Bool()
+    val targetAccessFault = Bool()
+    val cause             = RedirectCause()
+    val robIdx            = UInt(params.robIndexWidth.W)
   }
 
-  /** Issue-to-execution payload.
-    *
-    * The optional-looking information in the reference design is represented here by always-present fields plus
-    * explicit valid bits. This keeps the record shape deterministic for Chisel connections and makes field ownership
-    * visible in waveforms.
-    *
-    * 参考实现中的可选字段在这里改为固定字段加 valid 位，使 Chisel 接口形状 稳定，并能在波形中直接看出字段是否属于当前执行类型。
+  /** Combinational compatibility view for operand selection and bring-up execution models. Never register this type:
+    * pre-read metadata uses IssueQueueIssueBundle and held execution operands use the consumer-specific AnsExecRequest.
     */
   class ExuInput(
     val params:    BundleParams        = BundleParams(),
@@ -1442,27 +1302,14 @@ object Bundles {
 
     def fromIssueBundle(source: IssueQueueIssueBundle): Unit = {
       connectSamePort(this, source.common)
-      srcType := source.srcType
-      srcTypeCopy(source.srcType)
-      immType := source.immType
+      srcType      := source.srcType
+      immType      := source.immType
+      nextPcOffset := Mux(source.common.isRvc, 2.U, 4.U)
+      instr        := source.common.instr
+      ftqPtr       := source.common.ftqPtr; ftqOffset := source.common.ftqOffset
+      lqIdx        := source.common.lqIdx; sqIdx      := source.common.sqIdx
     }
 
-    private def srcTypeCopy(source: Vec[UInt]): Unit = {
-      // The source and destination dimensions are fixed by the unit contract.
-      // 两端维度由执行单元配置固定，连接前应保证它们一致。
-      require(source.length == dataSources.length, "source count mismatch")
-      dataSources.zip(source).foreach { case (destination, sourceType) =>
-        destination := Mux(
-          SrcType.isRegister(sourceType),
-          DataSource.registerFile.U,
-          Mux(
-            sourceType === SrcType.immediate.U,
-            DataSource.immediate.U,
-            DataSource.constant.U,
-          ),
-        )
-      }
-    }
   }
 
   /** Execution-unit result / 执行单元结果. */
@@ -1493,7 +1340,6 @@ object Bundles {
     val ftqPtr          = new FtqPtr(params)
     val ftqOffset       = UInt(params.ftqOffsetWidth.W)
     val trapValue       = UInt(params.xlen.W)
-    val flushTarget     = Valid(UInt(params.pcWidth.W))
     val resolvedNextPc  = Valid(UInt(params.pcWidth.W))
   }
 
@@ -1664,36 +1510,6 @@ object Bundles {
     val intWen = Bool()
     val fpWen  = Bool()
     val pdest  = UInt(params.physicalRegWidth.W)
-  }
-
-  /** Scalar memory execution input / 标量访存执行输入. */
-  class MemExuInput(val params: BundleParams = BundleParams()) extends Bundle {
-    val uop          = new DynInst(params)
-    val src          = Vec(3, UInt(params.xlen.W))
-    val iqIdx        = UInt(params.queueIndexWidth.W)
-    val isFirstIssue = Bool()
-
-    def srcRs1: UInt = src(0)
-
-    def srcRs2: UInt = src(1)
-
-    def srcStride: UInt = src(1)
-
-    def srcStoreData: UInt = src(2)
-  }
-
-  /** Scalar memory execution output / 标量访存执行输出. */
-  class MemExuOutput(val params: BundleParams = BundleParams()) extends Bundle {
-    val uop            = new DynInst(params)
-    val data           = UInt(params.xlen.W)
-    val isFromLoadUnit = Bool()
-    val exceptionBits  = UInt(params.exceptionBits.W)
-  }
-
-  /** Extra ROB state for a memory micro-operation / 访存微操作的 ROB 扩展状态. */
-  class MemMicroOpRbExt(val params: BundleParams = BundleParams()) extends Bundle {
-    val uop  = new DynInst(params)
-    val flag = Bool()
   }
 
   /** 每条 load 流水线独立提供的取消信号。

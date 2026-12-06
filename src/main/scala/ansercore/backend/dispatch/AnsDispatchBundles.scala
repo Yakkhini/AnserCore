@@ -16,14 +16,6 @@ class AnsLSIdx(val params: BundleParams = BundleParams()) extends Bundle {
   val sqIdx = UInt(params.queueIndexWidth.W)
 }
 
-/** Admission resource probe is independent of the final dispatch handshake. */
-class AnsRobResourceReq(val params: BundleParams) extends Bundle {
-  val ftqPtr     = new FtqPtr(params)
-  val base       = UInt(params.pcWidth.W)
-  val needTarget = Bool()
-  val first      = Bool()
-}
-
 /** ROB sees retirement metadata and one normalized exception payload, never DynInst. */
 class AnsRobAdmission(val params: BundleParams) extends Bundle {
   val robIdx                     = UInt(params.robIndexWidth.W)
@@ -32,10 +24,10 @@ class AnsRobAdmission(val params: BundleParams) extends Bundle {
   val ftqPtr                     = new FtqPtr(params)
   val lastOffset                 = UInt(params.ftqOffsetWidth.W)
   val lastIsRvc                  = Bool()
-  val needTarget                 = Bool()
+  val isControlFlow              = Bool()
   val commitType                 = CommitType()
   val exceptionBits              = UInt(params.exceptionBits.W)
-  val trapValue                  = UInt(params.xlen.W)
+  val trapPayload                = UInt(params.instructionWidth.W)
   val replayInst                 = Bool()
   val commitSelfFlush            = Bool()
   val blockBackward              = Bool()
@@ -50,30 +42,24 @@ class AnsRobAdmission(val params: BundleParams) extends Bundle {
   def hasException: Bool         = exceptionBits.orR
   def needWriteRf: Bool          = intWen || fpWen
   def fromDyn(in: DynInst): Unit = {
-    val derived = Set("lastOffset", "lastIsRvc", "needTarget", "trapValue", "isWfi")
+    val derived = Set("lastOffset", "isControlFlow", "trapPayload", "isWfi", "replayInst")
     elements.foreach { case (name, data) => if (!derived(name)) data := in.elements(name) }
     lastOffset := in.commitFtqOffset
-    val lastPc  = in.pc + ((in.commitFtqOffset - in.ftqOffset) << 1)
-    lastIsRvc  := in.nextPc - lastPc === 2.U
-    needTarget := FuType.isControlFlow(in.fuType) || (in.fuType === FuType.csr.U &&
+    replayInst    := false.B
+    isControlFlow := FuType.isControlFlow(in.fuType) || (in.fuType === FuType.csr.U &&
       (in.fuOpType === CSROpType.mret || in.fuOpType === CSROpType.sret))
-    isWfi      := in.fuType === FuType.csr.U && in.fuOpType === CSROpType.wfi
+    isWfi         := in.fuType === FuType.csr.U && in.fuOpType === CSROpType.wfi
     val cause = ansercore.backend.exu.csr.AnsExceptionCause.code(in.exceptionBits)
-    trapValue := Mux(
+    trapPayload := Mux(
       cause === 2.U,
       Mux(in.instr(1, 0) === 3.U, in.instr, in.instr(15, 0)),
-      Mux(
-        cause === 3.U || (cause >= 8.U && cause <= 11.U),
-        0.U,
-        Mux(in.fetchFaultAddress.valid, in.fetchFaultAddress.bits, in.pc),
-      ),
+      Mux((cause === 1.U || cause === 12.U) && in.fetchFaultSecondHalf, 2.U, 0.U),
     )
   }
 }
 
 /** ROB 入队接口（ROB 视角）。 */
 class AnsRobEnqIO(val params: BundleParams = BundleParams()) extends Bundle {
-  val probe                = Input(Vec(params.renameWidth, Valid(new AnsRobResourceReq(params))))
   val canAcceptForDispatch = Output(Bool())
   val isEmpty              = Output(Bool())
   val needAlloc            = Input(Vec(params.renameWidth, Bool()))
@@ -84,17 +70,15 @@ class AnsRobEnqIO(val params: BundleParams = BundleParams()) extends Bundle {
 class AnsLsqEnqIO(val params: BundleParams = BundleParams()) extends Bundle {
   val canAccept = Output(Bool())
   val needAlloc = Input(Vec(params.renameWidth, UInt(2.W)))
-  val req       = Input(Vec(params.renameWidth, Valid(new DynInst(params))))
+  val req       = Input(Vec(params.renameWidth, Valid(new AnsLsqAllocRequest(params))))
   val iqAccept  = Input(Vec(params.renameWidth, Bool()))
   val resp      = Output(Vec(params.renameWidth, new AnsLSIdx(params)))
 }
 
 /** LsqEnqCtrl -> LSQ：打一拍后的入队请求（不含 LSQ 返回的 canAccept/resp）。 */
-class AnsLsqAllocation(val params: BundleParams)              extends Bundle {
+class AnsLsqAllocRequest(val params: BundleParams) extends Bundle {
   val robIdx                     = UInt(params.robIndexWidth.W)
   val robUopIdx                  = UInt(params.uop.uopIndexWidth.W)
-  val lqIdx                      = UInt(params.queueIndexWidth.W)
-  val sqIdx                      = UInt(params.queueIndexWidth.W)
   val allocate                   = UInt(2.W) // bit 0 LQ, bit 1 SQ
   val fuOpType                   = FuOpType()
   val ftqPtr                     = new FtqPtr(params)
@@ -114,6 +98,18 @@ class AnsLsqAllocation(val params: BundleParams)              extends Bundle {
     aqrl     := in.instr(26, 25)
   }
 }
+
+/** Allocator adds queue ownership after accepting the narrow request. */
+class AnsLsqAllocation(override val params: BundleParams) extends AnsLsqAllocRequest(params) {
+  val lqIdx = UInt(params.queueIndexWidth.W)
+  val sqIdx = UInt(params.queueIndexWidth.W)
+}
+
+/** Early dispatch routing only needs the functional-unit class. */
+class AnsDispatchPreselect extends Bundle {
+  val fuType = FuType()
+}
+
 class AnsLsqEnqOut(val params: BundleParams = BundleParams()) extends Bundle {
   val req = Vec(params.renameWidth, Valid(new AnsLsqAllocation(params)))
 }
@@ -132,7 +128,7 @@ class AnsIQWakeUpBundle(val params: BundleParams = BundleParams()) extends Bundl
   val rfWen          = Bool()
   val fpWen          = Bool()
   val pdest          = UInt(params.physicalRegWidth.W)
-  val rcDest         = UInt(params.regCacheIndexWidth.W)
+  val rcDest         = Option.when(params.enableRegCache)(UInt(params.regCacheIndexWidth.W))
   val is0Lat         = Bool()
   val loadDependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
 }

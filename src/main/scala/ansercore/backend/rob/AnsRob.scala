@@ -6,8 +6,12 @@ import ansercore.backend.Bundles._
 import ansercore.backend.datapath._
 
 /** Scalar ROB: ordered retirement and phased recovery of speculative rename state. */
-class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int = 1) extends Module {
-  private val config = AnsRobParams.from(params, writebackPorts)
+class AnsRob(
+  val params:            BundleParams             = BundleParams(),
+  val writebackPorts:    Int                      = 1,
+  val writebackTopology: Option[AnsRobWbTopology] = None,
+) extends Module {
+  private val config = AnsRobParams.from(params, writebackPorts, writebackTopology)
   val io             = IO(new AnsRobIO(params, config))
   val enqPtr         = Module(new AnsRobEnqPtr(config))
   val banks          = Seq.tabulate(config.bankCount)(i => Module(new AnsRobBank(params, config, i)))
@@ -26,32 +30,6 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
     }
   }
 
-  val pcMem             = Module(new AnsPcTargetMem(params, 5, config.robSize))
-  for (i <- 0 until 4) { pcMem.io.read(i) <> io.pcRead(i) }
-  for (i <- 0 until config.renameWidth) {
-    pcMem.io.probe(i).valid          := io.enq.probe(i).valid
-    pcMem.io.probe(i).bits.ftqPtr    := io.enq.probe(i).bits.ftqPtr
-    pcMem.io.probe(i).bits.ftqOffset := 0.U
-    pcMem.io.probe(i).bits.base      := io.enq.probe(i).bits.base
-  }
-  class Target extends Bundle {
-    val valid      = Bool()
-    val ready      = Bool()
-    val robIdx     = UInt(params.robIndexWidth.W)
-    val uop        = UInt(params.uop.uopIndexWidth.W)
-    val completion = UInt(params.uop.completionIndexWidth.W)
-    val pc         = UInt(params.pcWidth.W)
-  }
-  val targets           = RegInit(VecInit(Seq.fill(32)(0.U.asTypeOf(new Target))))
-  val targetNeeds       = io.enq.probe.map(p => p.valid && p.bits.first && p.bits.needTarget)
-  val targetCapacity    = PopCount(targets.map(t => !t.valid)) >= PopCount(targetNeeds)
-  val resourcesReady    = pcMem.io.available && targetCapacity
-  val allocationSlot    = Wire(Vec(config.renameWidth, UInt(5.W)))
-  var freeSlots         = VecInit(targets.map(t => !t.valid)).asUInt
-  for (lane <- 0 until config.renameWidth) {
-    allocationSlot(lane) := PriorityEncoder(freeSlots)
-    freeSlots = freeSlots & ~Mux(targetNeeds(lane), PriorityEncoderOH(freeSlots), 0.U(32.W))
-  }
   val pcPendingBoundary = RegInit(false.B)
 
   val idle :: drain :: restore :: waitRestore :: walk :: settle :: Nil = Enum(6)
@@ -109,37 +87,29 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
   enqPtr.io.rewind.valid      := io.redirectIn.valid
   enqPtr.io.rewind.bits       := AnsRobPtr.fromUInt(io.redirectIn.bits.robIdx, config) +
     Mux(io.redirectIn.bits.flushItself, 0.U, 1.U)
-  enqPtr.io.blocked           := !resourcesReady || recovering || pcPendingBoundary || boundary.io.hold || !rab.io.canAccept || banks
+  enqPtr.io.blocked           := recovering || pcPendingBoundary || boundary.io.hold || !rab.io.canAccept || banks
     .map(_.io.hasBlockBackward)
     .reduce(_ || _)
   io.enq.canAcceptForDispatch := enqPtr.io.canAcceptForDispatch
   io.enq.isEmpty              := enqPtr.io.isEmpty
 
-  val accepted = io.enq.req.map(r => r.valid && io.enq.canAcceptForDispatch)
-  val pointers = io.enq.req.map(r => AnsRobPtr.fromUInt(r.bits.robIdx, config))
+  val accepted     = io.enq.req.map(r => r.valid && io.enq.canAcceptForDispatch)
+  val pointers     = io.enq.req.map(r => AnsRobPtr.fromUInt(r.bits.robIdx, config))
   for (lane <- 0 until config.renameWidth) {
     val req = io.enq.req(lane).bits
-    pcMem.io.acquire(lane).valid          := accepted(lane) && req.robUopIdx === 0.U
-    pcMem.io.acquire(lane).bits.ftqPtr    := req.ftqPtr
-    pcMem.io.acquire(lane).bits.ftqOffset := 0.U
-    pcMem.io.acquire(lane).bits.base      := io.enq.probe(lane).bits.base
     when(accepted(lane)) {
-      assert(io.enq.probe(lane).valid, "admission without resource probe")
-      when(req.hasException || req.replayInst || req.commitSelfFlush || req.needTarget || req.isWfi) {
+      when(req.hasException || req.replayInst || req.commitSelfFlush || req.isControlFlow || req.isWfi) {
         assert(
           req.group.retireCount === 1.U,
           "precise event/control instruction must have a singleton architectural group",
         )
       }
     }
-    when(accepted(lane) && targetNeeds(lane)) {
-      val t = targets(allocationSlot(lane))
-      t.valid := true.B; t.ready             := false.B; t.robIdx := req.robIdx
-      t.uop   := req.robUopIdx; t.completion := 0.U
-    }
   }
-  val wb       = RegInit(0.U.asTypeOf(io.writeback))
-  wb := io.writeback
+  val wbPreprocess = Module(new AnsRobWbPreprocess(params, config))
+  wbPreprocess.io.in       := io.writeback
+  wbPreprocess.io.redirect := io.redirectIn
+  val wb     = wbPreprocess.io.out
   val liveWb = Wire(chiselTypeOf(wb))
   for (port <- 0 until config.writebackPorts) {
     val ptr      = AnsRobPtr.fromUInt(wb(port).bits.robIdx, config)
@@ -148,37 +118,9 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
       ptr.needFlush(AnsRobPtr.fromUInt(io.redirectIn.bits.robIdx, config), io.redirectIn.bits.flushItself)
     liveWb(port)       := wb(port)
     liveWb(port).valid := wb(port).valid && distance < enqPtr.io.occupancy && !killed
-    when(
-      io.redirectIn.valid &&
-        AnsRobPtr
-          .fromUInt(io.writeback(port).bits.robIdx, config)
-          .needFlush(AnsRobPtr.fromUInt(io.redirectIn.bits.robIdx, config), io.redirectIn.bits.flushItself)
-    ) {
-      wb(port).valid := false.B
-    }
+
   }
 
-  val targetReadyNext = Wire(Vec(32, Bool()))
-  for ((t, index) <- targets.zipWithIndex) {
-    targetReadyNext(index) := t.ready
-    val ptr     = AnsRobPtr.fromUInt(t.robIdx, config)
-    val retired = t.valid && (t.robIdx - commit.io.deqPtr.toUInt)(config.ptrWidth - 1, 0) < commit.io.deqCount
-    val killed  = io.redirectIn.valid && ptr.needFlush(
-      AnsRobPtr.fromUInt(io.redirectIn.bits.robIdx, config),
-      io.redirectIn.bits.flushItself,
-    )
-    when(t.valid && (retired || killed))(t.valid := false.B)
-    for (w <- liveWb) {
-      when(
-        w.valid && t.valid && w.bits.robIdx === t.robIdx && w.bits.robUopIdx === t.uop && w.bits.completionIdx === t.completion &&
-          w.bits.resolvedNextPc.valid
-      ) {
-        targetReadyNext(index) := true.B
-        t.ready                := true.B
-        t.pc                   := w.bits.resolvedNextPc.bits
-      }
-    }
-  }
   io.snapshotCapture := 0.U.asTypeOf(io.snapshotCapture)
   for (lane <- 0 until config.renameWidth) {
     val req = io.enq.req(lane).bits
@@ -192,9 +134,11 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
     candidate.bits.robIdx        := req.robIdx
     candidate.bits.robUopIdx     := req.robUopIdx
     candidate.bits.exceptionBits := req.exceptionBits
-    candidate.bits.trapValue     := req.trapValue
-    candidate.bits.replayInst    := req.replayInst
-    candidate.bits.flushPipe     := req.commitSelfFlush
+    candidate.bits.trapValue     := req.trapPayload
+    val cause = ansercore.backend.exu.csr.AnsExceptionCause.code(req.exceptionBits)
+    candidate.bits.tvalIsPcRelative := req.hasException && (cause === 0.U || cause === 1.U || cause === 12.U)
+    candidate.bits.replayInst       := req.replayInst
+    candidate.bits.flushPipe        := req.commitSelfFlush
     when(accepted(lane) && req.snapshotFirst) {
       io.snapshotCapture.valid       := true.B
       io.snapshotCapture.bits.slot   := req.snapshotSlot
@@ -217,9 +161,6 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
   )
   val walkPtrs = (0 until config.walkWidth).map(i => walkPtr + i.U)
   for ((bank, bankIndex) <- banks.zipWithIndex) {
-    for (row <- 0 until config.bankEntries) {
-      pcMem.io.release(row * config.bankCount + bankIndex) := bank.io.release(row)
-    }
     bank.io.head      := commit.io.deqPtr
     bank.io.occupancy := enqPtr.io.occupancy
     bank.io.readRowOH := commitBuffer.io.readRowOH
@@ -248,10 +189,6 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
     entry.valid := true.B
     entry.allocFlag     := Mux(continuing, previous.allocFlag, AnsRobPtr.fromUInt(first.robIdx, config).flag)
     entry.lastIsRvc     := last.lastIsRvc
-    when(!continuing) {
-      entry.targetSlot.valid := Mux1H(hits, targetNeeds)
-      entry.targetSlot.bits  := PriorityMux(hits.zip(allocationSlot))
-    }
     entry.ftqPtr        := last.ftqPtr
     entry.ftqOffset     := last.lastOffset
     entry.commitType    := first.commitType
@@ -318,21 +255,12 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
 
   val currentLine = VecInit(banks.map(_.io.readData))
   val nextLine    = VecInit(banks.map(_.io.nextReadData))
-  commitBuffer.io.current    := currentLine
-  commitBuffer.io.next       := nextLine
-  for (bank <- 0 until config.bankCount) {
-    def targetIsReady(entry: AnsRobEntryView): Bool = {
-      val slot = entry.targetSlot.bits
-      targets(slot).valid && targets(slot).robIdx === entry.robIdx && targetReadyNext(slot)
-    }
-    commitBuffer.io.currentTargetReady(bank) := targetIsReady(currentLine(bank))
-    commitBuffer.io.nextTargetReady(bank) := targetIsReady(nextLine(bank))
-  }
+  commitBuffer.io.current    := VecInit(banks.map(_.io.commitData))
+  commitBuffer.io.next       := VecInit(banks.map(_.io.nextCommitData))
   commit.io.candidates       := commitBuffer.io.entries
   commit.io.lineTag          := commitBuffer.io.lineTag
   commit.io.lineValid        := commitBuffer.io.valid
   commit.io.consumed         := commitBuffer.io.consumed
-  commit.io.target           := targets(commit.io.targetSlot).pc
   commit.io.blocked          := recovering || boundary.io.busy || pcPendingBoundary
   commit.io.nonSpecBusy      := io.nonSpecBusy
   commit.io.mmioBusy         := io.lsq.mmioBusy
@@ -344,15 +272,11 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
   val walkBanks   = VecInit((0 until config.bankCount).map(i => Mux(i.U < walkPtr.bank, nextLine(i), currentLine(i))))
   val walkEntries = VecInit(walkPtrs.map(ptr => walkBanks(ptr.bank)))
   val liveHead    = currentLine(commit.io.deqPtr.bank)
-  pcMem.io.read(4).valid     := commit.io.pcQuery.valid
-  pcMem.io.read(4).ftqPtr    := commit.io.pcQuery.bits.ftqPtr
-  pcMem.io.read(4).ftqOffset := commit.io.pcQuery.bits.ftqOffset
-  val pcSequential = RegEnable(commit.io.pcSequential, commit.io.pcQuery.valid)
-  val pcIsRvc      = RegEnable(commit.io.pcIsRvc, commit.io.pcQuery.valid)
-  val pcOverride   = RegEnable(commit.io.pcOverride, commit.io.pcQuery.valid)
-  val pcResponse   = RegNext(commit.io.pcQuery.valid, false.B)
-  val resolvedPc   =
-    Mux(pcOverride.valid, pcOverride.bits, pcMem.io.read(4).pc + Mux(pcSequential, Mux(pcIsRvc, 2.U, 4.U), 0.U))
+  io.pcQuery := commit.io.pcQuery
+  val pcSequential = RegEnable(commit.io.pcQuery.bits.successor, commit.io.pcQuery.valid)
+  val pcResponse   = io.pcResponse.valid
+  val resolvedPc   = io.pcResponse.bits
+  assert(pcResponse === RegNext(commit.io.pcQuery.valid, false.B), "retirement PC response must take exactly one cycle")
   pcPendingBoundary := commit.io.boundary.valid
   val pendingContext = RegEnable(commit.io.boundary.bits, commit.io.boundary.valid)
   val archNextPc     = RegInit(0.U.asTypeOf(Valid(UInt(params.pcWidth.W))))
@@ -368,8 +292,15 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
   val emptyInterrupt = enqPtr.io.isEmpty && archNextPc.valid && io.csr.interrupt.valid &&
     !recovering && !boundary.io.busy && !pcPendingBoundary && !pcResponse && !io.csr.criticalErrorState
   boundary.io.capture.valid := pcPendingBoundary
-  boundary.io.capture.bits := pendingContext
+  boundary.io.capture.bits.elements.foreach { case (name, data) =>
+    pendingContext.elements.get(name).foreach(data := _)
+  }
   boundary.io.capture.bits.pc := resolvedPc
+  boundary.io.capture.bits.trapValue := Mux(
+    pendingContext.tvalIsPcRelative,
+    resolvedPc + pendingContext.trapValue,
+    pendingContext.trapValue,
+  )
   when(emptyInterrupt) {
     boundary.io.capture          := 0.U.asTypeOf(boundary.io.capture)
     boundary.io.capture.valid    := true.B
@@ -387,7 +318,10 @@ class AnsRob(val params: BundleParams = BundleParams(), val writebackPorts: Int 
       !exceptionGen.io.out.bits.exceptionBits.orR && !exceptionGen.io.out.bits.replayInst)) && !recovering && !boundary.io.hold && !pcPendingBoundary
   io.nonSpecHead.bits := commit.io.deqPtr.toUInt
   exceptionGen.io.redirect := io.redirectIn
-  exceptionGen.io.writeback := liveWb
+  for (i <- liveWb.indices) {
+    exceptionGen.io.writeback(i).valid := liveWb(i).valid
+    exceptionGen.io.writeback(i).bits.fromFull(liveWb(i).bits)
+  }
   exceptionGen.io.retireBase := commit.io.deqPtr.toUInt
   exceptionGen.io.retireCount := commit.io.deqCount
 

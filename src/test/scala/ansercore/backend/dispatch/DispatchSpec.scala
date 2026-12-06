@@ -92,7 +92,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     w.rfWen.poke(false.B)
     w.fpWen.poke(false.B)
     w.pdest.poke(0.U)
-    w.rcDest.poke(0.U)
+    w.rcDest.foreach(_.poke(0.U))
     w.is0Lat.poke(false.B)
     w.loadDependency.foreach(_.poke(0.U))
   }
@@ -327,7 +327,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   }
 
   it should "mark sources busy on allocation, wake them on wakeup and query RegCache tags" in {
-    test(new AnsDispatch(params)) { dut =>
+    test(new AnsDispatch(params.copy(enableRegCache = true))) { dut =>
       resetDispatch(dut)
 
       // 同拍分配旁路：lane0 写 pdest=9，lane1 读 9 应为 waiting。
@@ -363,7 +363,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.wakeUpAll.wakeUpInt(0).valid.poke(true.B)
       dut.io.wakeUpAll.wakeUpInt(0).bits.rfWen.poke(true.B)
       dut.io.wakeUpAll.wakeUpInt(0).bits.pdest.poke(9.U)
-      dut.io.wakeUpAll.wakeUpInt(0).bits.rcDest.poke(5.U)
+      dut.io.wakeUpAll.wakeUpInt(0).bits.rcDest.get.poke(5.U)
       dut.clock.step()
       dut.io.fromRename(0).valid.poke(false.B)
       dut.io.wakeUpAll.wakeUpInt(0).valid.poke(false.B)
@@ -379,14 +379,14 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
         srcType = Seq(SrcType.integer, SrcType.integer, SrcType.none),
       )
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.srcState(0).expect(SourceState.ready.U)
-      dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.useRegCache(0).expect(true.B)
-      dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.regCacheIdx(0).expect(5.U)
-      dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.useRegCache(1).expect(false.B)
+      dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.useRegCache.get(0).expect(true.B)
+      dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.regCacheIdx.get(0).expect(5.U)
+      dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.useRegCache.get(1).expect(false.B)
 
       dut.io.wakeUpAll.wakeUpInt(0).valid.poke(true.B)
       dut.io.wakeUpAll.wakeUpInt(0).bits.rfWen.poke(true.B)
       dut.io.wakeUpAll.wakeUpInt(0).bits.pdest.poke(20.U)
-      dut.io.wakeUpAll.wakeUpInt(0).bits.rcDest.poke(6.U)
+      dut.io.wakeUpAll.wakeUpInt(0).bits.rcDest.get.poke(6.U)
       dut.clock.step()
       dut.io.fromRename(0).valid.poke(false.B)
       dut.io.wakeUpAll.wakeUpInt(0).valid.poke(false.B)
@@ -401,8 +401,8 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
         psrc    = Seq(20, 0, 0),
         srcType = Seq(SrcType.integer, SrcType.immediate, SrcType.none),
       )
-      dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.useRegCache(0).expect(true.B)
-      dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.regCacheIdx(0).expect(6.U)
+      dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.useRegCache.get(0).expect(true.B)
+      dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.regCacheIdx.get(0).expect(6.U)
     }
   }
 
@@ -479,7 +479,6 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
         out.bits.srcLoadDependency(1)(0).expect(0.U)
         dut.io.ldCancel(0).second.poke(true.B)
         out.bits.srcState(0).expect(SourceState.waiting.U)
-        if (!floating) out.bits.useRegCache(0).expect(false.B)
         dut.clock.step(); dut.io.fromRename(0).valid.poke(false.B)
         dut.io.ldCancel(0).second.poke(false.B)
         val wb  = if (floating) dut.io.wbPregsFp(0) else dut.io.wbPregsInt(0)

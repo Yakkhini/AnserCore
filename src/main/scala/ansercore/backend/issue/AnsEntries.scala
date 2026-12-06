@@ -89,7 +89,7 @@ class AnsEntries(
 
   // ---- 发射选择 ----
   val deqSelVec  = Wire(Vec(numEnq + numOthers, Bool()))
-  val deqPortIdx = Wire(Vec(numEnq + numOthers, UInt(log2Ceil(2).W)))
+  val deqPortIdx = Wire(Vec(numEnq + numOthers, UInt(math.max(1, log2Ceil(iq.numDeq)).W)))
   for (e <- 0 until numEnq + numOthers) {
     val hitVec = (0 until iq.numDeq).map(d => io.deqSelOH(d).valid && io.deqSelOH(d).bits(e) && io.deqReady(d))
     deqSelVec(e)  := VecInit(hitVec).asUInt.orR
@@ -102,7 +102,13 @@ class AnsEntries(
 
   val issueCandidates = allEntries.map { entry =>
     val candidate = Wire(new AnsSelectedEntry(params, iq))
-    candidate.entry          := entry.io.entry.bits
+    candidate.robIdx         := entry.io.entry.bits.status.robIdx
+    candidate.fuType         := entry.io.entry.bits.status.fuType
+    candidate.payload        := entry.io.entry.bits.payload
+    candidate.imm             := entry.io.entry.bits.imm
+    candidate.srcType        := VecInit(entry.io.entry.bits.status.srcStatus.map(_.srcType))
+    candidate.psrc           := VecInit(entry.io.entry.bits.status.srcStatus.map(_.psrc))
+    candidate.regCacheIdx.foreach(_ := VecInit(entry.io.entry.bits.status.srcStatus.map(_.regCacheIdx.get)))
     candidate.dataSources    := entry.io.dataSources
     candidate.exuSources     := entry.io.exuSources
     candidate.loadDependency := entry.io.loadDependency

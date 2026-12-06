@@ -11,6 +11,7 @@ import ansercore.backend.decode.AnsDecodeExceptionBits
 import ansercore.backend.dispatch.{AnsDispatchParams, AnsIQWakeUpBundle}
 import ansercore.backend.exu.csr.AnsCsrDecodeState
 import ansercore.backend.issue.AnsIssueParams
+import ansercore.backend.issue.IssueTestUtils.zero
 import ansercore.backend.rename._
 
 class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
@@ -43,9 +44,9 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
   private def clearStatic(inst: StaticInst): Unit = {
     inst.instr.poke(0.U)
-    inst.pc.poke(0.U)
+    inst.fetchFaultSecondHalf.poke(false.B)
+
     inst.exceptionBits.poke(0.U)
-    inst.predictedTaken.poke(false.B)
     inst.isLastInFtqEntry.poke(false.B)
     inst.ftqPtr.value.poke(0.U)
     inst.ftqPtr.flag.poke(false.B)
@@ -56,14 +57,15 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     w.rfWen.poke(false.B)
     w.fpWen.poke(false.B)
     w.pdest.poke(0.U)
-    w.rcDest.poke(0.U)
+    w.rcDest.foreach(_.poke(0.U))
     w.is0Lat.poke(false.B)
   }
 
   private def idle(dut: AnsCtrlBlock): Unit = {
-    dut.io.redirect.valid.poke(false.B)
-    dut.io.redirect.bits.robIdx.poke(0.U)
-    dut.io.redirect.bits.flushItself.poke(false.B)
+    zero(dut.io.robFlush); zero(dut.io.branchRedirects)
+    zero(dut.io.robHead); zero(dut.io.robTail); zero(dut.io.snapshotCapture)
+    dut.io.robPrecisePending.poke(false.B)
+    dut.io.robRecovering.poke(false.B); dut.io.robRestore.poke(false.B)
     dut.io.disableFusion.poke(false.B)
     clearCsr(dut.io.fromCsr)
 
@@ -77,17 +79,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.rabCommits.info(lane).rfWen.poke(false.B)
       dut.io.rabCommits.info(lane).fpWen.poke(false.B)
       dut.io.rabCommits.info(lane).isMove.poke(false.B)
-      dut.io.snpt.flushVec(lane).poke(false.B)
     }
-    dut.io.snpt.snptEnq.poke(false.B)
-    dut.io.snpt.snptDeq.poke(false.B)
-    dut.io.snpt.useSnpt.poke(false.B)
-    dut.io.snpt.snptSelect.poke(0.U)
-    dut.io.lastSnapshot.valid.poke(false.B)
-    dut.io.lastSnapshot.bits.slot.poke(0.U)
-    dut.io.lastSnapshot.bits.robPtr.flag.poke(false.B)
-    dut.io.lastSnapshot.bits.robPtr.value.poke(0.U)
-    dut.io.snptIsFull.poke(false.B)
 
     for (lane <- 0 until params.renameWidth) {
       dut.io.in(lane).valid.poke(false.B)
@@ -103,7 +95,6 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     }
     dut.io.enqRob.canAcceptForDispatch.poke(true.B)
     dut.io.enqRob.isEmpty.poke(true.B)
-    for (lane <- 0 until params.renameWidth) {}
     for (port <- 0 until AnsDispatchParams.nIntWb) {
       dut.io.wbPregsInt(port).valid.poke(false.B)
       dut.io.wbPregsInt(port).bits.poke(0.U)
@@ -140,6 +131,26 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.singleStep.poke(false.B)
   }
 
+  // Simulate ROB's precise request and the registered broadcast, then hold recovery.
+  private def flushFromRob(dut: AnsCtrlBlock): Unit = {
+    dut.io.enqRob.canAcceptForDispatch.poke(false.B)
+    dut.io.robPrecisePending.poke(true.B)
+    dut.io.robFlush.valid.poke(true.B)
+    dut.io.robFlush.bits.flushItself.poke(true.B)
+    dut.io.robFlushAccepted.expect(true.B)
+    dut.io.redirectOut.valid.expect(false.B)
+    dut.clock.step()
+    dut.io.robFlush.valid.poke(false.B)
+    dut.io.robPrecisePending.poke(false.B)
+    dut.io.robRecovering.poke(true.B)
+    dut.io.redirectOut.valid.expect(true.B)
+    dut.io.frontendRedirect.valid.expect(true.B)
+    dut.io.stallReason.redirect.expect(true.B)
+    dut.io.toIssueQueues.foreach(_.valid.expect(false.B))
+    dut.clock.step()
+    dut.io.redirectOut.valid.expect(false.B)
+  }
+
   private def resetBackend(dut: AnsCtrlBlock): Unit = {
     dut.reset.poke(true.B)
     idle(dut)
@@ -152,7 +163,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.in(lane).valid.poke(true.B)
     clearStatic(dut.io.in(lane).bits)
     dut.io.in(lane).bits.instr.poke(instr.U)
-    dut.io.in(lane).bits.pc.poke(pc.U)
+
     dut.io.in(lane).bits.ftqPtr.value.poke(((pc >> 4) & 63).U)
     dut.io.in(lane).bits.ftqPtr.flag.poke((((pc >> 10) & 1) != 0).B)
     dut.io.in(lane).bits.ftqOffset.poke(((pc & 15) / 2).U)
@@ -171,7 +182,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
       dut.io.debug.renameInValid(0).expect(true.B)
       dut.io.debug.renameIn(0).instr.expect(addi.U)
-      dut.io.debug.renameIn(0).pc.expect(0x2000.U)
+      dut.io.debug.renameIn(0).ftqOffset.expect(0.U)
       dut.io.debug.renameIn(0).fuOpType.expect(ALUOpType.add)
 
       dut.clock.step()
@@ -223,11 +234,12 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     }
   }
 
-  it should "fuse a safe same-block pair and expose fusion metadata" in {
+  it should "fuse a same-block pair and retain the last instruction's FTQ metadata" in {
     test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       drive(dut, 0, iType(1, 6, 1, 5, 0x13)) // slli x5, x6, 1
       drive(dut, 1, rType(0, 7, 5, 0, 5, 0x33), pc = 0x1004) // add x5, x5, x7
+      dut.io.in(1).bits.isLastInFtqEntry.poke(true.B)
       dut.clock.step()
       dut.io.in.foreach(_.valid.poke(false.B))
 
@@ -238,6 +250,9 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.debug.renameIn(0).logicalSrc(1).expect(7.U)
       dut.io.debug.renameIn(0).srcType(1).expect(SrcType.integer.U)
       dut.io.debug.fusionInfo(0).rs2FromRs2.expect(true.B)
+      dut.io.debug.renameIn(0).lastIsRvc.expect(false.B)
+      dut.io.debug.renameIn(0).isLastInFtqEntry.expect(true.B)
+      dut.io.debug.renameIn(0).commitFtqOffset.expect(2.U)
     }
   }
 
@@ -255,12 +270,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.debug.renameIn(0).fuOpType.expect(ALUOpType.slli)
       dut.io.debug.fusionInfo(0).rs2FromRs2.expect(false.B)
 
-      dut.io.redirect.valid.poke(true.B)
-      dut.io.redirect.bits.robIdx.poke(0.U)
-      dut.io.redirect.bits.flushItself.poke(true.B)
-      dut.io.stallReason.redirect.expect(true.B)
-      dut.clock.step()
-      dut.io.redirect.valid.poke(false.B)
+      flushFromRob(dut)
 
       dut.io.debug.t1Valid.foreach(_.expect(false.B))
       dut.io.debug.renameInValid.foreach(_.expect(false.B))
@@ -282,10 +292,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.debug.fpRat(0)(0).hold.expect(true.B)
       dut.io.debug.intRat(0)(0).addr.expect(4.U)
 
-      dut.io.redirect.valid.poke(true.B)
-      dut.io.redirect.bits.flushItself.poke(true.B)
-      dut.clock.step()
-      dut.io.redirect.valid.poke(false.B)
+      flushFromRob(dut)
       dut.io.debug.intRat(0)(0).hold.expect(false.B)
     }
   }

@@ -31,9 +31,9 @@ private class RobRecoveryHarness(val p: BundleParams = BundleParams()) extends M
     val commits    = Output(new AnsRobCommitIO(p, c))
     val selection  = Output(Valid(new AnsSnapshotPoint(p, c)))
   })
-  val rename    = Module(new AnsRename(p, phasedRecovery = true))
+  val rename    = Module(new AnsRename(p))
   val pipe      = Module(new AnsRenamePipeDispatch(p))
-  val rob       = Module(new AnsRob(p, 4))
+  val rob       = Module(new AnsRobTestHarness(p, 4))
   val snapshots = Module(new AnsRobSnapshot(p, c))
   rename.io.in                  <> io.in
   rename.io.fusionInfo          := 0.U.asTypeOf(rename.io.fusionInfo)
@@ -56,7 +56,7 @@ private class RobRecoveryHarness(val p: BundleParams = BundleParams()) extends M
   rob.io.walkApplied            := rename.io.walkApplied
   rob.io.redirectIn             := io.redirect
   rob.io.writeback.zip(io.writeback).foreach { case (d, s) => d := s }
-  rob.io.pcRead.foreach { r => r.valid := false.B; r.ftqPtr := 0.U.asTypeOf(r.ftqPtr); r.ftqOffset := 0.U }
+  rob.io.pcResponse             := 0.U.asTypeOf(rob.io.pcResponse)
   rob.io.lsq.mmioBusy           := false.B
   rob.io.csr.interrupt          := 0.U.asTypeOf(rob.io.csr.interrupt)
   rob.io.csr.trap.ready         := true.B
@@ -72,17 +72,12 @@ private class RobRecoveryHarness(val p: BundleParams = BundleParams()) extends M
   pipe.io.outAllFire            := pipe.io.out.map(p => !p.valid || p.ready).reduce(_ && _)
   for (lane <- 0 until 4) {
     val out = pipe.io.out(lane)
-    rob.io.enq.needAlloc(lane)             := out.valid
-    out.ready                              := io.dispatch && rob.io.enq.canAcceptForDispatch
-    rob.io.enq.req(lane).valid             := out.fire
+    rob.io.enq.needAlloc(lane) := out.valid
+    out.ready                  := io.dispatch && rob.io.enq.canAcceptForDispatch
+    rob.io.enq.req(lane).valid := out.fire
     rob.io.enq.req(lane).bits.fromDyn(out.bits)
-    rob.io.enq.probe(lane).valid           := out.valid
-    rob.io.enq.probe(lane).bits.ftqPtr     := out.bits.ftqPtr
-    rob.io.enq.probe(lane).bits.base       := out.bits.pc - (out.bits.ftqOffset << 1)
-    rob.io.enq.probe(lane).bits.needTarget := FuType.isControlFlow(out.bits.fuType)
-    rob.io.enq.probe(lane).bits.first      := out.bits.robUopIdx === 0.U
-    io.renamed(lane).valid                 := rename.io.out(lane).fire
-    io.renamed(lane).bits                  := rename.io.out(lane).bits
+    io.renamed(lane).valid     := rename.io.out(lane).fire
+    io.renamed(lane).bits      := rename.io.out(lane).bits
   }
   io.arch                       := rename.io.debugIntRat
   io.spec                       := rename.io.debugIntSpec
@@ -119,7 +114,6 @@ class AnsRobRecoverySpec extends AnyFlatSpec with ChiselScalatestTester with Mat
                 p.bits.canRobCompress.poke(compress.B)
                 p.bits.retireCount.poke(1.U)
                 p.bits.ftqOffset.poke((lane * 2).U); p.bits.commitFtqOffset.poke((lane * 2).U);
-                p.bits.pc.poke((0x1000 + lane * 4).U); p.bits.nextPc.poke((0x1004 + lane * 4).U)
               }
             }
             var waited = 0

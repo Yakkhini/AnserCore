@@ -161,21 +161,14 @@ final case class AnsExuParams(
   def readIntRf: Boolean = intRdPorts.exists(_ >= 0)
   def readFpRf: Boolean  = fpRdPorts.exists(_ >= 0)
 
-  /** IssueQueueIssueBundle 只需要端口形状与 exuIdx。 */
-  def bundleParams: ExecutionUnitParams =
-    ExecutionUnitParams(
-      exuIdx         = exuIdx,
-      numRegSrc      = numRegSrc,
-      wbPathNum      = 1,
-      writesInteger  = writesInt,
-      writesFloating = writesFp,
-      hasBranch      = fuTypes.exists(t => t == FuType.jmp || t == FuType.brh),
-      hasLoad        = isLoad,
-      hasStore       = isStore,
-      hasRedirect    = hasRedirect,
-      intLatency     = math.max(1, fuLatencyMap.values.foldLeft(0)(_ max _)),
-      fpLatency      = math.max(1, fuLatencyMap.values.foldLeft(0)(_ max _)),
-    )
+  def issueTransportShape: IssueTransportShape = IssueTransportShape(
+    raw    = fuTypes.exists(f => f == FuType.csr || f == FuType.fence),
+    alu    = fuTypes.contains(FuType.alu),
+    branch = fuTypes.exists(f => f == FuType.brh || f == FuType.jmp),
+    fp     = schdType == AnsFpScheduler,
+    atomic = fuTypes.contains(FuType.mou) && !memRole.contains(AnsStoreData),
+    mem    = schdType == AnsMemScheduler,
+  )
 
   /** 该 EXU 的写回域/端口（用于 DataPath 和 WbFuBusyTable）。
     *
@@ -280,11 +273,9 @@ final case class AnsIssueQueueParams(
 
   def fpRdPorts: Seq[Int] = exus.flatMap(_.fpRdPorts).filter(_ >= 0).distinct.sorted
 
-  /** IssueQueueIssueBundle 的维度参数。addrOH 统一用最大条目数，便于展平连接。 */
+  /** Queue dimensions retained for wakeup topology; selected-entry addresses stay inside the IQ. */
   def issueBundleParams: IssueQueueParams =
     IssueQueueParams(numEntries = AnsIssueParams.maxEntries, wakeupSourceExuIdx = wakeupSourceExuIdx)
-
-  def needsReadRegCache: Boolean = !isFp
 
   /** 每个 IQ 都观察全部整数/浮点写回口，靠 srcType 过滤域。 */
   def wbWakeUpCount: Int = AnsIssueParams.nIntWb + AnsIssueParams.nFpWb
@@ -580,6 +571,13 @@ object AnsIssueParams {
   }
 
   val allExus: Seq[AnsExuParams] = intExus ++ fpExus ++ memExus
+
+  /** Busy-table slots need one bit per supported fixed writeback latency. */
+  val wbBusyTableWidth: Int = {
+    val latencies = allExus.flatMap(exu => exu.intWbLatencyMap.values ++ exu.fpWbLatencyMap.values)
+    require(latencies.nonEmpty, "at least one fixed writeback latency is required")
+    math.max(2, latencies.max + 1)
+  }
 
   require(allExus.map(_.exuIdx).distinct.size == allExus.size, "ExeUnit indices must be unique")
   require(allExus.map(_.exuIdx) == allExus.indices, "ExeUnit indices must be contiguous and in port order")

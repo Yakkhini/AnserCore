@@ -37,7 +37,7 @@ class AnsMemFeedbackHarness extends Module {
   q.io.data1Resp(0).valid     := RegNext(q.io.deq(0).fire, false.B)
   q.io.data1Resp(0).bits.resp := IssueRespType.uncertain.U
   io.issued.valid             := q.io.deq(0).valid
-  io.issued.bits              := q.io.deq(0).bits.common
+  io.issued.bits              := q.io.deq(0).bits.full
   io.count                    := q.io.status.validCnt
 }
 
@@ -91,7 +91,7 @@ class AnsMemFeedbackSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
       var retries                                                                   = 0
       for (_ <- 0 until 10) {
         if (d.io.issued.valid.peek().litToBoolean) {
-          d.io.issued.bits.robIdx.expect(2.U); d.io.issued.bits.isFirstIssue.expect(false.B); retries += 1
+          d.io.issued.bits.robIdx.expect(2.U); retries += 1
         }
         d.clock.step()
       }

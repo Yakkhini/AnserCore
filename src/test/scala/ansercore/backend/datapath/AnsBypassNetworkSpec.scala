@@ -12,7 +12,8 @@ class AnsBypassNetworkSpec extends AnyFlatSpec with ChiselScalatestTester with M
   behavior of "AnsBypassNetwork"
 
   it should "select every data source and align bypass valid with its data" in {
-    test(new AnsBypassNetwork()) { dut =>
+    test(new AnsBypassNetwork(BundleParams(enableRegCache = true))) { dut =>
+      dut.io.frm.poke(0.U); dut.io.uncertainToExu.foreach(_.ready.poke(true.B))
       dut.reset.poke(true.B)
       dut.clock.step()
       dut.reset.poke(false.B)
@@ -27,7 +28,7 @@ class AnsBypassNetworkSpec extends AnyFlatSpec with ChiselScalatestTester with M
       in.bits.imm.poke(5.U)
       in.bits.immType.poke(ImmType.z.U)
       in.bits.exuSources(0).poke(2.U) // 生产者 exuIdx = 1
-      dut.io.rcData(0)(0).poke(22.U)
+      dut.io.rcData.get(0)(0).poke(22.U)
 
       dut.io.fromExu.foreach { exu =>
         exu.valid.poke(false.B)
@@ -38,43 +39,44 @@ class AnsBypassNetworkSpec extends AnyFlatSpec with ChiselScalatestTester with M
       in.ready.expect(true.B)
 
       in.bits.dataSources(0).poke(DataSource.registerFile.U)
-      out.bits.src(0).expect(11.U)
+      out.bits.src.get(0).expect(11.U)
 
       in.bits.dataSources(0).poke(DataSource.regCache.U)
-      out.bits.src(0).expect(22.U)
+      out.bits.src.get(0).expect(22.U)
 
       in.bits.dataSources(0).poke(DataSource.immediate.U)
-      out.bits.src(0).expect(5.U)
+      out.bits.src.get(0).expect(5.U)
 
       in.bits.dataSources(0).poke(DataSource.zero.U)
-      out.bits.src(0).expect(0.U)
+      out.bits.src.get(0).expect(0.U)
 
       // forward：同拍读取生产者组合输出。
       dut.io.fromExu(1).valid.poke(true.B)
       dut.io.fromExu(1).bits.poke(33.U)
       in.bits.dataSources(0).poke(DataSource.forward.U)
-      out.bits.src(0).expect(33.U)
+      out.bits.src.get(0).expect(33.U)
 
       // bypass：把 33 打进一拍寄存器。
       in.bits.dataSources(0).poke(DataSource.registerFile.U)
       dut.clock.step()
       dut.io.fromExu(1).valid.poke(false.B)
       in.bits.dataSources(0).poke(DataSource.bypass.U)
-      out.bits.src(0).expect(33.U)
+      out.bits.src.get(0).expect(33.U)
     }
   }
   it should "lower AUIPC into ordinary ALU operands on every ALU lane" in {
     test(new AnsBypassNetwork()) { d =>
+      d.io.frm.poke(0.U); d.io.uncertainToExu.foreach(_.ready.poke(true.B))
       d.io.fromDataPath.foreach { x => x.valid.poke(false.B); zero(x.bits) }
-      d.io.toExu.foreach(_.ready.poke(true.B)); zero(d.io.fromExu); zero(d.io.rcData)
+      d.io.toExu.foreach(_.ready.poke(true.B)); zero(d.io.fromExu)
       for (lane <- Seq(0, 2, 4)) {
         val in = d.io.fromDataPath(lane)
         in.valid.poke(true.B); in.bits.fuType.poke(FuType.alu.U)
         in.bits.instr.poke(0x17.U); in.bits.pc.poke(0x12345678.U)
         in.bits.imm.poke(0xfffff.U); in.bits.immType.poke(ImmType.u.U)
         in.bits.dataSources.foreach(_.poke(DataSource.zero.U))
-        d.io.toExu(lane).bits.src(0).expect(0x12345678.U)
-        d.io.toExu(lane).bits.src(1).expect(BigInt("fffffffffffff000", 16).U)
+        d.io.toExu(lane).bits.src.get(0).expect(0x12345678.U)
+        d.io.toExu(lane).bits.src.get(1).expect(BigInt("fffffffffffff000", 16).U)
       }
     }
   }

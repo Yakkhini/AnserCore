@@ -99,8 +99,13 @@ class AnsExuBlockStub(val params: BundleParams = BundleParams(), val externalCon
       out.resolvedNextPc.valid := true.B
       out.resolvedNextPc.bits  := actual
       out.data(0)              := sequential
-      out.redirect.valid       := !uop.predictValid || actual =/= uop.predictTarget
-      out.redirect.bits.target := actual
+      val accessFault = ansercore.utils.AnsAddress.bareFault(actual)
+      out.redirect.valid                  := !uop.predictValid || (jump || taken) =/= uop.predictTaken ||
+        actual =/= uop.predictTarget || accessFault
+      out.redirect.bits.taken             := jump || taken
+      // The current CSR implements Bare only; Sv39/Sv48 checks are connected when satp is implemented.
+      out.redirect.bits.targetAccessFault := accessFault
+      out.redirect.bits.target            := actual
     }
     out
   }

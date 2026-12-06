@@ -74,33 +74,36 @@ class AnsDataPathToIqIO(val params: BundleParams = BundleParams()) extends Bundl
   val data1Resp   = Vec(AnsIssueParams.nExu, Valid(new IssueEntryResponse(params)))
   val data0Cancel = Vec(AnsIssueParams.nExu, Bool())
 
-  val rcDest = Vec(AnsIssueParams.nExu, UInt(params.regCacheIndexWidth.W))
+  val rcDest = Option.when(params.enableRegCache)(Vec(AnsIssueParams.nExu, UInt(params.regCacheIndexWidth.W)))
 }
 
 class AnsDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
   val ldCancel = Input(Vec(params.loadPipelineWidth, new LoadCancel))
   val flush    = Flipped(Valid(new AnsRenameRedirect(params)))
 
-  val fromIQ = Vec(
-    AnsIssueParams.nExu,
-    Flipped(
-      Decoupled(
-        new IssueQueueIssueBundle(
-          IssueQueueParams(AnsIssueParams.maxEntries, Seq.empty),
-          ExecutionUnitParams(numRegSrc = params.numSrc),
-          params,
+  val fromIQ = MixedVec(
+    AnsIssueParams.allExus.map(e =>
+      Flipped(
+        Decoupled(
+          new IssueQueueIssueBundle(
+            IssueQueueParams(AnsIssueParams.maxEntries, Seq.empty),
+            ExecutionUnitParams(numRegSrc = params.numSrc),
+            params,
+            e.issueTransportShape,
+          )
         )
       )
-    ),
+    )
   )
 
   val intWriteBack = Vec(AnsIssueParams.nIntWb, Flipped(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
   val fpWriteBack  = Vec(AnsIssueParams.nFpWb, Flipped(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
 
-  val wbBusyTableWrite = Vec(AnsIssueParams.nExu, Input(new WbFuBusyTableWriteBundle(ExecutionUnitParams(), params)))
-  val wbBusyTableRead  = Vec(AnsIssueParams.nExu, Output(new WbFuBusyTableReadBundle(ExecutionUnitParams(), params)))
+  val wbBusyTableWrite = Vec(AnsIssueParams.nExu, Input(new WbFuBusyTableWriteBundle(AnsIssueParams.wbBusyTableWidth)))
+  val wbBusyTableRead  = Vec(AnsIssueParams.nExu, Output(new WbFuBusyTableReadBundle(AnsIssueParams.wbBusyTableWidth)))
 
-  val pcRead = Flipped(Vec(4, new AnsPcTargetReadPort(params)))
+  val pcRead    = Flipped(Vec(3, new AnsPcTargetReadPort(params)))
+  val bjuPcRead = Flipped(new AnsBjuPcReadPort(params))
 
   val toIq = new AnsDataPathToIqIO(params)
 
@@ -111,10 +114,8 @@ class AnsDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
   val toBypassNetwork =
     Vec(AnsIssueParams.nExu, Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc))))
 
-  /** RegCache 读数据：按 exu×src 展平，供 BypassNetwork 选择。 */
-  val rcData = Output(Vec(AnsIssueParams.nExu, Vec(params.numSrc, UInt(params.xlen.W))))
-
-  val rcReplaceIdx = Output(Vec(AnsIssueParams.nExu, UInt(params.regCacheIndexWidth.W)))
+  /** RegCache 读数据：仅在 enableRegCache 配置下生成。 */
+  val rcData = Option.when(params.enableRegCache)(Output(Vec(AnsIssueParams.nExu, Vec(params.numSrc, UInt(params.xlen.W)))))
 
   val perf = Output(new AnsDataPathPerf(params))
 }

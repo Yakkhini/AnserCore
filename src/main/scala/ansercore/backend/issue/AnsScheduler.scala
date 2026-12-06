@@ -52,21 +52,7 @@ abstract class AnsSchedulerBase[I <: AnsSchedulerIO](
   }
 
   // ---- 写回唤醒 ----
-  val wbWakeups = Wire(Vec(AnsIssueParams.nIntWb + AnsIssueParams.nFpWb, Valid(new AnsWbWakeUp(params))))
-  for (k <- 0 until AnsIssueParams.nIntWb) {
-    val wb = io.intWriteBack(k)
-    wbWakeups(k).valid       := wb.wen
-    wbWakeups(k).bits.intWen := true.B
-    wbWakeups(k).bits.fpWen  := false.B
-    wbWakeups(k).bits.pdest  := wb.addr
-  }
-  for (k <- 0 until AnsIssueParams.nFpWb) {
-    val wb = io.fpWriteBack(k)
-    wbWakeups(AnsIssueParams.nIntWb + k).valid       := wb.wen
-    wbWakeups(AnsIssueParams.nIntWb + k).bits.intWen := false.B
-    wbWakeups(AnsIssueParams.nIntWb + k).bits.fpWen  := true.B
-    wbWakeups(AnsIssueParams.nIntWb + k).bits.pdest  := wb.addr
-  }
+  val wbWakeups = io.writeBackWakeup
 
   // ---- 逐 IQ 连接 ----
   private val deqPortOffsets = schd.iqs.scanLeft(0)(_ + _.numDeq)
@@ -95,7 +81,7 @@ abstract class AnsSchedulerBase[I <: AnsSchedulerIO](
 
       io.wakeupOut(exu.exuIdx).valid       := iq.io.wakeupToIQ(d).valid
       io.wakeupOut(exu.exuIdx).bits        := iq.io.wakeupToIQ(d).bits
-      io.wakeupOut(exu.exuIdx).bits.rcDest := io.fromDataPath.rcDest(exu.exuIdx)
+      io.wakeupOut(exu.exuIdx).bits.rcDest.foreach(_ := io.fromDataPath.rcDest.get(exu.exuIdx))
 
       io.IQValidNumVec(exu.exuIdx) := iq.io.validCntDeqVec(d)
     }
@@ -213,8 +199,8 @@ final class AnsSchedulerMem(
     out.srcType(dstSlot)           := uop.srcType(srcSlot)
     out.srcState(dstSlot)          := uop.srcState(srcSlot)
     out.srcLoadDependency(dstSlot) := uop.srcLoadDependency(srcSlot)
-    out.useRegCache(dstSlot)       := uop.useRegCache(srcSlot)
-    out.regCacheIdx(dstSlot)       := uop.regCacheIdx(srcSlot)
+    out.useRegCache.foreach(_(dstSlot) := uop.useRegCache.get(srcSlot))
+    out.regCacheIdx.foreach(_(dstSlot) := uop.regCacheIdx.get(srcSlot))
     for (s <- neutralize if s != dstSlot) {
       out.srcType(s)  := SrcType.none.U
       out.srcState(s) := SourceState.ready.U

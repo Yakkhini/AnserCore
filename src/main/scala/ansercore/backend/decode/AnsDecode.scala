@@ -1325,31 +1325,27 @@ class AnsDecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   decoded := 0.U.asTypeOf(new DecodedInst(params))
 
   // 身份信息即使非法也要透传。
-  decoded.instr             := ctrlFlow.instr
-  decoded.fetchFaultAddress := ctrlFlow.fetchFaultAddress
-  decoded.pc                := ctrlFlow.pc
-  decoded.nextPc            := ctrlFlow.pc + Mux(isCompressed, 2.U, 4.U)
-  decoded.retireCount       := 1.U
-  decoded.commitFtqOffset   := ctrlFlow.ftqOffset
-  decoded.predictedTaken    := ctrlFlow.predictedTaken
-  decoded.ftqPtr            := ctrlFlow.ftqPtr
-  decoded.ftqOffset         := ctrlFlow.ftqOffset
-  decoded.isLastInFtqEntry  := ctrlFlow.isLastInFtqEntry
+  decoded.instr                := ctrlFlow.instr
+  decoded.fetchFaultSecondHalf := ctrlFlow.fetchFaultSecondHalf
+  decoded.lastIsRvc            := isCompressed
+  decoded.retireCount          := 1.U
+  decoded.commitFtqOffset      := ctrlFlow.ftqOffset
+  decoded.ftqPtr               := ctrlFlow.ftqPtr
+  decoded.ftqOffset            := ctrlFlow.ftqOffset
+  decoded.isLastInFtqEntry     := ctrlFlow.isLastInFtqEntry
 
-  decoded.fuType            := fuType
-  decoded.fuOpType          := fuOpType
+  decoded.fuType          := fuType
+  decoded.fuOpType        := fuOpType
   // x0 is architecturally immutable. Suppress the rename/writeback request for
   // alu instructions targeting x0 (including Zimop's defined write-zero result).
-  decoded.intWen            := intWen && (instruction(11, 7) =/= 0.U)
-  decoded.fpWen             := fpWen
-  decoded.waitForward       := waitForward
-  decoded.blockBackward     := blockBackward
-  decoded.commitSelfFlush   := commitSelfFlush
-  decoded.canRobCompress    := canRobCompress
-  decoded.needsRoundingMode := needsRoundingMode
-  decoded.rm                := instruction(14, 12)
-  decoded.immType           := immType
-  decoded.imm               := imm
+  decoded.intWen          := intWen && (instruction(11, 7) =/= 0.U)
+  decoded.fpWen           := fpWen
+  decoded.waitForward     := waitForward
+  decoded.blockBackward   := blockBackward
+  decoded.commitSelfFlush := commitSelfFlush
+  decoded.canRobCompress  := canRobCompress
+  decoded.immType         := immType
+  decoded.imm             := imm
 
   // commitType 由 fuType 派生（不占表列）。
   decoded.commitType := MuxCase(

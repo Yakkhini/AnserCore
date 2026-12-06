@@ -8,42 +8,46 @@ import ansercore.backend.rename.AnsRenameRedirect
 class AnsRobBankIO(val params: BundleParams, val config: AnsRobParams) extends Bundle {
   val head             = Input(new AnsRobPtr(config))
   val occupancy        = Input(UInt(config.occupancyWidth.W))
-  val release          = Output(Vec(config.bankEntries, Valid(new ansercore.backend.Bundles.FtqPtr(params))))
   val readRowOH        = Input(UInt(config.bankEntries.W))
   val readData         = Output(new AnsRobEntryView(params))
   val nextReadData     = Output(new AnsRobEntryView(params))
+  val commitData       = Output(new AnsRobCommitEntry(params))
+  val nextCommitData   = Output(new AnsRobCommitEntry(params))
   val writeAddr        = Input(UInt(config.rowAddrWidth.W))
   val writeData        = Input(Valid(new AnsRobEntry(params)))
   val updateData       = Output(new AnsRobEntryView(params))
   val clear            = Input(Vec(config.bankEntries, Bool()))
-  val writeback        = Input(
-    MixedVec(
-      (if (config.writebackPorts == 14) AnsRobWbShape.backend else Seq.fill(config.writebackPorts)(AnsRobWbShape()))
-        .map(s => Valid(new AnsRobWriteback(params, s)))
-    )
-  )
+  val writeback        = Input(config.wbTopology.preparedPorts(params))
   val redirect         = Input(Valid(new AnsRenameRedirect(params)))
   val hasBlockBackward = Output(Bool())
 }
 
 /** Two parallel row reads. Selected-row bypass and array writes share the same merge function. */
 class AnsRobBank(val params: BundleParams, val config: AnsRobParams, val bankIndex: Int = 0) extends Module {
-  val io                                                                  = IO(new AnsRobBankIO(params, config))
-  val entries                                                             = RegInit(VecInit(Seq.fill(config.bankEntries)(0.U.asTypeOf(new AnsRobEntry(params)))))
-  def identity(entry: AnsRobEntry, row: UInt): AnsRobPtr                  = {
+  val io                                                                          = IO(new AnsRobBankIO(params, config))
+  val entries                                                                     = RegInit(VecInit(Seq.fill(config.bankEntries)(0.U.asTypeOf(new AnsRobEntry(params)))))
+  def identity(entry: AnsRobEntry, row: UInt): AnsRobPtr                          = {
     val slot = Cat(row, bankIndex.U(config.bankAddrWidth.W))
     AnsRobPtr(entry.allocFlag, slot, config)
   }
-  def complete(base: AnsRobEntry, row: UInt, check: Boolean): AnsRobEntry = {
+  private val wbPointers                                                          = io.writeback.map(w => AnsRobPtr.fromUInt(w.bits.robIdx, config))
+  private val wbBankHits                                                          = io.writeback.zip(wbPointers).map { case (w, p) => w.valid && p.bank === bankIndex.U }
+  def complete(base: AnsRobEntry, row: UInt, check: Boolean): (AnsRobEntry, UInt) = {
     val killed    = io.redirect.valid && AnsRobPtr
       .fromUInt(identity(base, row).toUInt, config)
       .needFlush(AnsRobPtr.fromUInt(io.redirect.bits.robIdx, config), io.redirect.bits.flushItself)
     // A final fault seals the operation; residual cancellable work is discarded by redirect.
     val hits      =
-      io.writeback.map(wb =>
-        wb.valid && base.valid && wb.bits.robIdx === identity(base, row).toUInt && !killed && !base.faultFinal
+      io.writeback.indices.map(i =>
+        wbBankHits(i) && wbPointers(i).row === row && wbPointers(i).flag === base.allocFlag &&
+          base.valid && !killed && !base.faultFinal
       )
-    val done      = PopCount(hits)
+    val done      = io.writeback
+      .zip(hits)
+      .map { case (w, h) =>
+        Mux(h, w.bits.completedCount, 0.U(params.uop.wbCountWidth.W))
+      }
+      .reduce(_ | _)
     val remaining = base.pendingWB -& done
     val result    = WireInit(base)
     result.valid      := base.valid && !killed
@@ -103,37 +107,40 @@ class AnsRobBank(val params: BundleParams, val config: AnsRobParams, val bankInd
         }
       }
     }
-    result
+    (result, done)
   }
   for (row <- 0 until config.bankEntries) {
-    val ptr    = identity(entries(row), row.U(config.rowAddrWidth.W))
+    val ptr      = identity(entries(row), row.U(config.rowAddrWidth.W))
     when(entries(row).valid) {
       val rank = (ptr.toUInt - io.head.toUInt)(config.ptrWidth - 1, 0)
       assert(rank < io.occupancy, "valid ROB row outside the contiguous live interval")
     }
-    val killed = io.redirect.valid && ptr.needFlush(
-      AnsRobPtr.fromUInt(io.redirect.bits.robIdx, config),
-      io.redirect.bits.flushItself,
-    )
-    io.release(row).valid := entries(row).valid && (io.clear(row) || killed)
-    io.release(row).bits  := entries(row).ftqPtr
     val allocate = io.writeData.valid && io.writeAddr === row.U
-    val next     = complete(Mux(allocate, io.writeData.bits, entries(row)), row.U(config.rowAddrWidth.W), true)
+    val next     = complete(Mux(allocate, io.writeData.bits, entries(row)), row.U(config.rowAddrWidth.W), true)._1
     when(io.clear(row) && !allocate)(next.valid := false.B)
     entries(row) := next
   }
   assert(PopCount(io.readRowOH) === 1.U, "ROB row read address must be one-hot")
-  val readRow                                                             = OHToUInt(io.readRowOH)
-  val nextRow                                                             = (readRow + 1.U)(config.rowAddrWidth - 1, 0)
-  val rawThis                                                             = Mux1H(io.readRowOH, entries)
-  val rawNext                                                             = Mux1H(io.readRowOH, entries.drop(1) :+ entries.head)
-  def refresh(raw: AnsRobEntry, row: UInt): AnsRobEntry                   = {
-    val admitted = Mux(io.writeData.valid && io.writeAddr === row, io.writeData.bits, raw)
+  val readRow                                                                     = OHToUInt(io.readRowOH)
+  val nextRow                                                                     = (readRow + 1.U)(config.rowAddrWidth - 1, 0)
+  val rawThis                                                                     = Mux1H(io.readRowOH, entries)
+  val rawNext                                                                     = Mux1H(io.readRowOH, entries.drop(1) :+ entries.head)
+  def refresh(raw: AnsRobEntry, row: UInt): (AnsRobEntry, AnsRobCommitEntry)      = {
+    val admitted        = Mux(io.writeData.valid && io.writeAddr === row, io.writeData.bits, raw)
     // The consumed mask hides retired slots. Clear is deliberately absent from the read path.
-    complete(admitted, row, false)
+    val (updated, done) = complete(admitted, row, false)
+    val commit          = Wire(new AnsRobCommitEntry(params))
+    commit.fromStored(updated)
+    // The cache only needs zero-after-completion, not the subtractor result.
+    val doneAfterWB     = admitted.pendingWB === done
+    commit.normalReady   := admitted.allEnqueued && doneAfterWB
+    commit.readyForFault := admitted.allEnqueued && (updated.faultFinal || doneAfterWB)
+    (updated, commit)
   }
-  val thisData                                                            = refresh(rawThis, readRow)
-  val nextData                                                            = refresh(rawNext, nextRow)
+  val (thisData, thisCommit)                                                      = refresh(rawThis, readRow)
+  val (nextData, nextCommit)                                                      = refresh(rawNext, nextRow)
+  io.commitData       := thisCommit
+  io.nextCommitData   := nextCommit
   io.readData.fromStored(thisData, identity(thisData, readRow).toUInt)
   io.nextReadData.fromStored(nextData, identity(nextData, nextRow).toUInt)
   io.updateData.fromStored(entries(io.writeAddr), identity(entries(io.writeAddr), io.writeAddr).toUInt)

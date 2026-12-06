@@ -4,6 +4,12 @@ import chisel3._
 import chisel3.util._
 import ansercore.backend.Bundles._
 
+class AnsBranchPrediction(val params: BundleParams) extends Bundle {
+  val valid  = Bool()
+  val taken  = Bool()
+  val target = UInt(params.pcWidth.W)
+}
+
 /** Consumer shapes are static: no unused field is present in a held request. */
 object AnsExecKind {
   val alu   = "alu"; val mul   = "mul"; val bju       = "bju"
@@ -26,6 +32,7 @@ class AnsExecRequest(val params: BundleParams, val kind: String) extends Bundle 
   val wen                    = Option.when(!Set(control, fence, std)(kind))(Bool())
   val fpWen                  = Option.when(Set(fp, fp2, load, sta)(kind))(Bool())
   val localFu                = Option.when(Set(mul, bju, fp, fp2)(kind))(UInt((if (kind == fp) 2 else 1).W))
+  val prediction             = Option.when(kind == bju)(new AnsBranchPrediction(params))
   val pc                     = Option.when(kind == bju)(UInt(params.pcWidth.W))
   val imm                    = Option.when(kind == bju)(UInt(ImmPacking.width.W))
   val isRvc                  = Option.when(kind == bju)(Bool())
@@ -67,11 +74,12 @@ class AnsExecRequest(val params: BundleParams, val kind: String) extends Bundle 
       case "fp2" => (in.fuType === FuType.fmac.U).asUInt
       case _     => Mux(in.fuType === FuType.fmac.U, 1.U, Mux(in.fuType === FuType.fcvt.U, 2.U, 0.U))
     }))
+    prediction.foreach { p => p.valid := in.predictValid; p.taken := in.predictTaken; p.target := in.predictTarget }
     pc.foreach(_ := in.pc); imm.foreach(_ := in.imm)
     isRvc.foreach(_ := in.nextPcOffset === 2.U)
     ftqPtr.foreach(_ := in.ftqPtr); ftqOffset.foreach(_ := in.ftqOffset)
     rm.foreach(_ := Mux(in.instr(14, 12) === 7.U, frm, in.instr(14, 12)))
-    fli.foreach(_ := in.instr(19, 15)); raw.foreach(_ := in.instr)
+    fli.foreach(_ := in.imm(4, 0)); raw.foreach(_ := in.instr)
     rs1.foreach(_ := in.src(0)); displacement.foreach(_ := in.imm(11, 0))
     storeData.foreach(_ := in.src(0))
     lqIdx.foreach(_ := in.lqIdx); sqIdx.foreach(_ := in.sqIdx)
@@ -109,6 +117,7 @@ class AnsExecRequest(val params: BundleParams, val kind: String) extends Bundle 
       case "sta"     => Mux(atomic.get, FuType.mou.U, FuType.stu.U)
       case _         => FuType.stu.U
     })
+    prediction.foreach { p => out.predictValid := p.valid; out.predictTaken := p.taken; out.predictTarget := p.target }
     out.pc           := pc.getOrElse(0.U); out.imm                                := imm.getOrElse(displacement.getOrElse(0.U))
     out.nextPcOffset := Mux(isRvc.getOrElse(false.B), 2.U, 4.U)
     out.ftqPtr       := ftqPtr.getOrElse(0.U.asTypeOf(out.ftqPtr)); out.ftqOffset := ftqOffset.getOrElse(0.U)
@@ -120,7 +129,7 @@ class AnsExecRequest(val params: BundleParams, val kind: String) extends Bundle 
     out.lqIdx        := lqIdx.getOrElse(0.U); out.sqIdx                           := sqIdx.getOrElse(0.U)
     dependency.foreach(out.loadDependency := _)
     rm.foreach(r => out.instr := r << 12)
-    fli.foreach(f => out.instr := (rm.get << 12) | (f << 15))
+    fli.foreach { f => out.instr := (rm.get << 12) | (f << 15); out.imm := f }
     controlBody.foreach { b =>
       val fenceSelected = controlIsFence.getOrElse(true.B)
       out.src(0) := Mux(fenceSelected, fenceRs1, b(csrBodyWidth - 1, 33 + params.physicalRegWidth))
@@ -143,16 +152,17 @@ class AnsExecResult(val params: BundleParams, val kind: String) extends Bundle {
   val robIdx                        = UInt(params.robIndexWidth.W)
   val robUopIdx                     = UInt(params.uop.uopIndexWidth.W)
   val pdest                         = UInt(params.physicalRegWidth.W)
-  val data                          = Vec(1, UInt(params.xlen.W)) // control: normal data OR tval OR XRET target
+  val data                          = Vec(1, UInt(params.xlen.W)) // control: normal data OR tval
   val intField                      = Option.when(kind != "fdiv")(Bool())
   val fpField                       = Option.when(kind == "fp" || kind == "fdiv")(Bool())
   val flags                         = Option.when(kind == "fp" || kind == "fdiv")(Valid(UInt(5.W)))
   val branchTarget                  = Option.when(kind == "bju")(UInt(params.pcWidth.W))
+  val branchTaken                   = Option.when(kind == "bju")(Bool())
+  val branchAccessFault             = Option.when(kind == "bju")(Bool())
   val branchRedirect                = Option.when(kind == "bju")(Bool())
   val anchorPtr                     = Option.when(kind == "bju")(new FtqPtr(params))
   val anchorOffset                  = Option.when(kind == "bju")(UInt(params.ftqOffsetWidth.W))
   val exception                     = Option.when(kind == "control")(UInt(params.exceptionBits.W))
-  val nextValid                     = Option.when(kind == "control")(Bool())
   val flush                         = Option.when(kind == "control")(Bool())
   def intWen: Bool                  = intField.getOrElse(false.B)
   def fpWen: Bool                   = fpField.getOrElse(false.B)
@@ -169,18 +179,11 @@ class AnsExecResult(val params: BundleParams, val kind: String) extends Bundle {
     flags.foreach { f => f.valid := in.writeFpFlags; f.bits := in.fpFlags }
     branchTarget.foreach(_ := in.resolvedNextPc.bits)
     branchRedirect.foreach(_ := in.redirect.valid)
+    branchTaken.foreach(_ := in.redirect.bits.taken)
+    branchAccessFault.foreach(_ := in.redirect.bits.targetAccessFault)
     anchorPtr.foreach(_ := in.ftqPtr); anchorOffset.foreach(_ := in.ftqOffset)
     exception.foreach(_ := in.exceptionBits); flush.foreach(_ := in.commitSelfFlush)
-    nextValid.foreach { n =>
-      val hasNext = in.flushTarget.valid || in.resolvedNextPc.valid
-      n       := hasNext
-      data(0) := Mux(
-        in.exceptionBits.orR,
-        in.trapValue,
-        Mux(hasNext, Mux(in.flushTarget.valid, in.flushTarget.bits, in.resolvedNextPc.bits), in.data(0)),
-      )
-      when(hasNext)(assert(!in.exceptionBits.orR && !in.intWen, "XRET result cannot alias an exception or RF result"))
-    }
+    exception.foreach(_ => data(0) := Mux(in.exceptionBits.orR, in.trapValue, in.data(0)))
   }
   def full: ExuOutput               = {
     val out = WireInit(0.U.asTypeOf(new ExuOutput(params, ExecutionUnitParams())))
@@ -193,11 +196,40 @@ class AnsExecResult(val params: BundleParams, val kind: String) extends Bundle {
       out.resolvedNextPc.valid := true.B; out.resolvedNextPc.bits := t; out.redirect.bits.target := t
     }
     branchRedirect.foreach(out.redirect.valid := _)
+    branchTaken.foreach(out.redirect.bits.taken := _)
+    branchAccessFault.foreach(out.redirect.bits.targetAccessFault := _)
     anchorPtr.foreach(out.ftqPtr := _); anchorOffset.foreach(out.ftqOffset := _)
-    nextValid.foreach { n => out.resolvedNextPc.valid := n; out.resolvedNextPc.bits := data(0) }
     out
   }
 }
 object AnsExecResult {
   val ports = Seq("int", "int", "int", "int", "int", "bju", "fp", "fdiv", "fp", "int", "int", "int", "int")
+}
+
+/** Combinational projection after operand selection; each held request has exactly its consumer's shape. */
+object AnsExecRouting {
+  def apply(
+    in:        ExuInput,
+    valid:     Bool,
+    frm:       UInt,
+    exu:       ansercore.backend.issue.AnsExuParams,
+    fixed:     DecoupledIO[AnsExecRequest],
+    uncertain: Seq[DecoupledIO[AnsExecRequest]],
+  ): Bool = {
+    fixed.bits.fromFull(in, frm)
+    if (exu.splitUncertain) {
+      val isFixed = exu.isFixedFu(in.fuType)
+      fixed.valid := valid && isFixed
+      val ready = uncertain.zip(exu.uncertainGroups).map { case (out, fus) =>
+        val selected = fus.map(f => in.fuType === f.U).reduce(_ || _)
+        out.valid := valid && selected
+        out.bits.fromFull(in, frm)
+        selected && out.ready
+      }
+      (isFixed && fixed.ready) || ready.reduce(_ || _)
+    } else {
+      fixed.valid := valid
+      fixed.ready
+    }
+  }
 }

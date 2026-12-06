@@ -12,8 +12,14 @@ import ansercore.backend.rename.AnsRenameRedirect
 
 class AnsExuInputPipeIO(val params: BundleParams, val exu: AnsExuParams) extends Bundle {
   val flush         = Input(Valid(new AnsRenameRedirect(params)))
-  val in            = Flipped(Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc))))
-  val frm           = Input(UInt(3.W))
+  val in            = Flipped(Decoupled(new AnsExecRequest(params, AnsExecKind.ports(exu.exuIdx))))
+  val uncertainIn   = Flipped(
+    MixedVec(
+      exu.uncertainGroups.indices.map(i =>
+        Decoupled(new AnsExecRequest(params, if (i == 0) AnsExecKind.div else AnsExecKind.control))
+      )
+    )
+  )
   val out           = Decoupled(new AnsExecRequest(params, AnsExecKind.ports(exu.exuIdx)))
   val uncertainOut  = MixedVec(
     exu.uncertainGroups.indices.map(i =>
@@ -33,12 +39,11 @@ class AnsExuInputPipe(
   if (exu.splitUncertain || !exu.hasUncertainFu) {
     val valid = RegInit(false.B)
     val bits  = Reg(chiselTypeOf(io.out.bits))
-    val fixed = exu.isFixedFu(io.in.bits.fuType)
-    valid        := io.in.fire && fixed && !inFlushed
-    when(io.in.fire && fixed)(bits.fromFull(io.in.bits, io.frm))
+    valid        := io.in.fire && !inFlushed
+    when(io.in.fire)(bits := io.in.bits)
     io.out.valid := valid && !AnsIssueUtils.needFlush(bits.robIdx, io.flush)
     io.out.bits  := bits
-    io.in.ready  := fixed
+    io.in.ready  := true.B
     when(io.out.valid)(assert(io.out.ready, "fixed EXU input must be accepted on schedule"))
   } else {
     // Remaining uncertain-only owners (FP DIV and memory) keep their existing scope.
@@ -53,18 +58,18 @@ class AnsExuInputPipe(
     else if (exu.hasUncertainFu) Seq(exu.fuTypes)
     else Seq.empty
   val busy   = groups.zipWithIndex.map { case (fus, i) =>
-    val out      = if (exu.splitUncertain) io.uncertainOut(i) else io.out
-    val valid    = RegInit(false.B)
-    val bits     = Reg(chiselTypeOf(out.bits))
-    val flushed  = AnsIssueUtils.needFlush(bits.robIdx, io.flush)
-    val selected = fus.map(f => io.in.bits.fuType === f.U).reduce(_ || _)
+    val out     = if (exu.splitUncertain) io.uncertainOut(i) else io.out
+    val in      = if (exu.splitUncertain) io.uncertainIn(i) else io.in
+    val valid   = RegInit(false.B)
+    val bits    = Reg(chiselTypeOf(out.bits))
+    val flushed = AnsIssueUtils.needFlush(bits.robIdx, io.flush)
     out.valid := valid && !flushed
     out.bits  := bits
-    when(selected)(io.in.ready := !valid || flushed)
-    when(io.in.fire && selected && !inFlushed) {
+    in.ready  := !valid || flushed
+    when(in.fire && !AnsIssueUtils.needFlush(in.bits.robIdx, io.flush)) {
       valid                                         := true.B
-      bits.fromFull(io.in.bits, io.frm)
-      if (exu.memRole.nonEmpty) bits.dependency.get := AnsIssueUtils.shiftLoadDependency(io.in.bits.loadDependency)
+      bits                                          := in.bits
+      if (exu.memRole.nonEmpty) bits.dependency.get := AnsIssueUtils.shiftLoadDependency(in.bits.dependency.get)
     }.otherwise {
       if (exu.memRole.nonEmpty) bits.dependency.get := AnsIssueUtils.shiftLoadDependency(bits.dependency.get)
       when(flushed || out.fire)(valid := false.B)
