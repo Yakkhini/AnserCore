@@ -31,7 +31,7 @@ class AnsIssueQueue(
   val numEntries = iq.numEntries
   val numOthers  = iq.numOthers
   val numDeq     = iq.numDeq
-  val latWidth   = params.maxLatency + 1
+  val latWidth   = AnsIssueParams.wbBusyTableWidth
 
   val entries = Module(new AnsEntries(params, iq))
 
@@ -45,7 +45,6 @@ class AnsIssueQueue(
     entry.imm               := uop.imm
     entry.status.robIdx     := uop.robIdx
     entry.status.fuType     := uop.fuType
-    entry.status.blocked    := false.B
     entry.status.issued     := false.B
     entry.status.hasIssued  := false.B
     entry.status.issueTimer := AnsIssueTimer.saturated.U(AnsIssueTimer.width.W)
@@ -53,10 +52,11 @@ class AnsIssueQueue(
     for (j <- 0 until params.numSrc) {
       val srcType = uop.srcType(j)
       val isReg   = SrcType.isRegister(srcType)
+      val useRc   = if (params.enableRegCache) uop.useRegCache.get(j) else false.B
       entry.status.srcStatus(j).psrc              := uop.psrc(j)
       entry.status.srcStatus(j).srcType           := srcType
       entry.status.srcStatus(j).srcState          := Mux(
-        !isReg || (SrcType.isInteger(srcType) && uop.psrc(j) === 0.U),
+        !isReg || (SrcType.isInteger(srcType) && uop.psrc(j) === 0.U) || useRc,
         SourceState.ready.U,
         Mux(LoadShouldCancel(uop.srcLoadDependency(j), io.ldCancel), SourceState.waiting.U, uop.srcState(j)),
       )
@@ -65,14 +65,14 @@ class AnsIssueQueue(
         Seq(
           (!isReg)                                            -> DataSource.immediate.U(DataSource.width.W),
           (SrcType.isInteger(srcType) && uop.psrc(j) === 0.U) -> DataSource.zero.U(DataSource.width.W),
+          useRc -> DataSource.regCache.U(DataSource.width.W),
         ),
       )
       entry.status.srcStatus(j).srcLoadDependency := VecInit(
         uop.srcLoadDependency(j).map(x => (x << 1)(params.loadDependencyWidth - 1, 0))
       )
       entry.status.srcStatus(j).exuSources        := 0.U
-      entry.status.srcStatus(j).useRegCache       := false.B
-      entry.status.srcStatus(j).regCacheIdx       := uop.regCacheIdx(j)
+      entry.status.srcStatus(j).regCacheIdx.foreach(_ := uop.regCacheIdx.get(j))
     }
     entry
   }
@@ -122,15 +122,17 @@ class AnsIssueQueue(
   val deqCanIssueVec = Wire(Vec(numDeq, UInt(numEntries.W)))
 
   val deqBeforeDly = Wire(
-    Vec(
-      numDeq,
-      Valid(
-        new IssueQueueIssueBundle(
-          iq.issueBundleParams,
-          ExecutionUnitParams(numRegSrc = params.numSrc),
-          params,
+    MixedVec(
+      iq.exus.map(e =>
+        Valid(
+          new IssueQueueIssueBundle(
+            iq.issueBundleParams,
+            ExecutionUnitParams(numRegSrc = params.numSrc),
+            params,
+            e.issueTransportShape,
+          )
         )
-      ),
+      )
     )
   )
 
@@ -249,13 +251,15 @@ class AnsIssueQueue(
   // ------------------------------------------------------------------
   val deqDlyValid = RegInit(VecInit(Seq.fill(numDeq)(false.B)))
   val deqDlyBits  = Reg(
-    Vec(
-      numDeq,
-      new IssueQueueIssueBundle(
-        iq.issueBundleParams,
-        ExecutionUnitParams(numRegSrc = params.numSrc),
-        params,
-      ),
+    MixedVec(
+      iq.exus.map(e =>
+        new IssueQueueIssueBundle(
+          iq.issueBundleParams,
+          ExecutionUnitParams(numRegSrc = params.numSrc),
+          params,
+          e.issueTransportShape,
+        )
+      )
     )
   )
 
@@ -267,50 +271,34 @@ class AnsIssueQueue(
     deqBeforeDly(d).valid := selected && !cancelled
     deqBeforeDly(d).bits  := 0.U.asTypeOf(deqBeforeDly(d).bits)
 
-    val payload = entry.bits.entry.payload
-    val status  = entry.bits.entry.status
+    val payload = entry.bits.payload
 
-    deqBeforeDly(d).bits.srcType     := VecInit(status.srcStatus.map(_.srcType))
-    deqBeforeDly(d).bits.psrc        := VecInit(status.srcStatus.map(_.psrc))
-    deqBeforeDly(d).bits.regCacheIdx := VecInit(status.srcStatus.map(_.regCacheIdx))
+    deqBeforeDly(d).bits.srcType := entry.bits.srcType
+    deqBeforeDly(d).bits.psrc    := entry.bits.psrc
+    deqBeforeDly(d).bits.regCacheIdx.foreach(_ := entry.bits.regCacheIdx.get)
     deqBeforeDly(d).bits.immType     := payload.immType
-    deqBeforeDly(d).bits.addrOH      := entries.io.deqSelOH(d).bits
-    deqBeforeDly(d).bits.issueValid  := deqBeforeDly(d).valid
 
     val common = deqBeforeDly(d).bits.common
-    common.fuType            := status.fuType
-    common.fuOpType          := payload.fuOpType
-    common.immType           := payload.immType
-    common.srcType           := VecInit(status.srcStatus.map(_.srcType))
-    common.src               := 0.U.asTypeOf(common.src)
-    common.instr             := payload.instr
-    common.imm               := entry.bits.entry.imm
-    common.nextPcOffset      := Mux(payload.instIsRvc, 2.U, 4.U)
-    common.robIdx            := status.robIdx
-    common.robUopIdx         := payload.robUopIdx
-    common.iqIdx             := OHToUInt(entries.io.deqSelOH(d).bits)
-    common.isFirstIssue      := entry.bits.isFirstIssue
-    common.pdest             := payload.pdest
-    common.intWen            := payload.intWen
-    common.fpWen             := payload.fpWen
-    common.needsRoundingMode := payload.needsRoundingMode
-    common.commitSelfFlush   := payload.commitSelfFlush
-    common.pc                := 0.U
-    common.ftqPtr            := payload.ftqPtr
-    common.ftqOffset         := payload.ftqOffset
-    common.predictTarget     := 0.U
-    common.predictTaken      := payload.predictedTaken
-    common.predictValid      := false.B
-    common.lqIdx             := payload.lqIdx
-    common.sqIdx             := payload.sqIdx
-    common.dataSources       := entry.bits.dataSources
-    common.exuSources        := entry.bits.exuSources
-    common.srcTimer          := 0.U.asTypeOf(common.srcTimer)
-    common.loadDependency    := entry.bits.loadDependency
-    common.copyValid         := false.B
-    common.copyDest          := 0.U.asTypeOf(common.copyDest)
-    common.copyIntWen        := 0.U.asTypeOf(common.copyIntWen)
-    common.copyFpWen         := 0.U.asTypeOf(common.copyFpWen)
+    common.fuType          := entry.bits.fuType
+    common.fuOpType        := payload.fuOpType
+    common.raw.foreach(_ := payload.instr)
+    common.usesPc.foreach(_ := payload.usesPcField.getOrElse(payload.instr(6, 0) === "h17".U))
+    common.rm.foreach(_ := payload.instr(14, 12))
+    common.aqrl.foreach(_ := payload.instr(26, 25))
+    common.imm             := entry.bits.imm
+    common.isRvcField.foreach(_ := payload.instIsRvc)
+    common.robIdx          := entry.bits.robIdx
+    common.robUopIdx       := payload.robUopIdx
+    common.pdest           := payload.pdest
+    common.intWen          := payload.intWen
+    common.fpWen           := payload.fpWen
+    common.commitSelfFlush := payload.commitSelfFlush
+    common.anchor.foreach { a => a.ftqPtr := payload.ftqPtr; a.ftqOffset := payload.ftqOffset }
+    common.lqIndex.foreach(_ := payload.lqIdx)
+    common.sqIndex.foreach(_ := payload.sqIdx)
+    common.dataSources     := entry.bits.dataSources
+    common.exuSources      := entry.bits.exuSources
+    common.loadDependency  := entry.bits.loadDependency
 
     deqDlyValid(d) := deqBeforeDly(d).valid
     when(deqBeforeDly(d).valid) {
@@ -355,7 +343,7 @@ class AnsIssueQueue(
       wq.io.enq.bits.uop.pdest          := deqBeforeDly(d).bits.common.pdest
       wq.io.enq.bits.uop.loadDependency := deqBeforeDly(d).bits.common.loadDependency
       wq.io.enq.bits.uop.is0Lat         := lat === 0.U
-      wq.io.enq.bits.uop.rcDest         := 0.U
+      wq.io.enq.bits.uop.rcDest.foreach(_ := 0.U)
 
       io.wakeupToIQ(d).valid := wq.io.deq.valid
       io.wakeupToIQ(d).bits  := wq.io.deq.bits
@@ -369,14 +357,7 @@ class AnsIssueQueue(
   // 状态
   // ------------------------------------------------------------------
   val othersValidCnt = PopCount(validVec.drop(numEnq))
-  val othersFull     = VecInit(validVec.drop(numEnq)).asUInt.andR
-
-  io.status.empty    := !validVec.asUInt.orR
-  io.status.full     := othersFull
   io.status.validCnt := PopCount(validVec)
-  for (i <- 0 to numEnq) {
-    io.status.leftVec(i) := othersValidCnt >= (numOthers - i).U
-  }
 
   for (d <- 0 until numDeq) {
     io.validCntDeqVec(d) := PopCount((0 until numEntries).map { e =>

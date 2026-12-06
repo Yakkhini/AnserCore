@@ -45,10 +45,7 @@ class AnsLoadResultBridgeSpec extends AnyFlatSpec with ChiselScalatestTester wit
       result.bits.intWen.poke(true.B)
 
       dut.io.forward(0).valid.expect(true.B)
-      dut.io.forward(0).bits.robIdx.expect(5.U)
-      dut.io.forward(0).bits.robUopIdx.expect(2.U)
-      dut.io.forward(0).bits.pdest.expect(19.U)
-      dut.io.forward(0).bits.data(0).expect("h12345678".U)
+      dut.io.forward(0).bits.expect("h12345678".U)
     }
   }
 

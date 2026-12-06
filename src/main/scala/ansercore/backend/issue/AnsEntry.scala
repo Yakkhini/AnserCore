@@ -40,7 +40,7 @@ class AnsEntryIO(
   val memFeedback = Option.when(iq.needsMemFeedback)(Input(Vec(iq.numDeq, new AnsMemFeedbackPorts(params))))
 
   val deqSel          = Input(Bool())
-  val deqPortIdxWrite = Input(UInt(log2Ceil(2).W))
+  val deqPortIdxWrite = Input(UInt(math.max(1, log2Ceil(iq.numDeq)).W))
 
   val valid          = Output(Bool())
   val issued         = Output(Bool())
@@ -56,8 +56,6 @@ class AnsEntryIO(
   val enqReady       = Output(Bool())
   val cancelBypass   = Output(Bool())
   val isFirstIssue   = Output(Bool())
-  val issueTimerRead = Output(UInt(AnsIssueTimer.width.W))
-  val deqPortIdxRead = Output(UInt(log2Ceil(2).W))
 }
 
 /** 组合命中：原始 IQ 命中用于选择，过滤后的命中用于更新状态。 */
@@ -165,7 +163,6 @@ class AnsEntry(
       when(VecInit(hits).asUInt.orR) {
         val feedback = Mux1H(hits, responses.map(_.bits))
         selResp.valid       := true.B
-        selResp.bits.robIdx := status.robIdx
         selResp.bits.fuType := status.fuType
         selResp.bits.resp   := Mux(
           feedback.action === AnsMemFeedbackAction.releaseIq,
@@ -206,7 +203,6 @@ class AnsEntry(
     )
 
     next                   := src
-    next.useRegCache       := false.B
     next.srcState          := Mux(
       inherentReady || wake.wb || wake.iqValid,
       SourceState.ready.U,
@@ -234,7 +230,6 @@ class AnsEntry(
   }
   val anyLoadCancel = cancelSource.asUInt.orR
   val issuedNext    = Mux(respBlock || anyLoadCancel, false.B, Mux(io.deqSel, true.B, status.issued))
-  entryUpdate.status.blocked    := false.B
   entryUpdate.status.issued     := issuedNext
   entryUpdate.status.hasIssued  := status.hasIssued || io.deqSel
   entryUpdate.status.issueTimer := Mux(
@@ -258,7 +253,7 @@ class AnsEntry(
 
   io.valid  := validReg
   io.issued := status.issued
-  val canIssueBypass = sourceReady.asUInt.andR && !status.issued && !status.blocked
+  val canIssueBypass = sourceReady.asUInt.andR && !status.issued
   io.canIssue          := validReg && canIssueBypass && !flushed
   io.fuType            := status.fuType
   io.robIdx            := status.robIdx
@@ -273,6 +268,4 @@ class AnsEntry(
   io.enqReady          := !validReg || io.transSel
   io.cancelBypass      := validReg && anyLoadCancel
   io.isFirstIssue      := !status.hasIssued
-  io.issueTimerRead    := status.issueTimer
-  io.deqPortIdxRead    := status.deqPortIdx
 }

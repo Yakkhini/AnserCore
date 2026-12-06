@@ -15,13 +15,16 @@ import ansercore.backend.issue.{AnsIssueParams, IssueTestUtils}
 class AnsMemBackendHarness extends Module {
   val p       = BundleParams()
   val io      = IO(new Bundle {
-    val in         = Vec(p.renameWidth, Flipped(Decoupled(new StaticInst(p))))
-    val script     = Input(Vec(p.loadPipelineWidth, new LoadScript(p)))
-    val storeRetry = Input(Bool())
-    val storeData  = Output(Valid(UInt(p.xlen.W)))
-    val feedback   = Output(new AnsMemFeedbackPorts(p))
-    val attempts   = Output(Vec(p.loadPipelineWidth, Bool()))
-    val debug      = Output(new AnsBackendDebugIO(p))
+    val ftqPublish    = Flipped(Decoupled(new ansercore.backend.datapath.AnsFtqBlock(p)))
+    val ftqRestartPtr = Output(Valid(new FtqPtr(p)))
+    val redirect      = Output(Valid(new ansercore.backend.rob.AnsRobFlushInfo(p)))
+    val in            = Vec(p.renameWidth, Flipped(Decoupled(new StaticInst(p))))
+    val script        = Input(Vec(p.loadPipelineWidth, new LoadScript(p)))
+    val storeRetry    = Input(Bool())
+    val storeData     = Output(Valid(UInt(p.xlen.W)))
+    val feedback      = Output(new AnsMemFeedbackPorts(p))
+    val attempts      = Output(Vec(p.loadPipelineWidth, Bool()))
+    val debug         = Output(new AnsBackendDebugIO(p))
   })
   val backend = Module(new AnsBackend(p))
   backend.io.platform                      := 0.U.asTypeOf(backend.io.platform)
@@ -32,6 +35,9 @@ class AnsMemBackendHarness extends Module {
   backend.io.mem.maintenanceRequest.ready  := false.B
   backend.io.mem.maintenanceResponse.valid := false.B
   backend.io.mem.maintenanceResponse.bits  := 0.U.asTypeOf(backend.io.mem.maintenanceResponse.bits)
+  backend.io.ftqPublish                    <> io.ftqPublish
+  io.ftqRestartPtr                         := backend.io.ftqRestartPtr
+  io.redirect                              := backend.io.frontendRedirect
   backend.io.in                            <> io.in
   io.debug                                 := backend.io.debug
   val mem   = backend.io.mem
@@ -72,21 +78,23 @@ class AnsMemBackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
   behavior of "Backend LSU boundary"
   it should "retire a replayed load and its dependent store through real Dispatch and Scheduler wiring" in {
     test(new AnsMemBackendHarness).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+      val ftq          =
+        new ansercore.backend.FtqTestDriver(d.io.ftqPublish, d.io.ftqRestartPtr, d.io.redirect, d.clock, d.io.in)
       d.io.in.foreach { in => in.valid.poke(false.B); IssueTestUtils.zero(in.bits) }
       IssueTestUtils.zero(d.io.script); d.io.storeRetry.poke(true.B)
       for (script <- d.io.script) {
         script.scenario.poke(LoadScenario.queueReplay.U); script.failures.poke(1.U)
         script.data.poke(42.U); script.earlyWakeup.poke(true.B)
       }
-      d.reset.poke(true.B); d.clock.step(2); d.reset.poke(false.B); d.clock.step(5)
+      d.reset.poke(true.B); ftq.step(2); d.reset.poke(false.B); ftq.step(5)
       // ld x1, 0(x0); addi x2, x1, 7; sd x2, 0(x0).
       val instructions = Seq(BigInt("00003083", 16), BigInt("00708113", 16), BigInt("00203023", 16))
       for ((instr, lane) <- instructions.zipWithIndex) {
         val in = d.io.in(lane)
-        in.valid.poke(true.B); in.bits.instr.poke(instr.U); in.bits.pc.poke((0x1000 + lane * 4).U)
-        in.bits.ftqPtr.value.poke(1.U); in.bits.ftqOffset.poke((2 * lane).U)
+        in.valid.poke(true.B); in.bits.instr.poke(instr.U);
+        ftq.anchor(in.bits, 0x1000 + lane * 4)
       }
-      d.io.in(0).ready.expect(true.B); d.clock.step(); d.io.in.foreach(_.valid.poke(false.B))
+      d.io.in(0).ready.expect(true.B); ftq.step(); d.io.in.foreach(_.valid.poke(false.B))
       val data         = ArrayBuffer.empty[BigInt]
       var attempts     = 0
       var feedbacks    = 0
@@ -102,7 +110,7 @@ class AnsMemBackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
           (valid, info) <- d.io.debug.robCommits.commitValid.zip(d.io.debug.robCommits.info)
           if valid.peek().litToBoolean
         ) retired += info.retireCount.peek().litValue.toInt
-        d.clock.step()
+        ftq.step()
       }
       attempts shouldBe 2
       feedbacks shouldBe 2

@@ -9,47 +9,72 @@ import ansercore.backend.Bundles._
 import ansercore.backend.issue.{AnsIssueParams, IssueTestUtils}
 import IssueTestUtils.zero
 
+/** Exercises projection and the typed operand latch through the original stimulus vocabulary. */
+class AnsExuInputPipeFixture(p: BundleParams, e: ansercore.backend.issue.AnsExuParams) extends Module {
+  val pipe = Module(new AnsExuInputPipe(p, e))
+  val io   = IO(new Bundle {
+    val in            = Flipped(chisel3.util.Decoupled(new ExuInput(p, ExecutionUnitParams(numRegSrc = p.numSrc))))
+    val frm           = Input(UInt(3.W))
+    val flush         = Input(chisel3.util.Valid(new ansercore.backend.rename.AnsRenameRedirect(p)))
+    val out           = chisel3.util.Decoupled(chiselTypeOf(pipe.io.out.bits))
+    val uncertainOut  =
+      chisel3.util.MixedVec(pipe.io.uncertainOut.map(x => chisel3.util.Decoupled(chiselTypeOf(x.bits))))
+    val uncertainBusy = Output(UInt(FuType.width.W))
+  })
+  io.in.ready := ansercore.backend.exu.AnsExecRouting(
+    io.in.bits,
+    io.in.valid,
+    io.frm,
+    e,
+    pipe.io.in,
+    pipe.io.uncertainIn.toSeq,
+  )
+  pipe.io.flush := io.flush
+  io.out        <> pipe.io.out; io.uncertainOut <> pipe.io.uncertainOut; io.uncertainBusy := pipe.io.uncertainBusy
+}
+
 class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   behavior of "AnsExuInputPipe"
 
   it should "not accept a second uncertain operation while the pipe is draining" in {
     // MUL0 同时有固定 MUL 和 uncertain DIV。
-    test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(AnsIssueParams.exuIdxOf("MUL0")))) { dut =>
-      dut.io.frm.poke(0.U)
-      dut.io.uncertainOut.foreach(_.ready.poke(false.B)); zero(dut.io.flush)
-      dut.io.in.valid.poke(false.B)
-      zero(dut.io.in.bits)
-      dut.io.out.ready.poke(true.B)
-      dut.reset.poke(true.B)
-      dut.clock.step(2)
-      dut.reset.poke(false.B)
-      dut.clock.step(2)
+    test(new AnsExuInputPipeFixture(BundleParams(), AnsIssueParams.exuByIndex(AnsIssueParams.exuIdxOf("MUL0")))) {
+      dut =>
+        dut.io.frm.poke(0.U)
+        dut.io.uncertainOut.foreach(_.ready.poke(false.B)); zero(dut.io.flush)
+        dut.io.in.valid.poke(false.B)
+        zero(dut.io.in.bits)
+        dut.io.out.ready.poke(true.B)
+        dut.reset.poke(true.B)
+        dut.clock.step(2)
+        dut.reset.poke(false.B)
+        dut.clock.step(2)
 
-      dut.io.uncertainOut(0).ready.poke(true.B)
-      // 第一条 DIV 进入 pipe。
-      dut.io.in.valid.poke(true.B)
-      dut.io.in.bits.fuType.poke(FuType.div.U)
-      dut.io.in.ready.expect(true.B)
-      dut.clock.step()
-      dut.io.in.valid.poke(false.B)
-      dut.io.uncertainOut(0).valid.expect(true.B)
+        dut.io.uncertainOut(0).ready.poke(true.B)
+        // 第一条 DIV 进入 pipe。
+        dut.io.in.valid.poke(true.B)
+        dut.io.in.bits.fuType.poke(FuType.div.U)
+        dut.io.in.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.in.valid.poke(false.B)
+        dut.io.uncertainOut(0).valid.expect(true.B)
 
-      // pipe 正在排空 DIV 时，第二条 DIV 不能被接收。
-      dut.io.in.valid.poke(true.B)
-      dut.io.in.bits.fuType.poke(FuType.div.U)
-      dut.io.in.ready.expect(false.B)
+        // pipe 正在排空 DIV 时，第二条 DIV 不能被接收。
+        dut.io.in.valid.poke(true.B)
+        dut.io.in.bits.fuType.poke(FuType.div.U)
+        dut.io.in.ready.expect(false.B)
 
-      // 固定 MUL 仍可通过正在排空的 pipe。
-      dut.io.in.bits.fuType.poke(FuType.mul.U)
-      dut.io.in.ready.expect(true.B)
-      dut.clock.step()
-      dut.io.out.valid.expect(true.B)
-      dut.io.out.bits.localFu.get.expect(0.U)
+        // 固定 MUL 仍可通过正在排空的 pipe。
+        dut.io.in.bits.fuType.poke(FuType.mul.U)
+        dut.io.in.ready.expect(true.B)
+        dut.clock.step()
+        dut.io.out.valid.expect(true.B)
+        dut.io.out.bits.localFu.get.expect(0.U)
     }
   }
 
   it should "hold a complete uncertain request while fixed requests pass on consecutive cycles" in {
-    test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(1))) { dut =>
+    test(new AnsExuInputPipeFixture(BundleParams(), AnsIssueParams.exuByIndex(1))) { dut =>
       dut.io.frm.poke(0.U)
       dut.io.uncertainOut.foreach(_.ready.poke(false.B)); zero(dut.io.flush); zero(dut.io.in.bits);
       dut.io.in.valid.poke(false.B); dut.io.out.ready.poke(false.B)
@@ -75,7 +100,7 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   }
 
   it should "flush each input slot by its own ROB identity" in {
-    test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(1))) { dut =>
+    test(new AnsExuInputPipeFixture(BundleParams(), AnsIssueParams.exuByIndex(1))) { dut =>
       dut.io.frm.poke(0.U)
       dut.io.uncertainOut.foreach(_.ready.poke(false.B)); zero(dut.io.flush); zero(dut.io.in.bits);
       dut.io.in.valid.poke(false.B); dut.io.out.ready.poke(false.B)
@@ -91,7 +116,7 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   }
 
   it should "hold DIV and CSR requests independently with complete operands and conservative refill" in {
-    test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(1))) { d =>
+    test(new AnsExuInputPipeFixture(BundleParams(), AnsIssueParams.exuByIndex(1))) { d =>
       d.io.frm.poke(0.U)
       zero(d.io.flush); zero(d.io.in.bits); d.io.in.valid.poke(false.B)
       d.io.out.ready.poke(true.B); d.io.uncertainOut.foreach(_.ready.poke(false.B))
@@ -123,7 +148,7 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
 
   it should "assert if a fixed EXU input is refused" in {
     assertThrows[chiseltest.ChiselAssertionError] {
-      test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(0))) { dut =>
+      test(new AnsExuInputPipeFixture(BundleParams(), AnsIssueParams.exuByIndex(0))) { dut =>
         dut.io.frm.poke(0.U)
         dut.io.uncertainOut.foreach(_.ready.poke(false.B)); zero(dut.io.flush); zero(dut.io.in.bits);
         dut.io.in.valid.poke(false.B); dut.io.out.ready.poke(false.B)
@@ -134,7 +159,7 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     }
   }
   it should "retain fence operands and x0 semantics in the compact control union" in {
-    test(new AnsExuInputPipe(BundleParams(), AnsIssueParams.exuByIndex(1))) { d =>
+    test(new AnsExuInputPipeFixture(BundleParams(), AnsIssueParams.exuByIndex(1))) { d =>
       zero(d.io.flush); zero(d.io.in.bits); d.io.frm.poke(0.U)
       d.io.in.valid.poke(false.B); d.io.out.ready.poke(true.B)
       d.io.uncertainOut.foreach(_.ready.poke(false.B))

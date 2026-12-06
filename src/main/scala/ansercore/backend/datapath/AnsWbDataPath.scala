@@ -18,7 +18,7 @@ import chisel3.util._
 import ansercore.backend.Bundles._
 import ansercore.backend.issue.{AnsExuParams, AnsIssueParams, AnsIssueUtils}
 import ansercore.backend.rename.AnsRenameRedirect
-import ansercore.backend.rob.{AnsBranchRedirect, AnsRobFlushInfo, AnsRobWbShape, AnsRobWriteback}
+import ansercore.backend.rob.{AnsBranchRedirect, AnsRobFlushInfo, AnsRobWbShape, AnsRobWbTopology, AnsRobWriteback}
 import ansercore.mem.AnsLsuResult
 
 class AnsWbDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
@@ -36,27 +36,26 @@ class AnsWbDataPathIO(val params: BundleParams = BundleParams()) extends Bundle 
   val fromLsu           = Vec(params.loadPipelineWidth, Flipped(Valid(new AnsLsuResult(params))))
   val fromLsuCompletion =
     Vec(AnsIssueParams.lsuCompletionWidth, Flipped(Valid(new AnsRobWriteback(params, AnsRobWbShape.store))))
-  val redirects         = Vec(1, Output(Valid(new AnsBranchRedirect(params))))
+  val branchAccepted    = Input(Bool())
+  val redirect          = Output(Valid(new AnsBranchRedirect(params)))
 
   val toIntRf = Vec(AnsIssueParams.nIntWb, Output(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
   val toFpRf  = Vec(AnsIssueParams.nFpWb, Output(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
 
-  /** RegCache 写口：与 int PRF 写口同源，由 DataPath 内部接到 RegCache。 */
-  val rcWrite = Vec(AnsIssueParams.nIntWb, Output(new RegisterWriteBundle(params.physicalRegWidth, params.xlen)))
-
   /** EXU 索引后依次为不定长完成口、各 load lane 的结果口、各 STA / STD 的完成事件口。 */
-  val toRob = MixedVec(AnsRobWbShape.backend.map(s => Output(Valid(new AnsRobWriteback(params, s)))))
+  val toRob = Output(AnsRobWbTopology.backend.rawPorts(params))
 }
 
 class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
   val io = IO(new AnsWbDataPathIO(params))
 
   io.toRob     := 0.U.asTypeOf(io.toRob)
-  io.redirects := 0.U.asTypeOf(io.redirects)
+  io.redirect := 0.U.asTypeOf(io.redirect)
 
-  private val nExu   = AnsIssueParams.nExu
-  private val nIntWb = AnsIssueParams.nIntWb
-  private val nFpWb  = AnsIssueParams.nFpWb
+  private val wbTopology = AnsRobWbTopology.backend
+  private val nExu       = AnsIssueParams.nExu
+  private val nIntWb     = AnsIssueParams.nIntWb
+  private val nFpWb      = AnsIssueParams.nFpWb
 
   private val flushed = VecInit((0 until nExu).map { e =>
     AnsIssueUtils.needFlush(io.fromExu(e).bits.robIdx, io.flush)
@@ -125,7 +124,6 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
     sink.wen         := requests.asUInt.orR
     sink.addr        := addr
     sink.data        := data
-    io.rcWrite(port) := sink
 
     members.zipWithIndex.foreach { case (exu, i) =>
       intGrant(exu.exuIdx) := !requests(i) || winnerOH(i)
@@ -138,7 +136,6 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
       case Some(members) => connectIntWritePort(p, members)
       case None          =>
         io.toIntRf(p) := 0.U.asTypeOf(io.toIntRf(p))
-        io.rcWrite(p) := 0.U.asTypeOf(io.rcWrite(p))
     }
   }
 
@@ -155,11 +152,6 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
     wb.robIdx        := out.robIdx
     wb.robUopIdx     := out.robUopIdx
     wb.trapValue     := out.trapValue
-    wb.nextValid.get := out.flushTarget.valid || out.resolvedNextPc.valid
-    when(out.flushTarget.valid || out.resolvedNextPc.valid) {
-      assert(!out.exceptionBits.orR, "fault cannot also resolve a successor")
-      wb.value.get := Mux(out.flushTarget.valid, out.flushTarget.bits, out.resolvedNextPc.bits)
-    }
     wb.exceptionBits := out.exceptionBits
     wb.replayInst    := out.replayInst
     // Existing scalar EXUs report terminal faults. Expanded producers must supply their own contract.
@@ -172,10 +164,12 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
 
   def makeRedirect(out: ExuOutput): AnsBranchRedirect = {
     val redirect = WireInit(0.U.asTypeOf(new AnsBranchRedirect(params)))
-    redirect.robIdx    := out.robIdx
-    redirect.ftqPtr    := out.ftqPtr
-    redirect.ftqOffset := out.ftqOffset
-    redirect.target    := out.redirect.bits.target
+    redirect.robIdx            := out.robIdx
+    redirect.ftqPtr            := out.ftqPtr
+    redirect.ftqOffset         := out.ftqOffset
+    redirect.target            := out.redirect.bits.target
+    redirect.taken             := out.redirect.bits.taken
+    redirect.targetAccessFault := out.redirect.bits.targetAccessFault
     redirect
   }
 
@@ -196,13 +190,15 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
 
     val accepted = valid(e) && io.fromExuReady(e)
     if (!AnsIssueParams.exuByIndex(e).isLoad && !AnsIssueParams.exuByIndex(e).isStore) {
-      val rob = io.toRob(e)
-      rob.valid := accepted
+      val rob = io.toRob(wbTopology.index(AnsRobWbTopology.exu(e)))
+      rob.valid := accepted && (if (AnsIssueParams.exuByIndex(e).hasRedirect)
+                                  !out.redirect.valid || io.branchAccepted
+                                else true.B)
       rob.bits.fromFull(makeRobWriteback(out))
     }
-    if (e == 5) {
-      io.redirects(0).valid := accepted && out.redirect.valid
-      io.redirects(0).bits  := makeRedirect(out)
+    if (AnsIssueParams.exuByIndex(e).hasRedirect) {
+      io.redirect.valid := accepted && out.redirect.valid
+      io.redirect.bits  := makeRedirect(out)
     }
 
   }
@@ -218,8 +214,7 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
   port.wen                                      := accepted && u.intWen && !u.exceptionBits.orR && !u.replayInst
   port.addr                                     := u.pdest
   port.data                                     := u.data(0)
-  io.rcWrite(AnsIssueParams.uncertainIntWbPort) := port
-  val completion = io.toRob(AnsIssueParams.uncertainCompletionIdx)
+  val completion = io.toRob(wbTopology.index(AnsRobWbTopology.uncertain))
   completion.valid := accepted
   completion.bits.fromFull(makeRobWriteback(u))
 
@@ -236,8 +231,7 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
     fpPort.wen                                     := writes && result.bits.fpWen
     fpPort.addr                                    := result.bits.pdest
     fpPort.data                                    := result.bits.data
-    io.rcWrite(AnsIssueParams.lsuIntWbBase + lane) := intPort
-    val wb = io.toRob(AnsIssueParams.lsuResultCompletionBase + lane)
+    val wb = io.toRob(wbTopology.index(AnsRobWbTopology.load(lane)))
     wb.valid              := accepted
     wb.bits.robIdx        := result.bits.robIdx
     wb.bits.robUopIdx     := result.bits.robUopIdx
@@ -251,8 +245,8 @@ class AnsWbDataPath(val params: BundleParams = BundleParams()) extends Module {
   // Store 地址 / 数据完成事件独立上报 ROB，不占 PRF 写口，也不与 load lane 配对。
   for (lane <- io.fromLsuCompletion.indices) {
     val event = io.fromLsuCompletion(lane)
-    io.toRob(AnsIssueParams.lsuEventCompletionBase + lane).bits.fromFull(event.bits)
-    io.toRob(AnsIssueParams.lsuEventCompletionBase + lane).valid :=
+    io.toRob(wbTopology.index(AnsRobWbTopology.store(lane))).bits.fromFull(event.bits)
+    io.toRob(wbTopology.index(AnsRobWbTopology.store(lane))).valid :=
       event.valid && !AnsIssueUtils.needFlush(event.bits.robIdx, io.flush)
   }
 

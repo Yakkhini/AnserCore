@@ -11,9 +11,9 @@ import ansercore.backend.issue.IssueTestUtils.zero
 
 /** Synthetic groups exercise the ROB contract without introducing a fake ISA instruction. */
 class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  private val p                                                                           = BundleParams(uop = AnsUopParams(8, 12, 8, 8))
-  private def idle(d: AnsRob): Unit                                                       = {
-    zero(d.io.enq.probe); d.io.pcRead.foreach { r => zero(r.valid); zero(r.ftqPtr); zero(r.ftqOffset) };
+  private val p                                                                                      = BundleParams(uop = AnsUopParams(8, 12, 8, 8))
+  private def idle(d: AnsRobTestHarness): Unit                                                       = {
+    zero(d.io.pcResponse);
     zero(d.io.enq.needAlloc); zero(d.io.enq.req); zero(d.io.writeback)
     zero(d.io.redirectIn); zero(d.io.snapshotRestore); zero(d.io.bootPc)
     zero(d.io.csr.interrupt); zero(d.io.csr.target.bits)
@@ -23,11 +23,11 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
     d.io.csr.wfiEvent.poke(false.B); d.io.csr.criticalErrorState.poke(false.B)
     d.io.lsq.mmioBusy.poke(false.B)
   }
-  private def start(d: AnsRob): Unit                                                      = {
+  private def start(d: AnsRobTestHarness): Unit                                                      = {
     idle(d); d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B)
   }
   private def enqueue(
-    d:           AnsRob,
+    d:           AnsRobTestHarness,
     lane:        Int,
     member:      Int,
     members:     Int,
@@ -35,30 +35,27 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
     arch:        Int     = 1,
     dest:        Boolean = false,
     index:       Int     = 0,
-  ): Unit                                                                                 = {
+  ): Unit                                                                                            = {
     val r = d.io.enq.req(lane)
     r.valid.poke(true.B); d.io.enq.needAlloc(lane).poke(true.B)
     r.bits.robIdx.poke(index.U); r.bits.robUopIdx.poke(member.U)
     r.bits.group.numUops.poke(members.U); r.bits.group.numWB.poke(completions.U)
     r.bits.group.retireCount.poke(arch.U)
-    d.io.enq.probe(lane).valid.poke(true.B)
-    d.io.enq.probe(lane).bits.base.poke(0x1000.U)
-    d.io.enq.probe(lane).bits.first.poke((member == 0).B)
     r.bits.lastIsRvc.poke(false.B)
     r.bits.intWen.poke(dest.B); r.bits.logicalDest.poke((member + 1).U)
     r.bits.pdest.poke((member + 40).U)
   }
-  private def wb(d: AnsRob, port: Int, member: Int, event: Int = 0, index: Int = 0): Unit = {
+  private def wb(d: AnsRobTestHarness, port: Int, member: Int, event: Int = 0, index: Int = 0): Unit = {
     val w = d.io.writeback(port)
     w.valid.poke(true.B); w.bits.robIdx.poke(index.U)
     w.bits.robUopIdx.poke(member.U); w.bits.completionIdx.poke(event.U)
   }
-  private def expectBlocked(d: AnsRob): Unit                                              = d.io.commits.commitValid.foreach(_.expect(false.B))
+  private def expectBlocked(d: AnsRobTestHarness): Unit                                              = d.io.commits.commitValid.foreach(_.expect(false.B))
 
   behavior of "generic ROB completion groups"
 
   it should "accept four independent completions from one member without store classification" in {
-    test(new AnsRob(p, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(p, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       start(d); enqueue(d, 0, 0, 1, 4); d.clock.step(); idle(d)
       // Two events on the same member in each cycle, including IDs beyond the old one-bit kind.
       wb(d, 0, 0, 3); wb(d, 1, 0, 1); d.clock.step(); idle(d)
@@ -71,7 +68,7 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "admit six members across cycles with concurrent completion and retire six mappings once" in {
-    test(new AnsRob(p, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(p, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       start(d)
       for (i <- 0 until 4) enqueue(d, i, i, 6, 8, dest = true)
       d.clock.step(); idle(d)
@@ -97,7 +94,7 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "keep a zero-pending group blocked until all members arrive" in {
-    test(new AnsRob(p, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(p, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       start(d)
       for (i <- 0 until 4) enqueue(d, i, i, 6, 0)
       d.clock.step(); idle(d); d.clock.step(2); expectBlocked(d)
@@ -109,7 +106,7 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "wait for non-final faults and preserve equal-cause identity across cycles" in {
-    test(new AnsRob(p, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(p, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       start(d); enqueue(d, 0, 0, 1, 3); d.clock.step(); idle(d)
       wb(d, 0, 0, 2)
       d.io.writeback(0).bits.exceptionBits.poke((1 << ExceptionBits.loadAccessFault).U)
@@ -128,7 +125,7 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "honor an explicit terminal fault without clearing remaining completion debt" in {
-    test(new AnsRob(p, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(p, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       start(d); enqueue(d, 0, 0, 1, 3); d.clock.step(); idle(d)
       d.io.nonSpecBusy.poke(true.B)
       wb(d, 0, 0)
@@ -148,7 +145,7 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "flush incomplete groups and reuse the same index with a fresh completion count" in {
-    test(new AnsRob(p, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(p, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       start(d); enqueue(d, 0, 0, 6, 7); d.clock.step(); idle(d)
       wb(d, 0, 0, 0)
       d.io.redirectIn.valid.poke(true.B); d.io.redirectIn.bits.robIdx.poke(0.U)
@@ -167,7 +164,7 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "restore a surviving six-destination group using widened RAB walk credits" in {
-    test(new AnsRob(p, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(p, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       start(d)
       for (i <- 0 until 4) enqueue(d, i, i, 6, 6, dest = true)
       d.clock.step(); idle(d)
@@ -194,7 +191,7 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   for (scenario <- Seq("duplicate", "underflow", "member", "description", "capacity")) {
     it should s"reject invalid $scenario reports or group declarations" in {
       assertThrows[ChiselAssertionError] {
-        test(new AnsRob(p, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+        test(new AnsRobTestHarness(p, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
           start(d); enqueue(d, 0, 0, 2, if (scenario == "capacity") 13 else if (scenario == "underflow") 1 else 2)
           if (scenario == "member") d.io.enq.req(0).bits.robUopIdx.poke(1.U)
           d.clock.step(); idle(d)
@@ -210,7 +207,7 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
 
   it should "match a task scoreboard under shuffled cross-cycle reports without early retirement" in {
-    test(new AnsRob(p, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(p, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       start(d)
       for (i <- 0 until 4) enqueue(d, i, i, 6, 12)
       d.clock.step(); idle(d)

@@ -131,24 +131,29 @@ class AnsDataPath(
   }
 
   // ------------------------------------------------------------------
-  // RegCache（保留端口；IQ 当前不产生 regcache 数据源）
+  // RegCache 仅在配置启用时例化；IQ 携带缓存源标记和索引，最终在 BypassNetwork 选数。
   // ------------------------------------------------------------------
-  val rcReadPorts = nExu * numSrc
-  val rc          = Module(new AnsRegCache(params, rcReadPorts, AnsIssueParams.nIntWb))
-  for {
-    e <- 0 until nExu
-    s <- 0 until numSrc
-  } {
-    val r = rc.io.read(e * numSrc + s)
-    r.ren  := io.fromIQ(e).valid && DataSource.readRegCache(io.fromIQ(e).bits.common.dataSources(s))
-    r.addr := io.fromIQ(e).bits.regCacheIdx(s)
+  private val rcReadPorts = nExu * numSrc
+  private val regCache =
+    if (params.enableRegCache) Some(Module(new AnsRegCache(params, rcReadPorts, AnsIssueParams.nIntWb))) else None
+  if (params.enableRegCache) {
+    val rc = regCache.get
+    for {
+      e <- 0 until nExu
+      s <- 0 until numSrc
+    } {
+      val r = rc.io.read(e * numSrc + s)
+      r.ren  := io.fromIQ(e).valid && DataSource.readRegCache(io.fromIQ(e).bits.common.dataSources(s))
+      r.addr := io.fromIQ(e).bits.regCacheIdx.get(s)
+    }
+    for (k <- 0 until AnsIssueParams.nIntWb) {
+      rc.io.write(k).wen  := io.intWriteBack(k).wen
+      rc.io.write(k).addr := rc.io.replaceIdx(k)
+      rc.io.write(k).data := io.intWriteBack(k).data
+    }
   }
-  for (k <- 0 until AnsIssueParams.nIntWb) {
-    rc.io.write(k).wen  := io.intWriteBack(k).wen
-    rc.io.write(k).addr := rc.io.replaceIdx(k)
-    rc.io.write(k).data := io.intWriteBack(k).data
-  }
-  val rcRdata     = rc.io.read.map(_.data)
+  private val rcRdata =
+    if (params.enableRegCache) regCache.get.io.read.map(_.data) else Seq.fill(rcReadPorts)(0.U(params.xlen.W))
 
   // ------------------------------------------------------------------
   // PC / target
@@ -158,12 +163,15 @@ class AnsDataPath(
   val pcPortOfExu = pcExus.zipWithIndex.map { case (e, i) => e.exuIdx -> i }.toMap
   pcExus.zipWithIndex.foreach { case (e, i) =>
     val data0 = io.fromIQ(e.exuIdx)
-    io.pcRead(i).valid     := data0.valid && !AnsIssueUtils.needFlush(data0.bits.common.robIdx, io.flush) &&
+    val read  = if (e.needPc) io.bjuPcRead else io.pcRead(i)
+    read.valid     := data0.valid && !AnsIssueUtils.needFlush(data0.bits.common.robIdx, io.flush) &&
       !AnsIssueUtils.needFlush(data0.bits.common.robIdx, prevFlush) &&
       (e.needPc.B || data0.bits.common.instr(6, 0) === "b0010111".U)
-    io.pcRead(i).ftqPtr    := data0.bits.common.ftqPtr
-    io.pcRead(i).ftqOffset := data0.bits.common.ftqOffset
+    read.ftqPtr    := data0.bits.common.ftqPtr
+    read.ftqOffset := data0.bits.common.ftqOffset
   }
+
+  io.bjuPcRead.isRvc := io.fromIQ(5).bits.common.isRvc
 
   // ------------------------------------------------------------------
   // Central Wb busy table
@@ -175,9 +183,8 @@ class AnsDataPath(
   // ------------------------------------------------------------------
   // data0 / data1
   // ------------------------------------------------------------------
-  val issueShape = io.fromIQ(0).bits.cloneType
   val data1Valid = RegInit(VecInit(Seq.fill(nExu)(false.B)))
-  val data1Data  = Reg(Vec(nExu, issueShape))
+  val data1Data  = Reg(MixedVec(io.fromIQ.map(_.bits.cloneType)))
 
   // 只传播前一拍固定 latency0 的 data0 失败；不可按 EXU 身份撤销更早的结果。
   val blocked0Lat   = Wire(Vec(nExu, Bool()))
@@ -235,7 +242,6 @@ class AnsDataPath(
 
     io.toIq.data0Resp(e).valid         := data0Blocked
     io.toIq.data0Resp(e).bits.resp     := IssueRespType.block.U
-    io.toIq.data0Resp(e).bits.robIdx   := data0.bits.common.robIdx
     io.toIq.data0Resp(e).bits.fuType   := data0.bits.common.fuType
     io.toIq.data0Cancel(e)             := data0Blocked
     io.data0CancelToDispatch(e).intWen := data0Blocked && data0.bits.common.intWen
@@ -268,16 +274,17 @@ class AnsDataPath(
         IssueRespType.block.U,
       ),
     )
-    data1Resp.robIdx := data1Data(e).common.robIdx
     data1Resp.fuType := data1Data(e).common.fuType
 
     io.toIq.data1Resp(e).valid := data1Valid(e)
     io.toIq.data1Resp(e).bits  := data1Resp
     // load cancel 返回 block，确保 IQ 保留条目；redirect 由 IQ 自身清理。
-    io.toIq.rcDest(e)          := (if (exu.intWbPort >= 0) rc.io.replaceIdx(exu.intWbPort) else 0.U)
+    io.toIq.rcDest.foreach { dests =>
+      dests(e) := (if (exu.intWbPort >= 0) regCache.get.io.replaceIdx(exu.intWbPort) else 0.U)
+    }
 
     // ---- data1：填 PRF 数据与控制信息；数据源选择交给 BypassNetwork ----
-    val exuIn = WireInit(data1Data(e).common)
+    val exuIn = data1Data(e).full
 
     for (s <- 0 until numSrc) {
       val srcType = data1Data(e).srcType(s)
@@ -292,14 +299,19 @@ class AnsDataPath(
 
     if (pcPortOfExu.contains(e)) {
       val port = pcPortOfExu(e)
-      exuIn.pc := io.pcRead(port).pc
+      if (exu.needPc) {
+        exuIn.pc            := io.bjuPcRead.pc
+        exuIn.predictValid  := true.B
+        exuIn.predictTaken  := io.bjuPcRead.predictedTaken
+        exuIn.predictTarget := io.bjuPcRead.predictedNext
+      } else exuIn.pc := io.pcRead(port).pc
     }
 
     io.toBypassNetwork(e).valid := data1Valid(e) && !data1OutFlush && !data1LoadCancel
     io.toBypassNetwork(e).bits  := exuIn
 
     for (s <- 0 until numSrc) {
-      io.rcData(e)(s) := rcRdata(e * numSrc + s)
+      io.rcData.foreach(_(e)(s) := rcRdata(e * numSrc + s))
     }
   }
 
@@ -352,8 +364,4 @@ class AnsDataPath(
   io.perf.data0BlockRead := readBlockCnt
   io.perf.data0BlockWb   := wbBlockCnt
 
-  io.rcReplaceIdx := VecInit((0 until nExu).map { e =>
-    val exu = AnsIssueParams.exuByIndex(e)
-    if (exu.intWbPort >= 0) rc.io.replaceIdx(exu.intWbPort) else 0.U
-  })
 }

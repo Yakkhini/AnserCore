@@ -77,11 +77,9 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   private def clearStatic(inst: StaticInst): Unit = {
     inst.instr.poke(0.U)
-    inst.pc.poke(0.U)
-    inst.fetchFaultAddress.valid.poke(false.B)
-    inst.fetchFaultAddress.bits.poke(0.U)
+    inst.fetchFaultSecondHalf.poke(false.B)
+
     inst.exceptionBits.poke(0.U)
-    inst.predictedTaken.poke(false.B)
     inst.isLastInFtqEntry.poke(false.B)
     inst.ftqPtr.value.poke(0.U)
     inst.ftqPtr.flag.poke(false.B)
@@ -90,9 +88,8 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   private def driveUnit(dut: AnsDecodeUnit, instruction: BigInt): Unit = {
     dut.io.enq.ctrlFlow.instr.poke(instruction.U)
-    dut.io.enq.ctrlFlow.pc.poke(0x1000.U)
+
     dut.io.enq.ctrlFlow.exceptionBits.poke(0.U)
-    dut.io.enq.ctrlFlow.predictedTaken.poke(false.B)
     dut.io.enq.ctrlFlow.isLastInFtqEntry.poke(false.B)
     dut.io.enq.ctrlFlow.ftqPtr.value.poke(0.U)
     dut.io.enq.ctrlFlow.ftqPtr.flag.poke(false.B)
@@ -171,8 +168,6 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       exception(dut) shouldBe 0
       dut.io.deq.decodedInst.srcType(2).expect(SrcType.floating.U)
       dut.io.deq.decodedInst.logicalSrc(2).expect(9.U)
-      dut.io.deq.decodedInst.rm.expect(3.U)
-      dut.io.deq.decodedInst.needsRoundingMode.expect(true.B)
 
       val zfa = Seq(
         (fType(0x14, 2, 1, 2, 3), FALUOpType.fminmS),
@@ -257,12 +252,11 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "carry rm and CSR metadata and reject state violations from the CSR summary" in {
+  it should "preserve CSR metadata and reject rounding and privilege violations from the CSR summary" in {
     test(new AnsDecodeUnit(params)) { dut =>
       val froundDynamic = fType(0x20, 4, 2, 7, 1)
       driveUnit(dut, froundDynamic)
       exception(dut) shouldBe 0
-      dut.io.deq.decodedInst.rm.expect(7.U)
       dut.io.enq.fromCsr.frmIllegal.poke(true.B)
       exception(dut) shouldBe 1
 

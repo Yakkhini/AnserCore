@@ -28,7 +28,7 @@ class AnsLoadProtocolSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
       wake(0, 3); zero(d.io.wakeup(1)); d.clock.step()
       zero(d.io.wakeup); d.clock.step()
       d.io.cancel(0).second.poke(true.B); result(1, 2)
-      d.io.forward(0).valid.expect(false.B); d.io.forward(1).bits.data(0).expect(102.U)
+      d.io.forward(0).valid.expect(false.B); d.io.forward(1).bits.expect(102.U)
       d.clock.step(); zero(d.io.cancel); zero(d.io.result)
       result(0, 3); d.io.forward(0).valid.expect(true.B); d.clock.step(); zero(d.io.result)
       wake(0, 4); d.clock.step(); zero(d.io.wakeup)

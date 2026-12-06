@@ -33,7 +33,6 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
 
   private def clearDynInst(uop: AnsScheduleRequest): Unit = {
     uop.instr.poke(0.U)
-    uop.predictedTaken.poke(false.B)
     uop.ftqPtr.value.poke(0.U)
     uop.ftqPtr.flag.poke(false.B)
     uop.ftqOffset.poke(0.U)
@@ -44,7 +43,6 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     uop.commitSelfFlush.poke(false.B)
     uop.immType.poke(0.U)
     uop.imm.poke(0.U)
-    uop.needsRoundingMode.poke(false.B)
     uop.pdest.poke(0.U)
     uop.robIdx.poke(0.U)
     uop.lqIdx.poke(0.U)
@@ -54,8 +52,8 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       uop.srcType(j).poke(SrcType.none.U)
       uop.srcState(j).poke(SourceState.ready.U)
       uop.srcLoadDependency(j).foreach(_.poke(0.U))
-      uop.useRegCache(j).poke(false.B)
-      uop.regCacheIdx(j).poke(0.U)
+      uop.useRegCache.foreach(_(j).poke(false.B))
+      uop.regCacheIdx.foreach(_(j).poke(0.U))
     }
   }
 
@@ -70,15 +68,11 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.fromDispatch(p).valid.poke(false.B)
       clearDynInst(dut.io.fromDispatch(p).bits)
     }
-    for (p <- 0 until AnsIssueParams.nIntWb) {
-      dut.io.intWriteBack(p).wen.poke(false.B)
-      dut.io.intWriteBack(p).addr.poke(0.U)
-      dut.io.intWriteBack(p).data.poke(0.U)
-    }
-    for (p <- 0 until AnsIssueParams.nFpWb) {
-      dut.io.fpWriteBack(p).wen.poke(false.B)
-      dut.io.fpWriteBack(p).addr.poke(0.U)
-      dut.io.fpWriteBack(p).data.poke(0.U)
+    for (p <- 0 until AnsIssueParams.nIntWb + AnsIssueParams.nFpWb) {
+      dut.io.writeBackWakeup(p).valid.poke(false.B)
+      dut.io.writeBackWakeup(p).bits.intWen.poke(false.B)
+      dut.io.writeBackWakeup(p).bits.fpWen.poke(false.B)
+      dut.io.writeBackWakeup(p).bits.pdest.poke(0.U)
     }
     for (p <- 0 until AnsIssueParams.nExu) {
       dut.io.exuBusy(p).poke(0.U)
@@ -89,18 +83,16 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.wakeupIn(p).bits.pdest.poke(0.U)
       dut.io.wakeupIn(p).bits.loadDependency.foreach(_.poke(0.U))
       dut.io.wakeupIn(p).bits.is0Lat.poke(false.B)
-      dut.io.wakeupIn(p).bits.rcDest.poke(0.U)
+      dut.io.wakeupIn(p).bits.rcDest.foreach(_.poke(0.U))
 
       dut.io.fromDataPath.data0Resp(p).valid.poke(false.B)
-      dut.io.fromDataPath.data0Resp(p).bits.robIdx.poke(0.U)
       dut.io.fromDataPath.data0Resp(p).bits.fuType.poke(0.U)
       dut.io.fromDataPath.data0Resp(p).bits.resp.poke(IssueRespType.block.U)
       dut.io.fromDataPath.data1Resp(p).valid.poke(false.B)
-      dut.io.fromDataPath.data1Resp(p).bits.robIdx.poke(0.U)
       dut.io.fromDataPath.data1Resp(p).bits.fuType.poke(0.U)
       dut.io.fromDataPath.data1Resp(p).bits.resp.poke(IssueRespType.block.U)
       dut.io.fromDataPath.data0Cancel(p).poke(false.B)
-      dut.io.fromDataPath.rcDest(p).poke(0.U)
+      dut.io.fromDataPath.rcDest.foreach(_(p).poke(0.U))
       dut.io.wbBusyTableRead(p).intWbBusyTable.poke(0.U)
       dut.io.wbBusyTableRead(p).fpWbBusyTable.poke(0.U)
     }
@@ -143,7 +135,6 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     ports.zipWithIndex.foreach { case ((_, exuName), idx) =>
       val resp = dut.io.fromDataPath.data1Resp(AnsIssueParams.exuIdxOf(exuName))
       resp.valid.poke(pending(idx).B)
-      resp.bits.robIdx.poke(0.U)
       resp.bits.fuType.poke(0.U)
       resp.bits.resp.poke(IssueRespType.success.U)
     }
@@ -250,7 +241,6 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
           pending(lane) = out.valid.peek().litToBoolean
           if (pending(lane)) {
             out.bits.common.robIdx.expect((20 + lane).U)
-            out.bits.common.isFirstIssue.expect((issued(lane) == 0).B)
             issued(lane) += 1
           }
         }
@@ -323,10 +313,11 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       firstIssue(dut, stdDeq, cycles = 4) shouldBe None
 
       // 唤醒 store data 后，STD 的 slot0（由 slot1 复制而来）变为就绪。
-      dut.io.intWriteBack(0).wen.poke(true.B)
-      dut.io.intWriteBack(0).addr.poke(dataPreg.U)
+      dut.io.writeBackWakeup(0).valid.poke(true.B)
+      dut.io.writeBackWakeup(0).bits.intWen.poke(true.B)
+      dut.io.writeBackWakeup(0).bits.pdest.poke(dataPreg.U)
       dut.clock.step()
-      dut.io.intWriteBack(0).wen.poke(false.B)
+      dut.io.writeBackWakeup(0).valid.poke(false.B)
 
       firstIssue(dut, stdDeq) shouldBe Some((dataPreg, SrcType.integer))
     }
@@ -352,25 +343,27 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.fromDispatch(staEnq).ready.expect(false.B, "both queues are full")
 
       // 只唤醒地址：STA 排空，STD 仍满，Dispatch 必须继续被反压。
-      dut.io.intWriteBack(0).wen.poke(true.B)
-      dut.io.intWriteBack(0).addr.poke(addrPreg.U)
+      dut.io.writeBackWakeup(0).valid.poke(true.B)
+      dut.io.writeBackWakeup(0).bits.intWen.poke(true.B)
+      dut.io.writeBackWakeup(0).bits.pdest.poke(addrPreg.U)
       val staPending = Array(false, false)
       for (_ <- 0 until 40) {
         answerDeq(dut, staPending)
         dut.clock.step()
       }
-      dut.io.intWriteBack(0).wen.poke(false.B)
+      dut.io.writeBackWakeup(0).valid.poke(false.B)
       dut.io.fromDispatch(staEnq).ready.expect(false.B, "STD still full")
 
       // 再唤醒 store data：STD 也排空，反压解除。
-      dut.io.intWriteBack(0).wen.poke(true.B)
-      dut.io.intWriteBack(0).addr.poke(dataPreg.U)
+      dut.io.writeBackWakeup(0).valid.poke(true.B)
+      dut.io.writeBackWakeup(0).bits.intWen.poke(true.B)
+      dut.io.writeBackWakeup(0).bits.pdest.poke(dataPreg.U)
       val stdPending = Array(false, false)
       for (_ <- 0 until 40) {
         answerDeq(dut, stdPending)
         dut.clock.step()
       }
-      dut.io.intWriteBack(0).wen.poke(false.B)
+      dut.io.writeBackWakeup(0).valid.poke(false.B)
       dut.io.fromDispatch(staEnq).ready.expect(true.B, "both queues have room")
     }
   }
@@ -403,10 +396,11 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
         }
         count should be > 0; count should be < 32
         input.valid.poke(false.B)
-        dut.io.intWriteBack(0).wen.poke(true.B)
-        dut.io.intWriteBack(0).addr.poke((if (drainSta) addrPreg else dataPreg).U)
+        dut.io.writeBackWakeup(0).valid.poke(true.B)
+        dut.io.writeBackWakeup(0).bits.intWen.poke(true.B)
+        dut.io.writeBackWakeup(0).bits.pdest.poke((if (drainSta) addrPreg else dataPreg).U)
         for (_ <- 0 until 40) tick()
-        dut.io.intWriteBack(0).wen.poke(false.B)
+        dut.io.writeBackWakeup(0).valid.poke(false.B)
         val drained      = if (drainSta) sta else std
         val blocked      = if (drainSta) std else sta
         dut.io.IQValidNumVec(drained).expect(0.U)
@@ -420,8 +414,9 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
           dut.io.IQValidNumVec(drained).expect(0.U)
           dut.io.IQValidNumVec(blocked).expect(count.U)
         }
-        dut.io.intWriteBack(0).wen.poke(true.B)
-        dut.io.intWriteBack(0).addr.poke((if (drainSta) dataPreg else addrPreg).U)
+        dut.io.writeBackWakeup(0).valid.poke(true.B)
+        dut.io.writeBackWakeup(0).bits.intWen.poke(true.B)
+        dut.io.writeBackWakeup(0).bits.pdest.poke((if (drainSta) dataPreg else addrPreg).U)
         var accepted = false
         for (_ <- 0 until 40) {
           val fire = input.valid.peek().litToBoolean && input.ready.peek().litToBoolean
@@ -430,9 +425,9 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
         }
         accepted shouldBe true
         // Wake the other half of the new request and let both queues drain.
-        dut.io.intWriteBack(0).addr.poke((if (drainSta) addrPreg else dataPreg).U)
+        dut.io.writeBackWakeup(0).bits.pdest.poke((if (drainSta) addrPreg else dataPreg).U)
         for (_ <- 0 until 40) tick()
-        dut.io.intWriteBack(0).wen.poke(false.B)
+        dut.io.writeBackWakeup(0).valid.poke(false.B)
         for (side <- seen) side.sorted.toSeq shouldBe ((1 to count) :+ 60)
         dut.io.IQValidNumVec(sta).expect(0.U); dut.io.IQValidNumVec(std).expect(0.U)
       }

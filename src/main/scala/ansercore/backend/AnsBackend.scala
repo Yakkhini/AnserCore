@@ -49,6 +49,9 @@ class AnsBackendIO(val params: BundleParams = BundleParams()) extends Bundle {
   // Frontend -> backend.
   val in = Vec(params.renameWidth, Flipped(Decoupled(new StaticInst(params))))
 
+  val ftqPublish    = Flipped(Decoupled(new AnsFtqBlock(params)))
+  val ftqRestartPtr = Output(Valid(new FtqPtr(params)))
+
   // Backend -> frontend.
   val stallReason      = Output(new AnsRenameStallReason)
   val frontendRedirect = Output(Valid(new AnsRobFlushInfo(params)))
@@ -64,7 +67,7 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
     extends Module {
   val io = IO(new AnsBackendIO(params))
 
-  val ctrlBlock = Module(new AnsCtrlBlock(params, integratedRob = true))
+  val ctrlBlock = Module(new AnsCtrlBlock(params))
 
   // ---- frontend interface ----
   for (lane <- 0 until params.renameWidth) {
@@ -75,8 +78,23 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   io.stallReason := ctrlBlock.io.stallReason
 
   // ---- internal backend modules ----
+  val pcService = Module(new AnsPcTargetMem(params))
+  pcService.io.publish  <> io.ftqPublish
+  pcService.io.redirect := ctrlBlock.io.frontendRedirect
+  io.ftqRestartPtr      := pcService.io.restart
   val csr = Module(new AnsCsr(params, csrParams))
-  val rob = Module(new AnsRob(params, writebackPorts = AnsIssueParams.nCompletion))
+  val rob = Module(
+    new AnsRob(
+      params,
+      writebackPorts    = AnsIssueParams.nCompletion,
+      writebackTopology = Some(ansercore.backend.rob.AnsRobWbTopology.backend),
+    )
+  )
+
+  pcService.io.retire   := rob.io.pcQuery
+  rob.io.pcResponse     := pcService.io.response
+  pcService.io.serial   := csr.io.serialPc
+  csr.io.serialConsumed := pcService.io.serialConsumed
 
   // One registered redirect is broadcast to frontend, ROB, Rename and execution.
   rob.io.redirectIn              := ctrlBlock.io.redirectOut
@@ -115,13 +133,8 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   nonSpec.io.flush   := ctrlBlock.io.redirectOut
   rob.io.nonSpecBusy := nonSpec.io.busy
 
-  ctrlBlock.io.redirect     := 0.U.asTypeOf(ctrlBlock.io.redirect)
-  ctrlBlock.io.rabCommits   := rob.io.rabCommits
-  ctrlBlock.io.snpt         := 0.U.asTypeOf(ctrlBlock.io.snpt)
-  ctrlBlock.io.lastSnapshot := 0.U.asTypeOf(ctrlBlock.io.lastSnapshot)
-  ctrlBlock.io.snptIsFull   := false.B
+  ctrlBlock.io.rabCommits := rob.io.rabCommits
 
-  rob.io.enq.probe                         := ctrlBlock.io.enqRob.probe
   rob.io.enq.needAlloc                     := ctrlBlock.io.enqRob.needAlloc
   rob.io.enq.req                           := ctrlBlock.io.enqRob.req
   ctrlBlock.io.enqRob.canAcceptForDispatch := rob.io.enq.canAcceptForDispatch
@@ -157,7 +170,8 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   assert(!(csr.io.result.valid && maintenance.io.result.valid))
 
   rob.io.writeback             := wbDp.io.toRob
-  ctrlBlock.io.branchRedirects := wbDp.io.redirects
+  ctrlBlock.io.branchRedirects(0) := wbDp.io.redirect
+  wbDp.io.branchAccepted          := ctrlBlock.io.branchAccepted(0)
   wbDp.io.fromLsuCompletion    := io.mem.completion
 
   require(params.loadPipelineWidth == AnsIssueParams.loadExus.size)
@@ -246,7 +260,7 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
     dispatchWakeup.wakeUpInt(k).bits.rfWen          := w.bits.intWen
     dispatchWakeup.wakeUpInt(k).bits.fpWen          := w.bits.fpWen
     dispatchWakeup.wakeUpInt(k).bits.pdest          := w.bits.pdest
-    dispatchWakeup.wakeUpInt(k).bits.rcDest         := w.bits.rcDest
+    dispatchWakeup.wakeUpInt(k).bits.rcDest.foreach(_ := w.bits.rcDest.get)
     dispatchWakeup.wakeUpInt(k).bits.is0Lat         := w.bits.is0Lat
     dispatchWakeup.wakeUpInt(k).bits.loadDependency := w.bits.loadDependency
   }
@@ -256,7 +270,7 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
     dispatchWakeup.wakeUpFp(k).bits.rfWen          := w.bits.intWen
     dispatchWakeup.wakeUpFp(k).bits.fpWen          := w.bits.fpWen
     dispatchWakeup.wakeUpFp(k).bits.pdest          := w.bits.pdest
-    dispatchWakeup.wakeUpFp(k).bits.rcDest         := w.bits.rcDest
+    dispatchWakeup.wakeUpFp(k).bits.rcDest.foreach(_ := w.bits.rcDest.get)
     dispatchWakeup.wakeUpFp(k).bits.is0Lat         := w.bits.is0Lat
     dispatchWakeup.wakeUpFp(k).bits.loadDependency := w.bits.loadDependency
   }
@@ -267,14 +281,26 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
     out.bits.rfWen          := w.bits.intWen
     out.bits.fpWen          := false.B
     out.bits.pdest          := w.bits.pdest
+    out.bits.rcDest.foreach(_ := w.bits.rcDest.get)
     out.bits.is0Lat         := false.B
     out.bits.loadDependency := w.bits.loadDependency
   }
   ctrlBlock.io.wakeUpAll := dispatchWakeup
 
   for ((schedulerIO, _) <- schedulerPorts) {
-    schedulerIO.intWriteBack := wbDp.io.toIntRf
-    schedulerIO.fpWriteBack  := wbDp.io.toFpRf
+    for (k <- 0 until AnsIssueParams.nIntWb) {
+      schedulerIO.writeBackWakeup(k).valid           := wbDp.io.toIntRf(k).wen
+      schedulerIO.writeBackWakeup(k).bits.intWen     := true.B
+      schedulerIO.writeBackWakeup(k).bits.fpWen      := false.B
+      schedulerIO.writeBackWakeup(k).bits.pdest      := wbDp.io.toIntRf(k).addr
+    }
+    for (k <- 0 until AnsIssueParams.nFpWb) {
+      val port = AnsIssueParams.nIntWb + k
+      schedulerIO.writeBackWakeup(port).valid        := wbDp.io.toFpRf(k).wen
+      schedulerIO.writeBackWakeup(port).bits.intWen  := false.B
+      schedulerIO.writeBackWakeup(port).bits.fpWen   := true.B
+      schedulerIO.writeBackWakeup(port).bits.pdest   := wbDp.io.toFpRf(k).addr
+    }
   }
 
   for (k <- 0 until AnsDispatchParams.nIntWb) {
@@ -305,12 +331,13 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   // ---- DataPath -> BypassNetwork -> bypassNetwork2Exu -> EXU ----
   val exuPipe =
     Seq.tabulate(AnsIssueParams.nExu)(e => Module(new AnsExuInputPipe(params, AnsIssueParams.exuByIndex(e))))
+  bypass.io.frm                                                := csr.io.state.fcsr(7, 5)
+  exuPipe(AnsIssueParams.uncertainOwner.exuIdx).io.uncertainIn <> bypass.io.uncertainToExu
   for (e <- 0 until AnsIssueParams.nExu) {
     bypass.io.fromDataPath(e).valid      := dataPath.io.toBypassNetwork(e).valid
     bypass.io.fromDataPath(e).bits       := dataPath.io.toBypassNetwork(e).bits
     dataPath.io.toBypassNetwork(e).ready := bypass.io.fromDataPath(e).ready
 
-    exuPipe(e).io.frm        := csr.io.state.fcsr(7, 5)
     exuPipe(e).io.flush      := issueFlush
     exuPipe(e).io.in.valid   := bypass.io.toExu(e).valid
     exuPipe(e).io.in.bits    := bypass.io.toExu(e).bits
@@ -331,16 +358,16 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
       (0 until AnsIssueParams.nExu).map(e => exuBlock.io.uncertainBusy(e) | exuPipe(e).io.uncertainBusy)
     )
   }
-  exuBlock.io.uncertainIn <> exuPipe(AnsIssueParams.uncertainOwner.exuIdx).io.uncertainOut
-  wbDp.io.fromUncertain <> exuBlock.io.uncertainOut
-  bypass.io.rcData      := dataPath.io.rcData
+  exuBlock.io.uncertainIn                                      <> exuPipe(AnsIssueParams.uncertainOwner.exuIdx).io.uncertainOut
+  wbDp.io.fromUncertain                                        <> exuBlock.io.uncertainOut
+  if (params.enableRegCache) bypass.io.rcData.get := dataPath.io.rcData.get
   for (e <- 0 until AnsIssueParams.nExu) {
     bypass.io.fromExu(e).valid := exuBlock.io.out(e).valid
     bypass.io.fromExu(e).bits  := exuBlock.io.out(e).bits.data(0)
   }
   for ((exu, lane) <- AnsIssueParams.loadExus.zipWithIndex) {
     bypass.io.fromExu(exu.exuIdx).valid := loadResults.io.forward(lane).valid
-    bypass.io.fromExu(exu.exuIdx).bits  := loadResults.io.forward(lane).bits.data(0)
+    bypass.io.fromExu(exu.exuIdx).bits  := loadResults.io.forward(lane).bits
   }
 
   // ---- EXU -> WbDataPath ----
@@ -348,12 +375,8 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   dataPath.io.intWriteBack := wbDp.io.toIntRf
   dataPath.io.fpWriteBack  := wbDp.io.toFpRf
 
-  for (i <- 0 until 4) {
-    rob.io.pcRead(i).valid     := dataPath.io.pcRead(i).valid
-    rob.io.pcRead(i).ftqPtr    := dataPath.io.pcRead(i).ftqPtr
-    rob.io.pcRead(i).ftqOffset := dataPath.io.pcRead(i).ftqOffset
-    dataPath.io.pcRead(i).pc   := rob.io.pcRead(i).pc
-  }
+  pcService.io.read <> dataPath.io.pcRead
+  pcService.io.bju  <> dataPath.io.bjuPcRead
 
   // Dispatch 的 shadow LSQ 分配器拥有索引；访存端只返回提交/取消释放计数。
   ctrlBlock.io.fromMem := io.mem.release

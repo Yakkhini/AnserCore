@@ -59,7 +59,7 @@ class AnsRenameIO(val params: BundleParams = BundleParams()) extends Bundle {
   val debugFpFreeCount  = Output(UInt(log2Ceil(fpFreeListSize + 1).W))
 }
 
-class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: Boolean = false) extends Module {
+class AnsRename(val params: BundleParams = BundleParams()) extends Module {
   val width    = params.renameWidth
   require(params.uop.maxUopsPerEntry >= params.renameWidth)
   require(params.uop.maxWbPerEntry >= params.renameWidth && params.uop.maxWbPerEntry >= 2)
@@ -68,10 +68,9 @@ class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: B
   val phyWidth = params.physicalRegWidth
   val robWidth = params.robIndexWidth
 
-  val io            = IO(new AnsRenameIO(params))
-  val recoveryBlock = if (phasedRecovery) io.recovering else io.rabCommits.isWalk
-  val restorePulse  = if (phasedRecovery) io.restore else io.redirect.valid
-  io.restoreDone := RegNext(RegNext(RegNext(restorePulse, false.B), false.B), false.B)
+  val io = IO(new AnsRenameIO(params))
+  // ROB holds recovery through drain/restore/walk; only its restore pulse resets RAT/FreeLists.
+  io.restoreDone := RegNext(RegNext(RegNext(io.restore, false.B), false.B), false.B)
   val walkWrite = io.rabCommits.isWalk && io.rabCommits.walkValid.asUInt.orR
   io.walkApplied := !walkWrite && !RegNext(walkWrite, false.B) &&
     !RegNext(RegNext(walkWrite, false.B), false.B)
@@ -86,13 +85,13 @@ class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: B
 
   val dispatchCanAccept = io.out.head.ready
   val freeListsReady    = intFreeList.io.canAllocate && fpFreeList.io.canAllocate
-  val canOut            = dispatchCanAccept && freeListsReady && !recoveryBlock && !io.redirect.valid
+  val canOut            = dispatchCanAccept && freeListsReady && !io.recovering && !io.redirect.valid
 
-  intFreeList.io.doAllocate := (dispatchCanAccept && !recoveryBlock && !io.redirect.valid) || io.rabCommits.isWalk
-  fpFreeList.io.doAllocate  := (dispatchCanAccept && !recoveryBlock && !io.redirect.valid) || io.rabCommits.isWalk
+  intFreeList.io.doAllocate := (dispatchCanAccept && !io.recovering && !io.redirect.valid) || io.rabCommits.isWalk
+  fpFreeList.io.doAllocate  := (dispatchCanAccept && !io.recovering && !io.redirect.valid) || io.rabCommits.isWalk
 
   for (freeList <- Seq(intFreeList, fpFreeList)) {
-    freeList.io.redirect := restorePulse
+    freeList.io.redirect := io.restore
     freeList.io.walk     := io.rabCommits.isWalk
     freeList.io.commit   := io.rabCommits
   }
@@ -109,7 +108,7 @@ class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: B
       ratManager.io.fpReadPorts(i)(j).addr := io.fpReadPorts(i)(j).addr
     }
   }
-  ratManager.io.redirect   := restorePulse
+  ratManager.io.redirect   := io.restore
   ratManager.io.rabCommits := io.rabCommits
 
   // ---- ROB 压缩 ----
@@ -221,12 +220,13 @@ class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: B
 
   // ---- 输出 valid 先行确定(不依赖快照)，供 genSnapshot 使用 ----
   for (i <- 0 until width) {
-    io.out(i).valid := io.in(i).valid && freeListsReady && !recoveryBlock && !io.redirect.valid
+    io.out(i).valid := io.in(i).valid && freeListsReady && !io.recovering && !io.redirect.valid
   }
 
   // ---- 快照生成 ----
   // 触发条件：与上一个快照保持距离、缓冲未满、上一拍未生成、且是新的指令组。
-  val genSnapshot = (0 until width).map(i => io.out(i).fire && uops(i).snapshot).reduce(_ || _)
+  val snapshot    = Wire(Vec(width, Bool()))
+  val genSnapshot = (0 until width).map(i => io.out(i).fire && snapshot(i)).reduce(_ || _)
   io.snapshotCreated.valid       := genSnapshot
   io.snapshotCreated.bits.slot   := intFreeList.io.snapshotEnqIndex
   io.snapshotCreated.bits.robPtr := AnsRobPtr.fromUInt(robIdxHead, AnsRobParams.from(params))
@@ -269,14 +269,7 @@ class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: B
     uops(i).snapshotFirst     := genSnapshot && !VecInit(io.in.take(i).map(_.valid) :+ false.B).asUInt.orR
     uops(i).snapshotSlot      := intFreeList.io.snapshotEnqIndex
     uops(i).eliminatedMove    := isMove(i)
-    uops(i).isMove            := isMove(i)
-    uops(i).replayInst        := false.B
-    uops(i).srcState          := 0.U.asTypeOf(uops(i).srcState)
-    uops(i).srcLoadDependency := 0.U.asTypeOf(uops(i).srcLoadDependency)
-    // 访存队列序号由 Dispatch 填写。
-    uops(i).lqIdx             := 0.U
-    uops(i).sqIdx             := 0.U
-    uops(i).snapshot          := allowSnpt && FuType.isControlFlow(io.in(i).bits.fuType) && io.in(i).fire
+    snapshot(i)               := allowSnpt && FuType.isControlFlow(io.in(i).bits.fuType) && io.in(i).fire
   }
 
   // FreeList 在 T0 拍快照 headPtr，RAT 内部再打一拍拍快照 spec_table(与昆明湖一致)。
@@ -296,14 +289,14 @@ class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: B
     ratManager.io.intRenamePorts(i).wen  :=
       needIntDest(
         i
-      ) && intFreeList.io.canAllocate && intFreeList.io.doAllocate && !recoveryBlock && !io.redirect.valid
+      ) && intFreeList.io.canAllocate && intFreeList.io.doAllocate && !io.recovering && !io.redirect.valid
     ratManager.io.intRenamePorts(i).addr := io.in(i).bits.logicalDest
     ratManager.io.intRenamePorts(i).data := pdest(i)
 
     ratManager.io.fpRenamePorts(i).wen  :=
       needFpDest(
         i
-      ) && fpFreeList.io.canAllocate && fpFreeList.io.doAllocate && !recoveryBlock && !io.redirect.valid
+      ) && fpFreeList.io.canAllocate && fpFreeList.io.doAllocate && !io.recovering && !io.redirect.valid
     ratManager.io.fpRenamePorts(i).addr := io.in(i).bits.logicalDest
     ratManager.io.fpRenamePorts(i).data := allocatedDest(i)
   }
@@ -328,10 +321,10 @@ class AnsRename(val params: BundleParams = BundleParams(), val phasedRecovery: B
   val anyInputValid = VecInit(io.in.map(_.valid)).asUInt.orR
   io.stallReason.integerFreeList  := anyInputValid && !intFreeList.io.canAllocate
   io.stallReason.floatingFreeList := anyInputValid && !fpFreeList.io.canAllocate
-  io.stallReason.walk             := recoveryBlock
+  io.stallReason.walk             := io.recovering
   io.stallReason.redirect         := io.redirect.valid
   io.stallReason.downstream       :=
-    anyInputValid && freeListsReady && !recoveryBlock && !io.redirect.valid && !dispatchCanAccept
+    anyInputValid && freeListsReady && !io.recovering && !io.redirect.valid && !dispatchCanAccept
 
   io.debugIntRat       := ratManager.io.debugIntRat
   io.debugFpRat        := ratManager.io.debugFpRat

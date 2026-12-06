@@ -44,9 +44,8 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     case other     => fail(s"unsupported test input: $other")
   }
 
-  private def idle(dut: AnsRob): Unit = {
-    zero(dut.io.enq.probe)
-    dut.io.pcRead.foreach { r => zero(r.valid); zero(r.ftqPtr); zero(r.ftqOffset) }
+  private def idle(dut: AnsRobTestHarness): Unit = {
+    zero(dut.io.pcResponse)
     zero(dut.io.enq.needAlloc)
     zero(dut.io.enq.req)
     zero(dut.io.snapshotRestore)
@@ -62,21 +61,18 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.csr.criticalErrorState.poke(false.B)
   }
 
-  private def resetRob(dut: AnsRob): Unit = {
+  private def resetRob(dut: AnsRobTestHarness): Unit = {
     idle(dut)
     dut.reset.poke(true.B)
     dut.clock.step()
     dut.reset.poke(false.B)
   }
 
-  private def enqueue(dut: AnsRob, lane: Int, index: Int, size: Int = 1): Unit = {
+  private def enqueue(dut: AnsRobTestHarness, lane: Int, index: Int, size: Int = 1): Unit = {
     dut.io.enq.needAlloc(lane).poke(true.B)
     val req = dut.io.enq.req(lane)
     req.valid.poke(true.B)
     req.bits.robIdx.poke(index.U)
-    dut.io.enq.probe(lane).valid.poke(true.B)
-    dut.io.enq.probe(lane).bits.base.poke(0x1000.U)
-    dut.io.enq.probe(lane).bits.first.poke(true.B)
     req.bits.lastIsRvc.poke(false.B)
     req.bits.group.retireCount.poke(size.U)
     req.bits.group.numWB.poke(size.U)
@@ -88,7 +84,7 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     req.bits.intWen.poke(true.B)
   }
 
-  private def expectNoRetirement(dut: AnsRob): Unit = {
+  private def expectNoRetirement(dut: AnsRobTestHarness): Unit = {
     dut.io.commits.commitValid.foreach(_.expect(false.B))
     dut.io.commits.walkValid.foreach(_.expect(false.B))
     dut.io.rabCommits.commitValid.foreach(_.expect(false.B))
@@ -188,7 +184,7 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  private def complete(dut: AnsRob, port: Int, index: Int, member: Int = 0, data: Boolean = false): Unit = {
+  private def complete(dut: AnsRobTestHarness, port: Int, index: Int, member: Int = 0, data: Boolean = false): Unit = {
     val wb = dut.io.writeback(port)
     wb.valid.poke(true.B)
     wb.bits.robIdx.poke(index.U)
@@ -196,7 +192,7 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     wb.bits.completionIdx.poke((if (data) 1 else 0).U)
   }
 
-  private def recover(dut: AnsRob, target: Int, itself: Boolean): Seq[Int] = {
+  private def recover(dut: AnsRobTestHarness, target: Int, itself: Boolean): Seq[Int] = {
     idle(dut)
     dut.io.redirectIn.valid.poke(true.B)
     dut.io.redirectIn.bits.robIdx.poke(target.U)
@@ -222,10 +218,10 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     walked.toSeq
   }
 
-  behavior of "AnsRob"
+  behavior of "AnsRobTestHarness"
 
   it should "reserve dispatch capacity and release entries through an ordered completion prefix" in {
-    test(new AnsRob(params, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new AnsRobTestHarness(params, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetRob(dut)
       for (base <- 0 until 120 by 4) {
         idle(dut)
@@ -259,7 +255,7 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "merge split compressed groups and independent same-cycle member completions" in {
-    test(new AnsRob(params, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new AnsRobTestHarness(params, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetRob(dut)
       enqueue(dut, 0, 0, 3)
       enqueue(dut, 1, 0, 3)
@@ -303,7 +299,7 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "require both store events, one atomic event and final load completion" in {
-    test(new AnsRob(params, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new AnsRobTestHarness(params, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetRob(dut)
       for (lane <- 0 until 3) enqueue(dut, lane, lane)
       dut.io.enq.req(0).bits.group.numWB.poke(2.U)
@@ -332,7 +328,7 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "trap only the oldest fault, cancel an unfinished store and distinguish replay from flush-after" in {
-    test(new AnsRob(params, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new AnsRobTestHarness(params, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetRob(dut)
       enqueue(dut, 0, 0)
       enqueue(dut, 1, 1)
@@ -402,7 +398,7 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "honor interrupt, MMIO, WFI and critical-error boundaries" in {
-    test(new AnsRob(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new AnsRobTestHarness(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetRob(dut)
       enqueue(dut, 0, 0)
       dut.clock.step()
@@ -453,7 +449,7 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "replay surviving mappings and discard late younger writeback on repeated redirects" in {
-    test(new AnsRob(params, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new AnsRobTestHarness(params, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetRob(dut)
       for (base <- 0 until 12 by 4) {
         idle(dut)
@@ -491,7 +487,7 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "match a seeded queue model over pointer wrap, out-of-order completion and simultaneous enqueue/commit" in {
-    test(new AnsRob(params, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new AnsRobTestHarness(params, 4)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetRob(dut)
       val random       = new scala.util.Random(0x524f42L)
       val queue        = scala.collection.mutable.ArrayBuffer.empty[Int]
@@ -535,13 +531,12 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
   it should "accept interrupts after every scalar class and use resolved control-flow successors" in {
-    test(new AnsRob(params, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(params, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       for (fu <- Seq(FuType.alu, FuType.ldu, FuType.stu, FuType.mou, FuType.csr, FuType.fence, FuType.jmp)) {
         resetRob(d)
         enqueue(d, 0, 0)
         d.io.enq.req(0).bits.group.numWB.poke((if (fu == FuType.stu) 2 else 1).U)
-        d.io.enq.probe(0).bits.needTarget.poke((fu == FuType.jmp).B)
-        d.io.enq.req(0).bits.needTarget.poke((fu == FuType.jmp).B)
+        d.io.enq.req(0).bits.isControlFlow.poke((fu == FuType.jmp).B)
         d.io.enq.req(0).bits.blockBackward.poke(true.B)
         d.clock.step(); idle(d)
         d.io.csr.interrupt.valid.poke(true.B); d.io.csr.interrupt.bits.cause.poke(7.U)
@@ -550,12 +545,12 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
         complete(d, 0, 0)
         if (fu == FuType.stu) complete(d, 1, 0, data = true)
         if (fu == FuType.jmp) {
-          d.io.writeback(0).bits.nextValid.get.poke(true.B)
-          d.io.writeback(0).bits.value.get.poke(0x7002.U)
+          d.io.pcResponse.valid.poke(true.B)
+          d.io.pcResponse.bits.poke(0x7002.U)
         }
         d.clock.step(); zero(d.io.writeback)
         d.io.commits.commitValid(0).expect(false.B)
-        d.clock.step() // row cache and target table capture the same registered completion
+        d.clock.step() // row cache captures the registered completion
         d.io.commits.commitValid(0).expect(true.B)
         d.io.csr.trap.valid.expect(false.B)
         d.io.precisePending.expect(true.B)
@@ -568,7 +563,7 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
   it should "take empty ROB interrupts only with an initialized architectural PC" in {
-    test(new AnsRob(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new AnsRobTestHarness(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       resetRob(d)
       d.io.csr.interrupt.valid.poke(true.B); d.io.csr.interrupt.bits.cause.poke(11.U)
       d.io.csr.interrupt.bits.targetPrivilege.poke(3.U)
@@ -584,42 +579,28 @@ class AnsRobSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "backpressure a full target table and reuse capacity after a resolved branch retires" in {
-    test(new AnsRob(params, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+  it should "admit more than 32 unresolved control-flow entries without target-slot backpressure" in {
+    test(new AnsRobTestHarness(params, 2)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       resetRob(d)
-      for (base <- 0 until 32 by 4) {
+      for (base <- 0 until 40 by 4) {
         idle(d)
         for (lane <- 0 until 4) {
           enqueue(d, lane, base + lane)
-          d.io.enq.probe(lane).bits.needTarget.poke(true.B)
-          d.io.enq.req(lane).bits.needTarget.poke(true.B)
+          d.io.enq.req(lane).bits.isControlFlow.poke(true.B)
         }
         d.io.enq.canAcceptForDispatch.expect(true.B)
         d.clock.step()
       }
       idle(d)
-      d.io.enq.probe(0).valid.poke(true.B)
-      d.io.enq.probe(0).bits.first.poke(true.B)
-      d.io.enq.probe(0).bits.needTarget.poke(true.B)
-      d.io.enq.probe(0).bits.base.poke(0x1000.U)
-      d.io.enq.canAcceptForDispatch.expect(false.B)
-      // A younger target cannot release the head, even when its target is ready.
+      d.io.debug.occupancy.expect(40.U)
       complete(d, 0, 1)
-      d.io.writeback(0).bits.nextValid.get.poke(true.B)
-      d.io.writeback(0).bits.value.get.poke(0x3000.U)
       d.clock.step(); zero(d.io.writeback); d.clock.step()
       d.io.commits.commitValid.foreach(_.expect(false.B))
-      d.io.enq.canAcceptForDispatch.expect(false.B)
       complete(d, 0, 0)
-      d.io.writeback(0).bits.nextValid.get.poke(true.B)
-      d.io.writeback(0).bits.value.get.poke(0x2000.U)
-      d.clock.step(); zero(d.io.writeback)
-      d.io.commits.commitValid(0).expect(false.B)   // completion updates the table next edge
-      d.clock.step(); d.io.commits.commitValid(0).expect(true.B)
-      d.io.enq.canAcceptForDispatch.expect(false.B) // no same-cycle free bypass
-      d.clock.step(); d.io.enq.canAcceptForDispatch.expect(true.B)
-      d.io.debug.occupancy.expect(30.U)
+      d.clock.step(); zero(d.io.writeback); d.clock.step()
+      d.io.commits.commitValid(0).expect(true.B)
+      d.io.commits.commitValid(1).expect(true.B)
+      d.clock.step(); d.io.debug.occupancy.expect(38.U)
     }
   }
-
 }

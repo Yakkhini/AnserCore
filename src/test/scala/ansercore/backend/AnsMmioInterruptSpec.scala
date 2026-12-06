@@ -46,6 +46,8 @@ private class AnsInterruptObservedBackend(allowTerminalFault: Boolean = false) e
 private class AnsMmioInterruptHarness(faultFirstTransaction: Boolean = false) extends Module {
   val p       = BundleParams()
   val io      = IO(new Bundle {
+    val ftqPublish         = Flipped(Decoupled(new ansercore.backend.datapath.AnsFtqBlock(p)))
+    val ftqRestartPtr      = Output(Valid(new FtqPtr(p)))
     val in                 = Vec(p.renameWidth, Flipped(Decoupled(new StaticInst(p))))
     val mtip               = Input(Bool())
     val allowGrant         = Input(Bool())
@@ -68,6 +70,8 @@ private class AnsMmioInterruptHarness(faultFirstTransaction: Boolean = false) ex
     val storeValue         = Output(UInt(p.xlen.W))
   })
   val backend = Module(new AnsInterruptObservedBackend(allowTerminalFault = faultFirstTransaction))
+  backend.io.ftqPublish    <> io.ftqPublish
+  io.ftqRestartPtr         := backend.io.ftqRestartPtr
   backend.io.in            <> io.in
   backend.io.platform      := 0.U.asTypeOf(backend.io.platform)
   backend.io.platform.mtip := io.mtip
@@ -208,11 +212,14 @@ class AnsMmioInterruptSpec extends AnyFlatSpec with ChiselScalatestTester with M
   private def memory(store: Boolean): BigInt         = if (store) BigInt("0041b023", 16) else BigInt("0001b283", 16)
 
   private class Driver(d: AnsMmioInterruptHarness, expectInterrupt: Boolean = true) {
+    val ftq                                                                       =
+      new FtqTestDriver(d.io.ftqPublish, d.io.ftqRestartPtr, d.io.redirect, d.clock, d.io.in, Some(() => step()))
     var traps                                                                     = 0
     var trapPcs                                                                   = Vector.empty[BigInt]
     var redirects                                                                 = Vector.empty[(BigInt, Boolean)]
     var commits                                                                   = 0
     def step(n: Int = 1): Unit                                                    = for (_ <- 0 until n) {
+      ftq.observe()
       if (d.io.trapFire.peek().litToBoolean) {
         traps += 1; trapPcs :+= d.io.trap.bits.pc.peek().litValue
         d.io.trap.bits.isInterrupt.expect(expectInterrupt.B)
@@ -231,15 +238,15 @@ class AnsMmioInterruptSpec extends AnyFlatSpec with ChiselScalatestTester with M
     }
     def send(instr: BigInt, pc: Int, younger: Option[InstructionAt] = None): Unit = {
       d.io.in.foreach { x => x.valid.poke(false.B); IssueTestUtils.zero(x.bits) }
-      d.io.in(0).valid.poke(true.B); d.io.in(0).bits.instr.poke(instr.U); d.io.in(0).bits.pc.poke(pc.U);
-      d.io.in(0).bits.ftqPtr.value.poke(((pc >> 4) & 63).U);
-      d.io.in(0).bits.ftqPtr.flag.poke((((pc >> 10) & 1) != 0).B); d.io.in(0).bits.ftqOffset.poke(((pc & 15) / 2).U)
+      // This scenario models a frontend that predicted MRET's target and already fetched the MMIO.
+      // Publish that control-flow edge before either instruction enters the backend.
+      if (instr == mret) younger.foreach(instruction => ftq.publish(pc, 0, instruction.pc, taken = true))
+      d.io.in(0).valid.poke(true.B); d.io.in(0).bits.instr.poke(instr.U);
+      ftq.anchor(d.io.in(0).bits, pc)
       younger.foreach { instruction =>
         d.io.in(1).valid.poke(true.B)
-        d.io.in(1).bits.instr.poke(instruction.bits.U); d.io.in(1).bits.pc.poke(instruction.pc.U);
-        d.io.in(1).bits.ftqPtr.value.poke(((instruction.pc >> 4) & 63).U);
-        d.io.in(1).bits.ftqPtr.flag.poke((((instruction.pc >> 10) & 1) != 0).B);
-        d.io.in(1).bits.ftqOffset.poke(((instruction.pc & 15) / 2).U)
+        d.io.in(1).bits.instr.poke(instruction.bits.U);
+        ftq.anchor(d.io.in(1).bits, instruction.pc)
       }
       until(d.io.in(0).ready.peek().litToBoolean)
       step(); d.io.in.foreach(_.valid.poke(false.B))
@@ -406,7 +413,7 @@ class AnsMmioInterruptSpec extends AnyFlatSpec with ChiselScalatestTester with M
           run.send(memory(store), target)
           run.until(
             d.io.requestPending.peek().litToBoolean && d.io.debug.rob.head.valid.peek().litToBoolean &&
-              d.io.debug.rob.head.ftqOffset.peek().litValue == ((target & 15) / 2)
+              d.io.debug.rob.head.ftqOffset.peek().litValue == run.ftq.offset(target)
           )
           if (afterGrant) run.until(d.io.granted.peek().litToBoolean)
           d.io.mtip.poke(true.B); d.io.interrupt.expect(true.B)

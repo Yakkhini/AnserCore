@@ -11,9 +11,10 @@ object Main extends App {
   val targetDir   = args.headOption.getOrElse("build")
   // Optional second argument selects the retirement-width comparison; Rename/RAB remain four-wide.
   val commitWidth = args.lift(1).map(_.toInt).getOrElse(BundleParams().commitWidth)
+  val enableRegCache = args.lift(2).map(_.toBoolean).getOrElse(false)
   require(Set(4, 8).contains(commitWidth), "backend retirement configuration must be 4 or 8")
   ChiselStage.emitSystemVerilogFile(
-    new AnsBackend(BundleParams(commitWidth = commitWidth)),
+    new AnsBackend(BundleParams(commitWidth = commitWidth, enableRegCache = enableRegCache)),
     Array("--target-dir", targetDir),
   )
 }

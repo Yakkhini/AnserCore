@@ -121,25 +121,38 @@ class AnsExuStubSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
         imm:               Int,
         a:                 BigInt,
         b:                 BigInt,
-        target:            Int,
+        target:            BigInt,
         correctPrediction: Boolean,
-      ): Unit = {
-        val port = AnsIssueParams.allExus.indexWhere(_.fuTypes.contains(fu))
+        taken:             Boolean = true,
+        directionMismatch: Boolean = false,
+      ): Unit                     = {
+        val port       = AnsIssueParams.allExus.indexWhere(_.fuTypes.contains(fu))
         port should be >= 0
-        val in   = d.io.in(port)
+        val in         = d.io.in(port)
         zero(in.bits)
         in.bits.localFu.get.poke((if (fu == FuType.jmp) 1 else 0).U); in.bits.op.get.poke(op)
         in.bits.imm.get.poke(imm.U)
         in.bits.src.get(0).poke(a.U); in.bits.src.get(1).poke(b.U)
         in.bits.pc.get.poke(0x1000.U); in.bits.isRvc.get.poke(true.B)
+        val prediction = in.bits.prediction.get
+        prediction.valid.poke(true.B)
+        prediction.taken.poke((taken ^ directionMismatch).B)
+        prediction.target.poke((if (correctPrediction) target else target ^ 0x20).U)
         in.valid.poke(true.B)
-        var seen = 0
+        var seen       = 0
         for (_ <- 0 until 8) {
           if (d.io.out(port).valid.peek().litToBoolean) {
             seen += 1
             d.io.out(port).bits.branchTarget.get.expect(target.U)
             if (fu == FuType.jmp) d.io.out(port).bits.data(0).expect(0x1002.U)
-            d.io.out(port).bits.branchRedirect.get.expect(true.B)
+            d.io.out(port).bits.branchTaken.get.expect(taken.B)
+            d.io.out(port).bits.branchAccessFault.get.expect(((target >> 48) != 0).B)
+            d.io
+              .out(port)
+              .bits
+              .branchRedirect
+              .get
+              .expect((!correctPrediction || directionMismatch || (target >> 48) != 0).B)
           }
           d.clock.step(); in.valid.poke(false.B)
         }
@@ -148,9 +161,12 @@ class AnsExuStubSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       check(FuType.jmp, JumpOpType.jal, ImmType.j, 8, 0, 0, 0x1010, true)
       check(FuType.jmp, JumpOpType.jalr, ImmType.i, 0xfff, 0x2002, 0, 0x2000, false)
       check(FuType.brh, BRUOpType.beq, ImmType.b, 8, 5, 5, 0x1010, true)
-      check(FuType.brh, BRUOpType.bne, ImmType.b, 8, 5, 5, 0x1002, false)
+      check(FuType.brh, BRUOpType.bne, ImmType.b, 8, 5, 5, 0x1002, false, taken                     = false)
       check(FuType.brh, BRUOpType.blt, ImmType.b, 8, (BigInt(1) << 64) - 1, 1, 0x1010, true)
-      check(FuType.brh, BRUOpType.bltu, ImmType.b, 8, (BigInt(1) << 64) - 1, 1, 0x1002, true)
+      check(FuType.brh, BRUOpType.bltu, ImmType.b, 8, (BigInt(1) << 64) - 1, 1, 0x1002, true, taken = false)
+      check(FuType.brh, BRUOpType.beq, ImmType.b, 1, 5, 5, 0x1002, true, directionMismatch          = true)
+      val bad                     = BigInt("0001000000001000", 16)
+      check(FuType.jmp, JumpOpType.jalr, ImmType.i, 0, bad, 0, bad, true)
     }
   }
 

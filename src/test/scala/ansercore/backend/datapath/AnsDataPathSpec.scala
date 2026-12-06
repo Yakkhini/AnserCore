@@ -7,7 +7,8 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import ansercore.backend.Bundles._
-import ansercore.backend.issue.IssueTestUtils.zero
+import ansercore.backend.issue.{AnsIssueParams, IssueTestUtils}
+import IssueTestUtils.zero
 
 class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   behavior of "AnsDataPath"
@@ -17,6 +18,8 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
       zero(dut.io.flush)
       zero(dut.io.ldCancel)
       dut.io.pcRead.foreach(_.pc.poke(0.U))
+      dut.io.bjuPcRead.pc.poke(0.U); dut.io.bjuPcRead.predictedTaken.poke(false.B);
+      dut.io.bjuPcRead.predictedNext.poke(0.U)
       zero(dut.io.intWriteBack)
       zero(dut.io.fpWriteBack)
       zero(dut.io.wbBusyTableWrite)
@@ -180,6 +183,43 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
         dut.clock.step(); dut.io.fromIQ(0).valid.poke(false.B)
         dut.io.toBypassNetwork(0).ready.poke(false.B); dut.clock.step()
       }
+    }
+  }
+
+  it should "read integer RegCache data only when the feature is elaborated on" in {
+    val params = BundleParams(enableRegCache = true)
+    test(new AnsDataPath(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+      zero(dut.io.flush)
+      zero(dut.io.ldCancel)
+      zero(dut.io.intWriteBack)
+      zero(dut.io.fpWriteBack)
+      zero(dut.io.wbBusyTableWrite)
+      dut.io.pcRead.foreach(_.pc.poke(0.U))
+      dut.io.bjuPcRead.pc.poke(0.U)
+      dut.io.bjuPcRead.predictedTaken.poke(false.B)
+      dut.io.bjuPcRead.predictedNext.poke(0.U)
+      dut.io.fromIQ.foreach { in => in.valid.poke(false.B); zero(in.bits) }
+      dut.io.toBypassNetwork.foreach(_.ready.poke(true.B))
+      dut.reset.poke(true.B); dut.clock.step(2); dut.reset.poke(false.B)
+
+      // An integer WB writes both PRF and RegCache slot 0, then advances its replacement pointer.
+      dut.io.intWriteBack(0).wen.poke(true.B)
+      dut.io.intWriteBack(0).addr.poke(7.U)
+      dut.io.intWriteBack(0).data.poke(0xCAFE.U)
+      dut.clock.step()
+      dut.io.intWriteBack(0).wen.poke(false.B)
+      dut.io.toIq.rcDest.get(0).expect(1.U)
+
+      val in = dut.io.fromIQ(0)
+      in.valid.poke(true.B)
+      in.bits.srcType(0).poke(SrcType.integer.U)
+      in.bits.psrc(0).poke(7.U)
+      in.bits.regCacheIdx.get(0).poke(0.U)
+      in.bits.common.fuType.poke(FuType.alu.U)
+      in.bits.common.dataSources(0).poke(DataSource.regCache.U)
+      dut.clock.step()
+      dut.io.rcData.get(0)(0).expect(0xCAFE.U)
+      in.valid.poke(false.B)
     }
   }
 }

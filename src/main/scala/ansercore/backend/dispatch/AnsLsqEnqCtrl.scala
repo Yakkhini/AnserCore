@@ -43,10 +43,10 @@ class AnsLsqEnqCtrl(val params: BundleParams = BundleParams()) extends Module {
   val canAccept = RegInit(false.B)
 
   val needLQ = VecInit(io.enq.req.map { r =>
-    r.valid && (FuType.isLoad(r.bits.fuType) || FuType.isAtomic(r.bits.fuType))
+    r.valid && r.bits.allocate(0)
   })
   val needSQ = VecInit(io.enq.req.map { r =>
-    r.valid && (FuType.isStore(r.bits.fuType) || FuType.isAtomic(r.bits.fuType))
+    r.valid && r.bits.allocate(1)
   })
 
   val lqCum = Wire(Vec(width + 1, UInt(allocWidth.W)))
@@ -102,8 +102,8 @@ class AnsLsqEnqCtrl(val params: BundleParams = BundleParams()) extends Module {
   for (i <- 0 until width) {
     val doEnq = io.enq.req(i).valid && io.enq.iqAccept(i) && !io.redirect.valid && canAccept
     val bits  = Wire(new AnsLsqAllocation(params))
-    bits.fromDyn(io.enq.req(i).bits)
-    bits.lqIdx            := io.enq.resp(i).lqIdx
+    io.enq.req(i).bits.elements.foreach { case (name, value) => bits.elements(name) := value }
+    bits.lqIdx := io.enq.resp(i).lqIdx
     bits.sqIdx            := io.enq.resp(i).sqIdx
     io.toLsq.req(i).valid := RegNext(doEnq, false.B)
     io.toLsq.req(i).bits  := RegEnable(bits, doEnq)

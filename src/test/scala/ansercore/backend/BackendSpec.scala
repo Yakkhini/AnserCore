@@ -3,6 +3,7 @@ package ansercore.backend
 import chisel3._
 import chiseltest._
 import chiseltest.simulator.VerilatorBackendAnnotation
+import org.scalatest.BeforeAndAfterEach
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
@@ -15,8 +16,16 @@ import ansercore.backend.dispatch.AnsDispatchParams
   * Backend 暴露前端、平台、访存接口和 debug 镜像；ROB/CSR/IQ 的连接在内部。需要直接驱动控制总线的用例放在 CtrlBlockSpec。完整后端包含全部 IQ，使用 Verilator 避免 Treadle
   * 的逐拍解释开销。
   */
-class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
-  private val params = BundleParams(renameWidth = 4)
+class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers with BeforeAndAfterEach {
+  private val params                              = BundleParams(renameWidth = 4)
+  private val frontends                           = scala.collection.mutable.Map.empty[AnsBackend, FtqTestDriver]
+  private def front(d: AnsBackend): FtqTestDriver = frontends(d)
+
+  override protected def afterEach(): Unit = {
+    // Drivers reference their DUT; release each elaborated backend between cases.
+    frontends.clear()
+    super.afterEach()
+  }
 
   private def rType(funct7: Int, rs2: Int, rs1: Int, funct3: Int, rd: Int, opcode: Int): BigInt =
     (BigInt(funct7) << 25) | (BigInt(rs2) << 20) | (BigInt(rs1) << 15) |
@@ -32,11 +41,9 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
   private def clearStatic(inst: StaticInst): Unit = {
     inst.instr.poke(0.U)
-    inst.pc.poke(0.U)
-    inst.fetchFaultAddress.valid.poke(false.B)
-    inst.fetchFaultAddress.bits.poke(0.U)
+    inst.fetchFaultSecondHalf.poke(false.B)
+
     inst.exceptionBits.poke(0.U)
-    inst.predictedTaken.poke(false.B)
     inst.isLastInFtqEntry.poke(false.B)
     inst.ftqPtr.value.poke(0.U)
     inst.ftqPtr.flag.poke(false.B)
@@ -66,21 +73,21 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   private def resetBackend(dut: AnsBackend): Unit = {
+    frontends(dut) =
+      new FtqTestDriver(dut.io.ftqPublish, dut.io.ftqRestartPtr, dut.io.frontendRedirect, dut.clock, dut.io.in)
     dut.reset.poke(true.B)
     idle(dut)
-    dut.clock.step()
+    front(dut).step()
     dut.reset.poke(false.B)
-    dut.clock.step(4)
+    front(dut).step(4)
   }
 
   private def drive(dut: AnsBackend, lane: Int, instr: BigInt, pc: Int = 0x1000): Unit = {
     dut.io.in(lane).valid.poke(true.B)
     clearStatic(dut.io.in(lane).bits)
     dut.io.in(lane).bits.instr.poke(instr.U)
-    dut.io.in(lane).bits.pc.poke(pc.U)
-    dut.io.in(lane).bits.ftqPtr.value.poke(((pc >> 4) & 63).U)
-    dut.io.in(lane).bits.ftqPtr.flag.poke((((pc >> 10) & 1) != 0).B)
-    dut.io.in(lane).bits.ftqOffset.poke(((pc & 15) / 2).U)
+
+    front(dut).anchor(dut.io.in(lane).bits, pc)
   }
 
   behavior of "AnsBackend"
@@ -91,15 +98,15 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       val addi = iType(11, 0, 0, 1, 0x13)
       drive(dut, 0, addi, pc = 0x2000)
       dut.io.in(0).ready.expect(true.B)
-      dut.clock.step()
+      front(dut).step()
       dut.io.in(0).valid.poke(false.B)
 
       dut.io.debug.renameInValid(0).expect(true.B)
       dut.io.debug.renameIn(0).instr.expect(addi.U)
-      dut.io.debug.renameIn(0).pc.expect(0x2000.U)
+      front(dut).pcFor(dut.io.debug.renameIn(0).ftqPtr, dut.io.debug.renameIn(0).ftqOffset) shouldBe BigInt(0x2000)
       dut.io.debug.renameIn(0).fuOpType.expect(ALUOpType.add)
 
-      dut.clock.step()
+      front(dut).step()
       dut.io.debug.renameInValid(0).expect(false.B)
     }
   }
@@ -114,7 +121,7 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.debug.fpRat(0)(1).addr.expect(12.U)
       dut.io.debug.fpRat(0)(2).addr.expect(13.U)
 
-      dut.clock.step()
+      front(dut).step()
       dut.io.in(0).valid.poke(false.B)
       dut.io.debug.renameIn(0).logicalSrc(2).expect(13.U)
       dut.io.debug.renameIn(0).srcType(2).expect(SrcType.floating.U)
@@ -126,7 +133,7 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       resetBackend(dut)
       drive(dut, 0, iType(1, 6, 1, 5, 0x13)) // slli x5, x6, 1
       drive(dut, 1, rType(0, 7, 5, 0, 5, 0x33), pc = 0x1004) // add x5, x5, x7
-      dut.clock.step()
+      front(dut).step()
       dut.io.in.foreach(_.valid.poke(false.B))
 
       dut.io.debug.renameInValid(0).expect(true.B)
@@ -137,10 +144,10 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.debug.renameIn(0).srcType(1).expect(SrcType.integer.U)
       dut.io.debug.fusionInfo(0).rs2FromRs2.expect(true.B)
       dut.io.debug.renameIn(0).retireCount.expect(2.U)
-      dut.io.debug.renameIn(0).nextPc.expect(0x1008.U)
+      dut.io.debug.renameIn(0).lastIsRvc.expect(false.B)
       var cycles = 0
       while (!dut.io.ftqCommit.valid.peek().litToBoolean && cycles < 100) {
-        dut.clock.step(); cycles += 1
+        front(dut).step(); cycles += 1
       }
       cycles should be < 100
       dut.io.debug.robCommits.info(0).retireCount.expect(2.U)
@@ -148,27 +155,35 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  it should "preserve a cross-page fetch fault address through decode and the precise trap" in {
-    test(new AnsBackend(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
-      resetBackend(dut)
-      drive(dut, 0, iType(1, 0, 0, 1, 0x13), pc = 0xffe)
-      dut.io.in(0).bits.exceptionBits.poke((BigInt(1) << FetchExceptionBits.pageFault).U)
-      dut.io.in(0).bits.fetchFaultAddress.valid.poke(true.B)
-      dut.io.in(0).bits.fetchFaultAddress.bits.poke(0x1000.U)
-      dut.clock.step()
-      dut.io.in(0).valid.poke(false.B)
+  for {
+    (fetchBit, cause, unifiedBit) <- Seq(
+                                       (FetchExceptionBits.pageFault, 12, AnsDecodeExceptionBits.fetchPageFault),
+                                       (FetchExceptionBits.accessFault, 1, AnsDecodeExceptionBits.fetchAccessFault),
+                                     )
+    second                        <- Seq(false, true)
+  } {
+    it should s"recover fetch fault $cause at halfword ${if (second) 1 else 0} despite an illegal placeholder" in {
+      test(new AnsBackend(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+        resetBackend(dut)
+        drive(dut, 0, 0, pc = 0xffe)
+        dut.io.in(0).bits.exceptionBits.poke((BigInt(1) << fetchBit).U)
+        dut.io.in(0).bits.fetchFaultSecondHalf.poke(second.B)
 
-      val bits     = dut.io.debug.renameIn(0).exceptionBits.peek().litValue
-      val expected = BigInt(1) << AnsDecodeExceptionBits.fetchPageFault
-      (bits & expected) shouldBe expected
-      dut.io.debug.renameIn(0).fetchFaultAddress.valid.expect(true.B)
-      dut.io.debug.renameIn(0).fetchFaultAddress.bits.expect(0x1000.U)
-      dut.clock.step(45)
-      dut.io.debug.csr.mepc.expect(0xffe.U)
-      dut.io.debug.csr.mtval.expect(0x1000.U)
-      dut.io.debug.csr.mcause.expect(12.U)
-      dut.io.debug.csr.minstret.expect(0.U)
-      dut.io.debug.rob.recovering.expect(false.B)
+        front(dut).step()
+        dut.io.in(0).valid.poke(false.B)
+
+        val bits     = dut.io.debug.renameIn(0).exceptionBits.peek().litValue
+        val expected = BigInt(1) << unifiedBit
+        (bits & expected) shouldBe expected
+        dut.io.debug.renameIn(0).fetchFaultSecondHalf.expect(second.B)
+
+        front(dut).step(45)
+        dut.io.debug.csr.mepc.expect(0xffe.U)
+        dut.io.debug.csr.mtval.expect((0xffe + (if (second) 2 else 0)).U)
+        dut.io.debug.csr.mcause.expect(cause.U)
+        dut.io.debug.csr.minstret.expect(0.U)
+        dut.io.debug.rob.recovering.expect(false.B)
+      }
     }
   }
 
@@ -176,7 +191,7 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     test(new AnsBackend(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       drive(dut, 0, 0) // table miss -> illegal
-      dut.clock.step()
+      front(dut).step()
       dut.io.in(0).valid.poke(false.B)
 
       val bits      = dut.io.debug.renameIn(0).exceptionBits.peek().litValue
@@ -192,7 +207,7 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
           dut.io.frontendRedirect.bits.flushItself.expect(true.B)
           dut.io.frontendRedirect.bits.robIdx.expect(0.U)
         }
-        dut.clock.step()
+        front(dut).step()
       }
       redirects shouldBe 1
       dut.io.debug.rob.recovering.expect(false.B)
@@ -205,9 +220,9 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       resetBackend(dut)
       drive(dut, 0, iType(1, 0, 0, 1, 0x13), pc = 0x1000) // addi x1, x0, 1
       drive(dut, 1, iType(2, 1, 0, 2, 0x13), pc = 0x1004) // addi x2, x1, 2
-      dut.clock.step()
+      front(dut).step()
       dut.io.in.foreach(_.valid.poke(false.B))
-      dut.clock.step()
+      front(dut).step()
 
       dut.io.debug.iqEnq(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ0)).valid.expect(true.B)
       dut.io.debug.iqEnq(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ0)).bits.pdest.expect(1.U)
@@ -216,27 +231,93 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.debug.iqEnq(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ1)).bits.pdest.expect(2.U)
     }
   }
+  it should "redirect a younger mispredicted branch before the blocked head load retires" in {
+    test(new AnsBackend(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+      resetBackend(d)
+      drive(d, 0, BigInt("00003083", 16), 0x1000) // ld x1,0(x0), no memory response
+      drive(d, 1, BigInt("0080006f", 16), 0x1004) // jal x0,+8
+      drive(d, 2, iType(1, 0, 0, 2, 0x13), 0x1008)
+      front(d).step(); d.io.in.foreach(_.valid.poke(false.B))
+      var cycles = 0
+      while (!d.io.frontendRedirect.valid.peek().litToBoolean && cycles < 80) {
+        d.io.debug.robCommits.commitValid.foreach(_.expect(false.B))
+        front(d).step(); cycles += 1
+      }
+      cycles should be < 80
+      d.io.frontendRedirect.bits.isBranch.expect(true.B)
+      d.io.frontendRedirect.bits.target.expect(0x100c.U)
+      d.io.debug.robCommits.commitValid.foreach(_.expect(false.B))
+      d.io.debug.csr.minstret.expect(0.U)
+      front(d).step(3)
+    }
+  }
+
+  it should "retire a correctly predicted jump without a redirect or a target-table update" in {
+    test(new AnsBackend(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+      resetBackend(d)
+      front(d).publish(0x1000, 0, 0x1008, taken = true)
+      front(d).publish(0x1008, 6, 0x1018)
+      drive(d, 0, BigInt("0080006f", 16), 0x1000)
+      front(d).step(); d.io.in.foreach(_.valid.poke(false.B))
+      var retired = 0
+      for (_ <- 0 until 45) {
+        d.io.frontendRedirect.valid.expect(false.B)
+        retired += d.io.debug.robCommits.commitValid.count(_.peek().litToBoolean)
+        front(d).step()
+      }
+      retired shouldBe 1
+      d.io.debug.csr.minstret.expect(1.U)
+    }
+  }
+
+  it should "keep a noncompact fetch PC distinct from its low-address alias through the CSR trap" in {
+    test(new AnsBackend(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+      resetBackend(d)
+      val bad = BigInt("0001000000001000", 16)
+      front(d).publish(bad, 0, bad + 4, fault = true)
+      val in  = d.io.in(0)
+      clearStatic(in.bits); in.bits.instr.poke(0x13.U);
+      front(d).anchor(in.bits, bad)
+      in.bits.exceptionBits.poke((BigInt(1) << FetchExceptionBits.accessFault).U)
+      in.bits.fetchFaultSecondHalf.poke(false.B);
+      in.valid.poke(true.B); front(d).step(); in.valid.poke(false.B)
+      front(d).step(45)
+      d.io.debug.csr.mepc.expect(bad.U); d.io.debug.csr.mtval.expect(bad.U)
+      d.io.debug.csr.mcause.expect(1.U); d.io.debug.csr.minstret.expect(0.U)
+    }
+  }
+
   for (width <- Seq(4, 8)) {
     it should s"retire a stream beyond ROB capacity and pointer wrap with $width retirement lanes without leaking rename resources" in {
       test(new AnsBackend(params.copy(commitWidth = width))).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
         resetBackend(dut)
         var accepted = 0
         var retired  = 0
-        var cycles   = 0
+        frontends(dut) = new FtqTestDriver(
+          dut.io.ftqPublish,
+          dut.io.ftqRestartPtr,
+          dut.io.frontendRedirect,
+          dut.clock,
+          dut.io.in,
+          Some { () =>
+            for (lane <- 0 until width if dut.io.debug.robCommits.commitValid(lane).peek().litToBoolean)
+              retired += dut.io.debug.robCommits.info(lane).retireCount.peek().litValue.toInt
+            dut.clock.step()
+          },
+        )
+        var cycles = 0
         while ((accepted < 300 || retired < 300) && cycles < 2000) {
           idle(dut)
           if (accepted < 300) drive(dut, 0, iType(17, 0, 0, 1, 0x13), pc = 0x1000 + accepted * 4)
           if (accepted < 300 && dut.io.in(0).ready.peek().litToBoolean) accepted += 1
-          for (lane <- 0 until width if dut.io.debug.robCommits.commitValid(lane).peek().litToBoolean)
-            retired += dut.io.debug.robCommits.info(lane).retireCount.peek().litValue.toInt
           dut.io.frontendRedirect.valid.expect(false.B)
-          dut.clock.step()
+          front(dut).step()
           cycles += 1
         }
         accepted shouldBe 300
         retired shouldBe 300
         idle(dut)
-        dut.clock.step(5)
+        front(dut).step(5)
         dut.io.debug.rob.occupancy.expect(0.U)
         dut.io.debug.rob.rabOccupancy.expect(0.U)
       }

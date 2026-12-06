@@ -32,7 +32,6 @@ class AnsRobIdentitySpec extends AnyFlatSpec with ChiselScalatestTester {
         d.io.readData.pendingWB.expect(0.U)
         d.clock.step(); zero(d.io.writeback)
         d.io.redirect.valid.poke(true.B); d.io.redirect.bits.robIdx.poke(((head + 1) & 255).U)
-        d.io.release(0).valid.expect(true.B)
         d.clock.step(); zero(d.io.redirect)
         d.io.readData.valid.expect(false.B)
       }
@@ -43,7 +42,7 @@ class AnsRobIdentitySpec extends AnyFlatSpec with ChiselScalatestTester {
       val p = BundleParams(commitWidth = width)
       val c = AnsRobParams.from(p)
       test(new AnsRobCommit(p, c)) { d =>
-        zero(d.io.candidates); zero(d.io.consumed); zero(d.io.lineTag); d.io.lineValid.poke(true.B); zero(d.io.target)
+        zero(d.io.candidates); zero(d.io.consumed); zero(d.io.lineTag); d.io.lineValid.poke(true.B)
         zero(d.io.blocked); zero(d.io.nonSpecBusy); zero(d.io.mmioBusy)
         zero(d.io.interruptPending); zero(d.io.wfiEvent); zero(d.io.criticalError); zero(d.io.oldestException)
         d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B)
@@ -55,7 +54,7 @@ class AnsRobIdentitySpec extends AnyFlatSpec with ChiselScalatestTester {
           for (slot <- 0 until 8) {
             val e = d.io.candidates(slot)
             e.valid.poke(true.B); e.allocFlag.poke(((base & 128) != 0).B)
-            e.group.numUops.poke(1.U); e.enqueuedUops.poke(1.U); e.group.retireCount.poke(1.U)
+            e.allEnqueued.poke(true.B); e.retireCount.poke(1.U)
             e.normalReady.poke(true.B); e.readyForFault.poke(true.B)
             e.ftqOffset.poke(slot.U)
             d.io.consumed(slot).poke((slot < first).B)

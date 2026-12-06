@@ -22,8 +22,8 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       uop.srcType(j).poke(SrcType.none.U)
       uop.srcState(j).poke(SourceState.ready.U)
       uop.srcLoadDependency(j).foreach(_.poke(0.U))
-      uop.useRegCache(j).poke(false.B)
-      uop.regCacheIdx(j).poke(0.U)
+      uop.useRegCache.foreach(_(j).poke(false.B))
+      uop.regCacheIdx.foreach(_(j).poke(0.U))
     }
     uop.intWen.poke(false.B)
     uop.fpWen.poke(false.B)
@@ -52,7 +52,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.wakeUpFromIQ(i).bits.loadDependency.foreach(_.poke(0.U))
       dut.io.wakeUpFromIQ(i).bits.is0Lat.poke(false.B)
       dut.io.wakeUpFromIQ(i).bits.robIdx.poke(0.U)
-      dut.io.wakeUpFromIQ(i).bits.rcDest.poke(0.U)
+      dut.io.wakeUpFromIQ(i).bits.rcDest.foreach(_.poke(0.U))
     }
     for (i <- 0 until iq.numDeq) {
       dut.io.exuBusy(i).poke(0.U)
@@ -66,11 +66,9 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
     for (d <- 0 until iq.numDeq) {
       dut.io.data0Resp(d).valid.poke(false.B)
-      dut.io.data0Resp(d).bits.robIdx.poke(0.U)
       dut.io.data0Resp(d).bits.fuType.poke(0.U)
       dut.io.data0Resp(d).bits.resp.poke(IssueRespType.block.U)
       dut.io.data1Resp(d).valid.poke(false.B)
-      dut.io.data1Resp(d).bits.robIdx.poke(0.U)
       dut.io.data1Resp(d).bits.fuType.poke(0.U)
       dut.io.data1Resp(d).bits.resp.poke(IssueRespType.block.U)
       dut.io.wbBusyTableRead(d).intWbBusyTable.poke(0.U)
@@ -110,7 +108,6 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     // data0 静默（保持 idle 的 valid=0），推进一拍到 data1 阶段。
     dut.clock.step()
     resp.valid.poke(true.B)
-    resp.bits.robIdx.poke(robIdx.U)
     resp.bits.fuType.poke(FuType.alu.U)
     resp.bits.resp.poke(IssueRespType.success.U)
     dut.clock.step()
@@ -138,7 +135,6 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.clock.step()
       dut.io.deq(0).valid.expect(true.B)
       dut.io.deq(0).bits.common.robIdx.expect(2.U)
-      dut.io.deq(0).bits.addrOH.expect(2.U)
       dut.io.deq(0).bits.common.dataSources(0).expect(DataSource.immediate.U)
     }
   }
@@ -169,13 +165,11 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.clock.step()
       wakeup.valid.poke(false.B)
       dut.io.deq(0).valid.expect(true.B)
-      dut.io.deq(0).bits.addrOH.expect((1 << (iq.numEnq + 1)).U)
       dut.io.deq(0).bits.common.robIdx.expect(2.U)
       dut.io.deq(0).bits.psrc(0).expect(6.U)
       dut.io.deq(0).bits.common.dataSources(0).expect(DataSource.forward.U)
       dut.io.deq(0).bits.common.exuSources(0).expect((iq.wakeupSourceExuIdx(1) + 1).U)
       dut.io.deq(0).bits.common.loadDependency(0).expect(2.U)
-      dut.io.deq(0).bits.common.isFirstIssue.expect(true.B)
     }
   }
 
@@ -343,7 +337,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
         dut.io.wakeUpFromIQ(0).bits.is0Lat.poke(wIs0Lat.B)
         dut.io.wakeUpFromIQ(0).bits.robIdx.poke(0.U)
         dut.io.wakeUpFromIQ(0).bits.loadDependency.foreach(_.poke(0.U))
-        dut.io.wakeUpFromIQ(0).bits.rcDest.poke(0.U)
+        dut.io.wakeUpFromIQ(0).bits.rcDest.foreach(_.poke(0.U))
 
         if (dut.io.deq(0).valid.peek().litToBoolean) {
           val pdest = dut.io.deq(0).bits.common.pdest.peek().litValue.toInt

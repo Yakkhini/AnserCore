@@ -6,9 +6,8 @@ import ansercore.backend.Bundles._
 import ansercore.backend.exu.csr._
 
 /** One owned context; protocol messages below are combinational views. */
-class AnsRobBoundaryInfo(val params: BundleParams) extends Bundle {
+class AnsRobBoundaryContext(val params: BundleParams) extends Bundle {
   val cut       = UInt(params.robIndexWidth.W)
-  val pc        = UInt(params.pcWidth.W)
   val cause     = UInt(6.W)
   val trapValue = UInt(params.xlen.W)
   val ftqPtr    = new FtqPtr(params)
@@ -17,7 +16,15 @@ class AnsRobBoundaryInfo(val params: BundleParams) extends Bundle {
   val fault     = Bool()
   val replay    = Bool()
 }
-class AnsRobBoundary(val params: BundleParams)     extends Module {
+
+/** Pending PC lookup contains no PC value yet. */
+class AnsRobPendingBoundary(params: BundleParams) extends AnsRobBoundaryContext(params) {
+  val tvalIsPcRelative = Bool()
+}
+class AnsRobBoundaryInfo(params: BundleParams)    extends AnsRobBoundaryContext(params) {
+  val pc = UInt(params.pcWidth.W)
+}
+class AnsRobBoundary(val params: BundleParams)    extends Module                        {
   val io                = IO(new Bundle {
     val capture       = Input(Valid(new AnsRobBoundaryInfo(params)))
     val interrupt     = Input(Valid(new AnsInterruptInfo))

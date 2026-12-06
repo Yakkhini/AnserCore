@@ -7,20 +7,18 @@ import ansercore.backend.Bundles.BundleParams
 /** Read/refresh stage. A retiring line selects an already-read successor at the register input. */
 class AnsRobCommitBuffer(val params: BundleParams, val config: AnsRobParams) extends Module {
   val io       = IO(new Bundle {
-    val head               = Input(new AnsRobPtr(config))
-    val recovering         = Input(Bool())
+    val head       = Input(new AnsRobPtr(config))
+    val recovering = Input(Bool())
     // Walk shares the two read muxes, and prepares its next address before the next walk beat.
-    val seek               = Input(Valid(new AnsRobPtr(config)))
-    val current            = Input(Vec(config.bankCount, new AnsRobEntryView(params)))
-    val next               = Input(Vec(config.bankCount, new AnsRobEntryView(params)))
-    val currentTargetReady = Input(Vec(config.bankCount, Bool()))
-    val nextTargetReady    = Input(Vec(config.bankCount, Bool()))
-    val retired            = Input(Vec(config.bankCount, Bool()))
-    val readRowOH          = Output(UInt(config.bankEntries.W))
-    val lineTag            = Output(UInt((config.rowAddrWidth + 1).W))
-    val valid              = Output(Bool())
-    val consumed           = Output(Vec(config.bankCount, Bool()))
-    val entries            = Output(Vec(config.bankCount, new AnsRobCommitEntry(params)))
+    val seek       = Input(Valid(new AnsRobPtr(config)))
+    val current    = Input(Vec(config.bankCount, new AnsRobCommitEntry(params)))
+    val next       = Input(Vec(config.bankCount, new AnsRobCommitEntry(params)))
+    val retired    = Input(Vec(config.bankCount, Bool()))
+    val readRowOH  = Output(UInt(config.bankEntries.W))
+    val lineTag    = Output(UInt((config.rowAddrWidth + 1).W))
+    val valid      = Output(Bool())
+    val consumed   = Output(Vec(config.bankCount, Bool()))
+    val entries    = Output(Vec(config.bankCount, new AnsRobCommitEntry(params)))
   })
   val rowOH    = RegInit(1.U(config.bankEntries.W))
   val tag      = RegInit(0.U((config.rowAddrWidth + 1).W))
@@ -29,11 +27,7 @@ class AnsRobCommitBuffer(val params: BundleParams, val config: AnsRobParams) ext
   val group    = Reg(Vec(config.bankCount, new AnsRobCommitEntry(params)))
   val advance  = io.retired.last
   for (bank <- 0 until config.bankCount) {
-    val current = Wire(new AnsRobCommitEntry(params))
-    val next    = Wire(new AnsRobCommitEntry(params))
-    current.fromStored(io.current(bank), io.currentTargetReady(bank))
-    next.fromStored(io.next(bank), io.nextTargetReady(bank))
-    group(bank) := Mux(advance, next, current)
+    group(bank) := Mux(advance, io.next(bank), io.current(bank))
   }
   valid := true.B
   consumed     := consumed | io.retired.asUInt

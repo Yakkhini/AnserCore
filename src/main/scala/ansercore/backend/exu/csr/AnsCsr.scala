@@ -21,19 +21,21 @@ private[csr] object AnsCsrWritePolicy {
 class AnsCsr(val params: BundleParams = BundleParams(), val config: AnsCsrParams = AnsCsrParams()) extends Module {
   require(params.xlen == 64 && params.pcWidth <= 64)
   val io     = IO(new Bundle {
-    val exec      = Flipped(Decoupled(new AnsExecRequest(params, AnsExecKind.csr)))
-    val result    = Decoupled(new AnsExecResult(params, "control"))
-    val head      = Input(Valid(UInt(params.robIndexWidth.W)))
-    val platform  = Input(new AnsCsrPlatformIO)
-    val trap      = Flipped(Decoupled(new AnsTrapRequest(params)))
-    val target    = Decoupled(new AnsTrapResponse(params))
-    val interrupt = Output(Valid(new AnsInterruptInfo))
-    val wfiWake   = Output(Bool())
-    val retired   = Input(UInt(params.uop.retiredWidth(params.commitWidth).W))
-    val fflags    = Input(Valid(UInt(5.W)))
-    val dirtyFs   = Input(Bool())
-    val decode    = Output(new AnsCsrDecodeState)
-    val state     = Output(new AnsCsrState)
+    val serialPc       = Output(Valid(new ansercore.backend.datapath.AnsSerialPc(params)))
+    val serialConsumed = Input(Valid(UInt(params.robIndexWidth.W)))
+    val exec           = Flipped(Decoupled(new AnsExecRequest(params, AnsExecKind.csr)))
+    val result         = Decoupled(new AnsExecResult(params, "control"))
+    val head           = Input(Valid(UInt(params.robIndexWidth.W)))
+    val platform       = Input(new AnsCsrPlatformIO)
+    val trap           = Flipped(Decoupled(new AnsTrapRequest(params)))
+    val target         = Decoupled(new AnsTrapResponse(params))
+    val interrupt      = Output(Valid(new AnsInterruptInfo))
+    val wfiWake        = Output(Bool())
+    val retired        = Input(UInt(params.uop.retiredWidth(params.commitWidth).W))
+    val fflags         = Input(Valid(UInt(5.W)))
+    val dirtyFs        = Input(Bool())
+    val decode         = Output(new AnsCsrDecodeState)
+    val state          = Output(new AnsCsrState)
   })
   val regs   = Module(new AnsCsrRegisters(params))
   val filter = Module(new AnsCsrInterrupt)
@@ -103,6 +105,12 @@ class AnsCsr(val params: BundleParams = BundleParams(), val config: AnsCsrParams
   permit.io.known := readMap.map { case (a, _) => addr === a.U }.reduce(_ || _)
   permit.io.write := write
   io.decode       := permit.io.decode
+  val serialPc = RegInit(0.U.asTypeOf(io.serialPc))
+  io.serialPc := serialPc
+  when(io.serialConsumed.valid) {
+    assert(serialPc.valid && serialPc.bits.robIdx === io.serialConsumed.bits, "stale xRET target consumption")
+    serialPc.valid := false.B
+  }
   val resultValid = RegInit(false.B)
   val result      = Reg(chiselTypeOf(io.result.bits))
   val targetValid = RegInit(false.B)
@@ -111,7 +119,7 @@ class AnsCsr(val params: BundleParams = BundleParams(), val config: AnsCsrParams
   io.result.bits          := result
   io.target.valid         := targetValid
   io.target.bits          := target
-  io.exec.ready           := io.head.valid && in.robIdx === io.head.bits && !resultValid && !targetValid && !io.trap.valid
+  io.exec.ready           := io.head.valid && in.robIdx === io.head.bits && !resultValid && !targetValid && !serialPc.valid && !io.trap.valid
   io.trap.ready           := !resultValid && !targetValid
   when(io.result.fire)(resultValid := false.B)
   when(io.target.fire)(targetValid := false.B)
@@ -121,6 +129,11 @@ class AnsCsr(val params: BundleParams = BundleParams(), val config: AnsCsrParams
   regs.io.write.bits.data := wdata
   regs.io.xret.valid      := legal && (in.fuOpType === CSROpType.mret || in.fuOpType === CSROpType.sret)
   regs.io.xret.bits       := in.fuOpType === CSROpType.mret
+  when(regs.io.xret.valid) {
+    serialPc.valid       := true.B
+    serialPc.bits.robIdx := in.robIdx
+    serialPc.bits.target := Mux(in.fuOpType === CSROpType.mret, s.mepc, s.sepc)
+  }
   when(io.exec.fire) {
     val out = WireInit(0.U.asTypeOf(new ExuOutput(params, ExecutionUnitParams())))
     out.robIdx    := in.robIdx
@@ -146,18 +159,15 @@ class AnsCsr(val params: BundleParams = BundleParams(), val config: AnsCsrParams
         Mux(breakpoint, (1 << ExceptionBits.breakpoint).U, 0.U),
       ),
     )
-    out.exceptionBits     := exception
-    out.hasException      := exception.orR
-    out.trapValue         := Mux(permit.io.illegal, Mux(in.instr(1, 0) === 3.U, in.instr, in.instr(15, 0)), 0.U)
+    out.exceptionBits   := exception
+    out.hasException    := exception.orR
+    out.trapValue       := Mux(permit.io.illegal, Mux(in.instr(1, 0) === 3.U, in.instr, in.instr(15, 0)), 0.U)
     // WF/BB keeps younger instructions out until retirement. The combinational IRQ filter sees the
     // new state before this registered result completes, so ROB can capture an interrupt boundary
     // even when this write does not require refetch. Pipelining that filter requires a new interlock.
-    out.commitSelfFlush   := !exception.orR && (regs.io.xret.valid || (write && AnsCsrWritePolicy.requiresRefetch(addr)))
-    out.flushTarget.valid := regs.io.xret.valid
-    out.flushTarget.bits  := Mux(in.fuOpType === CSROpType.mret, s.mepc, s.sepc)
-    out.resolvedNextPc    := out.flushTarget
+    out.commitSelfFlush := !exception.orR && (regs.io.xret.valid || (write && AnsCsrWritePolicy.requiresRefetch(addr)))
     result.fromFull(out)
-    resultValid           := true.B
+    resultValid         := true.B
   }
   val trap = Module(new AnsCsrTrap(params))
   trap.io.request         := io.trap.bits

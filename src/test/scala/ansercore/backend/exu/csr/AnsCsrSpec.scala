@@ -9,6 +9,7 @@ import ansercore.backend.issue.IssueTestUtils.zero
 
 class AnsCsrSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private def init(d: AnsCsr): Unit                                                                         = {
+    zero(d.io.serialConsumed)
     zero(d.io.exec.bits); d.io.exec.valid.poke(false.B); d.io.result.ready.poke(false.B)
     zero(d.io.platform); zero(d.io.trap.bits); d.io.trap.valid.poke(false.B)
     d.io.target.ready.poke(false.B); d.io.head.valid.poke(true.B); d.io.head.bits.poke(7.U)
@@ -26,6 +27,11 @@ class AnsCsrSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
   private def finish(d: AnsCsr): Unit                                                                       = {
     d.io.result.ready.poke(true.B); d.clock.step(); d.io.result.ready.poke(false.B)
+    if (d.io.serialPc.valid.peek().litToBoolean) {
+      d.io.serialConsumed.valid.poke(true.B)
+      d.io.serialConsumed.bits.poke(d.io.serialPc.bits.robIdx.peek())
+      d.clock.step(); d.io.serialConsumed.valid.poke(false.B)
+    }
   }
   private def write(d: AnsCsr, addr: Int, value: BigInt): Unit                                              = {
     drive(d, CSROpType.csrrw, addr, value)
@@ -175,7 +181,7 @@ class AnsCsrSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       drive(d, CSROpType.mret)
       d.io.state.privilege.expect(1.U)
       d.io.interrupt.valid.expect(true.B); d.io.interrupt.bits.cause.expect(7.U)
-      d.io.result.bits.data(0).expect(0x4562.U)
+      d.io.serialPc.valid.expect(true.B); d.io.serialPc.bits.target.expect(0x4562.U)
       finish(d)
       d.io.trap.valid.poke(true.B); d.io.trap.bits.cut.poke(8.U); d.io.trap.bits.pc.poke(0x4562.U)
       d.io.trap.bits.isInterrupt.poke(true.B); d.io.trap.bits.cause.poke(7.U)
@@ -233,7 +239,7 @@ class AnsCsrSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       write(d, 0x300, (BigInt(1) << 22) | 0x120) // TSR, SPP=S, SPIE=1
       drive(d, CSROpType.sret)
       d.io.result.bits.exceptionBits.expect(0.U)
-      d.io.result.bits.data(0).expect(0x2002.U)
+      d.io.serialPc.valid.expect(true.B); d.io.serialPc.bits.target.expect(0x2002.U)
       d.io.state.privilege.expect(1.U); finish(d)
       drive(d, CSROpType.sret)
       d.io.result.bits.exceptionBits.expect((1 << ExceptionBits.illegalInstruction).U)

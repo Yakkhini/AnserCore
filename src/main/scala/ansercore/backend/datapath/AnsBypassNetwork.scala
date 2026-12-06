@@ -13,18 +13,23 @@ import chisel3.util._
 
 import ansercore.backend.Bundles._
 import ansercore.backend.issue.AnsIssueParams
+import ansercore.backend.exu.{AnsExecKind, AnsExecRequest, AnsExecRouting}
 
 class AnsBypassNetworkIO(val params: BundleParams = BundleParams()) extends Bundle {
   val fromDataPath =
     Vec(AnsIssueParams.nExu, Flipped(Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc)))))
 
-  /** RegCache 读数据，按 exu×src 展平。 */
-  val rcData = Input(Vec(AnsIssueParams.nExu, Vec(params.numSrc, UInt(params.xlen.W))))
+  /** RegCache 读数据，按 exu×src 展平；关闭配置下不生成该端口。 */
+  val rcData = Option.when(params.enableRegCache)(Input(Vec(AnsIssueParams.nExu, Vec(params.numSrc, UInt(params.xlen.W)))))
 
   /** EXU 组合输出：forward / bypass 的来源。 */
   val fromExu = Vec(AnsIssueParams.nExu, Flipped(Valid(UInt(params.xlen.W))))
 
-  val toExu = Vec(AnsIssueParams.nExu, Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc))))
+  val frm            = Input(UInt(3.W))
+  val toExu          = MixedVec(AnsExecKind.ports.map(k => Decoupled(new AnsExecRequest(params, k))))
+  val uncertainToExu = MixedVec(
+    Seq(AnsExecKind.div, AnsExecKind.control).map(k => Decoupled(new AnsExecRequest(params, k)))
+  )
 }
 
 class AnsBypassNetwork(val params: BundleParams = BundleParams()) extends Module {
@@ -39,12 +44,16 @@ class AnsBypassNetwork(val params: BundleParams = BundleParams()) extends Module
   private val bypass1Valid = RegNext(forwardValid, 0.U.asTypeOf(forwardValid))
 
   for (e <- 0 until nExu) {
-    val in  = io.fromDataPath(e)
-    val out = io.toExu(e)
-
-    out.valid := in.valid
-    out.bits  := in.bits
-    in.ready  := out.ready
+    val in       = io.fromDataPath(e)
+    val selected = WireInit(in.bits)
+    in.ready := AnsExecRouting(
+      selected,
+      in.valid,
+      io.frm,
+      AnsIssueParams.exuByIndex(e),
+      io.toExu(e),
+      if (e == AnsIssueParams.uncertainOwner.exuIdx) io.uncertainToExu.toSeq else Seq.empty,
+    )
 
     for (s <- 0 until numSrc) {
       val dataSource = in.bits.dataSources(s)
@@ -53,30 +62,33 @@ class AnsBypassNetwork(val params: BundleParams = BundleParams()) extends Module
       def selectSource(data: Vec[UInt], valid: Vec[Bool]): UInt =
         Mux1H(producerOH, (0 until nExu).map(p => Mux(valid(p), data(p), 0.U(params.xlen.W))))
 
-      when(out.fire && DataSource.readForward(dataSource)) {
+      when(in.fire && DataSource.readForward(dataSource)) {
         assert((producerOH.asUInt & forwardValid.asUInt).orR, "forward source must be valid")
       }
-      when(out.fire && DataSource.readBypass(dataSource)) {
+      when(in.fire && DataSource.readBypass(dataSource)) {
         assert((producerOH.asUInt & bypass1Valid.asUInt).orR, "bypass source must be valid")
+      }
+      if (!params.enableRegCache) {
+        when(in.fire) {
+          assert(!DataSource.readRegCache(dataSource), "RegCache source selected while RegCache is disabled")
+        }
       }
       val forward = selectSource(forwardData, forwardValid)
       val bypass1 = selectSource(bypass1Data, bypass1Valid)
       val imm     = ImmPacking.extend(in.bits.imm, in.bits.immType, params.xlen)
 
-      out.bits.src(s) := Mux1H(
-        Seq(
-          DataSource.readRegOH(dataSource)    -> in.bits.src(s),
-          DataSource.readRegCache(dataSource) -> io.rcData(e)(s),
-          DataSource.readForward(dataSource)  -> forward,
-          DataSource.readBypass(dataSource)   -> bypass1,
-          DataSource.readImm(dataSource)      -> imm,
-          DataSource.readZero(dataSource)     -> 0.U(params.xlen.W),
-        )
-      )
+      val sourceCases = Seq(
+        DataSource.readRegOH(dataSource)   -> in.bits.src(s),
+        DataSource.readForward(dataSource) -> forward,
+        DataSource.readBypass(dataSource)  -> bypass1,
+        DataSource.readImm(dataSource)     -> imm,
+        DataSource.readZero(dataSource)    -> 0.U(params.xlen.W),
+      ) ++ (if (params.enableRegCache) Seq(DataSource.readRegCache(dataSource) -> io.rcData.get(e)(s)) else Seq.empty)
+      selected.src(s) := Mux1H(sourceCases)
     }
     when(in.bits.fuType === FuType.alu.U && in.bits.instr(6, 0) === "b0010111".U) {
-      out.bits.src(0) := in.bits.pc
-      out.bits.src(1) := ImmPacking.extend(in.bits.imm, ImmType.u.U, params.xlen)
+      selected.src(0) := in.bits.pc
+      selected.src(1) := ImmPacking.extend(in.bits.imm, ImmType.u.U, params.xlen)
     }
   }
 }

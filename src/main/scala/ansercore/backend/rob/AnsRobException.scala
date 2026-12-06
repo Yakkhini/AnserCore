@@ -10,7 +10,8 @@ class AnsRobExceptionGenIO(val params: BundleParams, val config: AnsRobParams) e
   val enq         = Input(Vec(config.renameWidth, Valid(new AnsRobExceptionInfo(params))))
   val writeback   = Input(
     MixedVec(
-      (if (config.writebackPorts == 14) AnsRobWbShape.backend else Seq.fill(config.writebackPorts)(AnsRobWbShape()))
+      config.wbTopology.sources
+        .map(_.shape)
         .map(s => Valid(new AnsRobWriteback(params, s)))
     )
   )
@@ -26,15 +27,16 @@ class AnsRobExceptionGen(val params: BundleParams, val config: AnsRobParams) ext
   val wbCandidates                                                                = io.writeback.map { wb =>
     val event           = Wire(Valid(new AnsRobExceptionInfo(params)))
     val sealedOperation = current.valid && current.bits.faultFinal && current.bits.robIdx === wb.bits.robIdx
-    event.valid              := wb.valid && !sealedOperation && (wb.bits.exceptionBits.orR || wb.bits.replayInst || wb.bits.flushPipe)
-    event.bits.robIdx        := wb.bits.robIdx
-    event.bits.robUopIdx     := wb.bits.robUopIdx
-    event.bits.completionIdx := wb.bits.completionIdx
-    event.bits.faultFinal    := wb.bits.faultFinal
-    event.bits.exceptionBits := wb.bits.exceptionBits
-    event.bits.trapValue     := wb.bits.trapValue
-    event.bits.replayInst    := wb.bits.replayInst
-    event.bits.flushPipe     := wb.bits.flushPipe
+    event.valid                 := wb.valid && !sealedOperation && (wb.bits.exceptionBits.orR || wb.bits.replayInst || wb.bits.flushPipe)
+    event.bits.robIdx           := wb.bits.robIdx
+    event.bits.robUopIdx        := wb.bits.robUopIdx
+    event.bits.completionIdx    := wb.bits.completionIdx
+    event.bits.faultFinal       := wb.bits.faultFinal
+    event.bits.exceptionBits    := wb.bits.exceptionBits
+    event.bits.trapValue        := wb.bits.trapValue
+    event.bits.tvalIsPcRelative := false.B
+    event.bits.replayInst       := wb.bits.replayInst
+    event.bits.flushPipe        := wb.bits.flushPipe
     event
   }
   def select(candidates: Seq[Valid[AnsRobExceptionInfo]], filterRetired: Boolean) =
@@ -62,9 +64,10 @@ class AnsRobExceptionGen(val params: BundleParams, val config: AnsRobParams) ext
             old.bits.completionIdx,
           )
         ) {
-          next.bits.trapValue     := candidate.bits.trapValue
-          next.bits.robUopIdx     := candidate.bits.robUopIdx
-          next.bits.completionIdx := candidate.bits.completionIdx
+          next.bits.trapValue        := candidate.bits.trapValue
+          next.bits.tvalIsPcRelative := candidate.bits.tvalIsPcRelative
+          next.bits.robUopIdx        := candidate.bits.robUopIdx
+          next.bits.completionIdx    := candidate.bits.completionIdx
         }
       }
       next

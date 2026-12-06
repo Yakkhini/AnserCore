@@ -15,16 +15,18 @@ private class AnsCsrRefetchObservedBackend extends AnsBackend() {
       Vec(
         ctrlBlock.io.toIssueQueues.size,
         Valid(new Bundle {
-          val pc    = UInt(params.pcWidth.W)
-          val pdest = UInt(params.physicalRegWidth.W)
+          val ftqPtr = new ansercore.backend.Bundles.FtqPtr(params)
+          val offset = UInt(params.ftqOffsetWidth.W)
+          val pdest  = UInt(params.physicalRegWidth.W)
         }),
       )
     )
   )
   for ((event, request) <- dispatch.zip(ctrlBlock.io.toIssueQueues)) {
-    event.valid      := request.fire
-    event.bits.pc    := 0x1000.U + (request.bits.ftqPtr.value << 4) + (request.bits.ftqOffset << 1)
-    event.bits.pdest := request.bits.pdest
+    event.valid       := request.fire
+    event.bits.ftqPtr := request.bits.ftqPtr
+    event.bits.offset := request.bits.ftqOffset
+    event.bits.pdest  := request.bits.pdest
   }
   val writes   = IO(Output(chiselTypeOf(wbDp.io.toIntRf)))
   writes := wbDp.io.toIntRf
@@ -45,6 +47,7 @@ class AnsCsrRefetchSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
   for (count <- Seq(1, 3)) {
     it should s"continue after $count configuration writes without discarding the younger instruction" in {
       test(new AnsCsrRefetchObservedBackend).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+        val ftq = new FtqTestDriver(d.io.ftqPublish, d.io.ftqRestartPtr, d.io.frontendRedirect, d.clock, d.io.in)
         d.io.in.foreach { x => x.valid.poke(false.B); zero(x.bits) }
         zero(d.io.platform); zero(d.io.bootPc)
         zero(d.io.mem.feedback); zero(d.io.mem.loadWakeup); zero(d.io.mem.loadCancel)
@@ -53,11 +56,12 @@ class AnsCsrRefetchSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         d.io.mem.nonSpecRequest.valid.poke(false.B); zero(d.io.mem.nonSpecRequest.bits); zero(d.io.mem.nonSpecDone)
         d.io.mem.maintenanceResponse.valid.poke(false.B); zero(d.io.mem.maintenanceResponse.bits)
         d.io.mem.maintenanceRequest.ready.poke(false.B)
-        d.reset.poke(true.B); d.clock.step(2); d.reset.poke(false.B)
-        d.io.bootPc.valid.poke(true.B); d.io.bootPc.bits.poke(0x1000.U); d.clock.step(4)
+        d.reset.poke(true.B); ftq.step(2); d.reset.poke(false.B)
+        d.io.bootPc.valid.poke(true.B); d.io.bootPc.bits.poke(0x1000.U); ftq.step(4)
         d.io.bootPc.valid.poke(false.B)
 
         def run(program: Vector[Instruction], csrPcs: Set[Int], expectedLastValue: Int): Measurement = {
+          program.foreach(i => ftq.anchor(d.io.in(0).bits, i.pc))
           var next            = 0
           var retired         = 0
           var cycle           = 0
@@ -82,10 +86,8 @@ class AnsCsrRefetchSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
               val packet   = program.drop(next).take(d.io.in.size)
               for ((instruction, lane) <- packet.zipWithIndex) {
                 d.io.in(lane).valid.poke(true.B)
-                d.io.in(lane).bits.pc.poke(instruction.pc.U)
-                d.io.in(lane).bits.ftqPtr.value.poke(((instruction.pc >> 4) & 63).U)
-                d.io.in(lane).bits.ftqPtr.flag.poke((((instruction.pc >> 10) & 1) != 0).B)
-                d.io.in(lane).bits.ftqOffset.poke(((instruction.pc & 15) / 2).U)
+
+                ftq.anchor(d.io.in(lane).bits, instruction.pc)
                 d.io.in(lane).bits.instr.poke(instruction.bits.U)
               }
               val accepted = packet.indices.count(i => d.io.in(i).ready.peek().litToBoolean)
@@ -94,7 +96,7 @@ class AnsCsrRefetchSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
             }
             if (d.io.debug.rob.recovering.peek().litToBoolean) recovering += 1
             for (event <- d.dispatch if event.valid.peek().litToBoolean) {
-              val pc = event.bits.pc.peek().litValue.toInt
+              val pc = ftq.pcFor(event.bits.ftqPtr, event.bits.offset).toInt
               dispatches += pc -> (dispatches.getOrElse(pc, Vector.empty) :+ cycle)
               if (pc == program.last.pc) finalDest = Some(event.bits.pdest.peek().litValue)
             }
@@ -109,12 +111,12 @@ class AnsCsrRefetchSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
             if (retiring > 0) {
               retired + retiring should be <= program.size
               val firstGroupSize = d.io.debug.robCommits.info(0).retireCount.peek().litValue.toInt
-              d.io.debug.rob.head.ftqOffset.expect(((program(retired + firstGroupSize - 1).pc & 15) / 2).U)
+              d.io.debug.rob.head.ftqOffset.expect(ftq.offset(program(retired + firstGroupSize - 1).pc).U)
               program.slice(retired, retired + retiring).foreach(i => retirement += i.pc -> cycle)
               retired += retiring
               if (retired == program.size) completionCycle = cycle
             }
-            d.clock.step(); cycle += 1
+            ftq.step(); cycle += 1
           }
           cycle should be < 500
           retired shouldBe program.size
@@ -122,7 +124,7 @@ class AnsCsrRefetchSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
           for (_ <- 0 until 12) {
             d.io.frontendRedirect.valid.expect(false.B)
             d.io.debug.robCommits.commitValid.foreach(_.expect(false.B))
-            d.clock.step()
+            ftq.step()
           }
           program.foreach(i => dispatches.getOrElse(i.pc, Vector.empty).size shouldBe 1)
           finalWrites shouldBe Vector(BigInt(expectedLastValue))
@@ -143,7 +145,7 @@ class AnsCsrRefetchSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         run(setup, Set.empty, 0x400)
         val writes  = Vector(csrw(0x340, 1), csrw(0x341, 2), csrw(0x305, 3)).take(count)
         val program = (writes :+ addi(4, 1, 1)).zipWithIndex.map { case (bits, index) =>
-          Instruction(0x1100 + 4 * index, bits)
+          Instruction(0x100c + 4 * index, bits)
         }
         val result  = run(program, program.dropRight(1).map(_.pc).toSet, 54)
         result.redirects shouldBe (if (baseline) count else 0)
