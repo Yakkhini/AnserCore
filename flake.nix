@@ -116,6 +116,13 @@
               mixed-line-endings.enable = true;
               trim-trailing-whitespace.enable = true;
 
+              cpp-extension = {
+                enable = true;
+                language = "fail";
+                files = "^rtl-sim/.*[.]cc$";
+                entry = "Use .cpp for C++ implementation files under rtl-sim.";
+              };
+
               reuse = {
                 enable = true;
                 excludes = ["flake.lock"];
@@ -129,6 +136,12 @@
           programs.alejandra.enable = true;
           programs.autocorrect.enable = true;
           programs.clang-format.enable = true;
+          programs.clang-tidy = {
+            enable = true;
+            includes = ["rtl-sim/*.c" "rtl-sim/*.cpp"];
+            excludes = ["rtl-sim/platform/verilator/verilator.cpp"]; # Needs generated VTop.h.
+          };
+          settings.formatter.clang-tidy.options = ["--extra-arg=-Irtl-sim"];
           programs.mdformat.enable = true;
           programs.scalafmt = {
             enable = true;
