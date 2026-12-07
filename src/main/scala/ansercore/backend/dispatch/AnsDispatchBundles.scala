@@ -1,7 +1,5 @@
-/* Dispatch 与 ROB / LSQ / Scheduler 之间的接口 Bundle。
- *
- * Enq 类接口按对端视角声明方向（与香山 RobEnqIO/LsqEnqIO 一致），
- * Dispatch/CtrlBlock 例化时使用 Flipped；其余为无方向数据 Bundle。
+/* Dispatch interfaces to ROB, LSQ and Scheduler. Enqueue directions use the receiving block's viewpoint, matching
+ * XiangShan RobEnqIO/LsqEnqIO; Dispatch/CtrlBlock uses Flipped. Other bundles carry directionless data.
  */
 package ansercore.backend.dispatch
 
@@ -10,7 +8,7 @@ import chisel3.util._
 
 import ansercore.backend.Bundles._
 
-/** LQ / SQ 条目号，同拍由 LsqEnqCtrl 返回。 */
+/** LQ/SQ indices returned by LsqEnqCtrl in the current cycle. */
 class AnsLSIdx(val params: BundleParams = BundleParams()) extends Bundle {
   val lqIdx = UInt(params.queueIndexWidth.W)
   val sqIdx = UInt(params.queueIndexWidth.W)
@@ -58,7 +56,7 @@ class AnsRobAdmission(val params: BundleParams) extends Bundle {
   }
 }
 
-/** ROB 入队接口（ROB 视角）。 */
+/** ROB enqueue interface from ROB's viewpoint. */
 class AnsRobEnqIO(val params: BundleParams = BundleParams()) extends Bundle {
   val canAcceptForDispatch = Output(Bool())
   val isEmpty              = Output(Bool())
@@ -66,7 +64,7 @@ class AnsRobEnqIO(val params: BundleParams = BundleParams()) extends Bundle {
   val req                  = Input(Vec(params.renameWidth, Valid(new AnsRobAdmission(params))))
 }
 
-/** LSQ 入队接口（LSQ 视角）。 */
+/** LSQ enqueue interface from LSQ's viewpoint. */
 class AnsLsqEnqIO(val params: BundleParams = BundleParams()) extends Bundle {
   val canAccept = Output(Bool())
   val needAlloc = Input(Vec(params.renameWidth, UInt(2.W)))
@@ -75,7 +73,7 @@ class AnsLsqEnqIO(val params: BundleParams = BundleParams()) extends Bundle {
   val resp      = Output(Vec(params.renameWidth, new AnsLSIdx(params)))
 }
 
-/** LsqEnqCtrl -> LSQ：打一拍后的入队请求（不含 LSQ 返回的 canAccept/resp）。 */
+/** Registered LsqEnqCtrl-to-LSQ enqueue request, excluding LSQ canAccept/resp return signals. */
 class AnsLsqAllocRequest(val params: BundleParams) extends Bundle {
   val robIdx                     = UInt(params.robIndexWidth.W)
   val robUopIdx                  = UInt(params.uop.uopIndexWidth.W)
@@ -114,7 +112,7 @@ class AnsLsqEnqOut(val params: BundleParams = BundleParams()) extends Bundle {
   val req = Vec(params.renameWidth, Valid(new AnsLsqAllocation(params)))
 }
 
-/** MemBlock -> Dispatch：提交释放与取消释放计数。 */
+/** Commit and cancellation release counts from MemBlock to Dispatch. */
 class AnsMemToDispatchBundle(val params: BundleParams = BundleParams()) extends Bundle {
   private val countWidth = log2Up(params.commitWidth + 1)
   val lcommit            = UInt(countWidth.W)
@@ -123,7 +121,7 @@ class AnsMemToDispatchBundle(val params: BundleParams = BundleParams()) extends 
   val sqCancelCnt        = UInt(log2Ceil(AnsDispatchParams.sqEntries + 1).W)
 }
 
-/** Scheduler 唤醒向量中的单个唤醒事件。 */
+/** One event in a Scheduler wakeup vector. */
 class AnsIQWakeUpBundle(val params: BundleParams = BundleParams()) extends Bundle {
   val rfWen          = Bool()
   val fpWen          = Bool()
@@ -133,14 +131,14 @@ class AnsIQWakeUpBundle(val params: BundleParams = BundleParams()) extends Bundl
   val loadDependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
 }
 
-/** 三类 Scheduler 的唤醒向量。 */
+/** Wakeup vectors for the three Scheduler classes. */
 class AnsIQWakeUpVec(val params: BundleParams = BundleParams()) extends Bundle {
   val wakeUpInt = Vec(AnsDispatchParams.nIntWakeUp, Valid(new AnsIQWakeUpBundle(params)))
   val wakeUpFp  = Vec(AnsDispatchParams.nFpWakeUp, Valid(new AnsIQWakeUpBundle(params)))
   val wakeUpMem = Vec(AnsDispatchParams.nMemWakeUp, Valid(new AnsIQWakeUpBundle(params)))
 }
 
-/** Dispatch 调试镜像。 */
+/** Dispatch debug view. */
 class AnsDispatchDebugIO(val params: BundleParams = BundleParams()) extends Bundle {
   private val rankWidth = log2Up(params.renameWidth + 1)
 

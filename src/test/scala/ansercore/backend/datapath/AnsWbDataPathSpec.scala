@@ -145,7 +145,7 @@ class AnsWbDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         d.clock.step()
       }
 
-      // 失败结果仍通知 ROB，但不写 PRF / RegCache；其他 lane 可独立正常写回。
+      // Failed results notify ROB without writing PRF/RegCache; other lanes can write back independently.
       for (lane <- d.io.fromLsu.indices) {
         for (replay <- Seq(false, true)) {
           val result     = d.io.fromLsu(lane)
@@ -165,7 +165,7 @@ class AnsWbDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         d.io.fromLsu(lane).bits.replayInst.poke(false.B)
       }
 
-      // 撤销 load 结果，保留更老的 store 完成事件。
+      // Cancel the load result while preserving an older store completion.
       d.io.flush.valid.poke(true.B)
       d.io.flush.bits.robIdx.poke(10.U)
       d.io.flush.bits.flushItself.poke(true.B)

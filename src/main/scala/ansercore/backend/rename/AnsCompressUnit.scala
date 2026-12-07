@@ -1,11 +1,6 @@
-/* 雁栖湖 ROB 压缩单元。
- *
- * 昆明湖用一张 2^RenameWidth 项的 DecodeLogic 真值表(compressTable)来反查压缩信息，
- * 表项由递归的 cntL/cntR 生成，依赖 rocket-chip 的 DecodeLogic。这里改为直接对
- * canCompress 向量做一段组合扫描，见 AnsCompressUnit 内的注释。
- *
- * 与昆明湖相比去掉了 x86 相关的 uopIdx 与多微操作拆分(标量为单微操作)；
- * 本项目直接使用 isLastInFtqEntry 阻止跨 FTQ entry 压缩。
+/* ROB compression unit. Instead of Kunminghu's recursive 2^RenameWidth DecodeLogic table, scan canCompress
+ * combinationally without a Rocket dependency. Scalar operation excludes x86 uopIdx and multi-uop splitting.
+ * isLastInFtqEntry prevents compression across FTQ entries.
  */
 package ansercore.backend.rename
 
@@ -32,7 +27,7 @@ class AnsCompressUnit(val params: BundleParams = BundleParams()) extends Module 
 
   val io = IO(new AnsCompressUnitIO(params))
 
-  // 一条指令可被压缩的充分条件：有效、无异常、译码标记可压缩。
+  // An instruction is compressible when valid, exception-free and marked compressible by Decode.
   val canCompress = io.in.map { in =>
     in.valid && in.bits.canRobCompress && AnsRetireGroupingPolicy.safe(in.bits)
   }
@@ -44,7 +39,7 @@ class AnsCompressUnit(val params: BundleParams = BundleParams()) extends Module 
   }
 
   for (i <- 0 until width) {
-    // 找出与 lane i 处于同一段连续可压缩区间的全部 lane：中间链接必须可压缩且不能跨 FTQ entry。
+    // Find all lanes in the same contiguous compressible run as lane i; links must permit compression without crossing an FTQ entry.
     val sameRun      = (0 until width).map { j =>
       val lo = math.min(i, j)
       val hi = math.max(i, j)
@@ -54,11 +49,11 @@ class AnsCompressUnit(val params: BundleParams = BundleParams()) extends Module 
     val selfMask     = VecInit((0 until width).map(j => j.U === i.U)).asUInt
     val nextCompress = if (i == width - 1) false.B else linked(i)
 
-    // 不可压缩的 lane 自成一组(掩码只含自身，尺寸为 1)。
+    // A noncompressible lane forms a singleton group with size one.
     io.out.canCompressVec(i) := canCompress(i)
     io.out.masks(i)          := Mux(canCompress(i), runMask, selfMask)
     io.out.instrSizes(i)     := Mux(canCompress(i), PopCount(runMask), 1.U)
-    // 一组连续可压缩 lane 中，只有最后一条需要独占一个 ROB 条目；不可压缩者也需要。
+    // Only the final lane of each compressible run allocates a ROB entry; every noncompressible lane also allocates one.
     io.out.needRobFlags(i)   := Mux(canCompress(i), !nextCompress, true.B)
   }
 }

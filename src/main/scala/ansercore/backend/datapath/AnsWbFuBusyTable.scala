@@ -1,7 +1,5 @@
-/* 中央写回忙表：把共享同一 PRF 写口的所有 EXU 预约合并。
- *
- * 每个 IQ 已经按自己的 EXU 维护一份写回槽表；这里按物理写口 OR 合并，
- * 回送 IQ 屏蔽跨周期写回冲突；同拍候选冲突由 data0 的 AnsWBCollideChecker 处理。
+/* Central writeback busy table. OR per-EXU reservations by shared physical PRF write port, then return masks to
+ * IQs to prevent cross-cycle conflicts. AnsWBCollideChecker handles same-cycle candidates in data0.
  */
 package ansercore.backend.datapath
 
@@ -23,7 +21,7 @@ class AnsWbFuBusyTable(val params: BundleParams = BundleParams()) extends Module
     io.read(e).fpWbBusyTable  := 0.U
   }
 
-  // ALU lat0 与 MUL/F2I lat2 的跨周期写口冲突；同拍冲突仍由 data0 仲裁。
+  // Cross-cycle conflicts between ALU latency0 and MUL/F2I latency2; data0 still arbitrates same-cycle conflicts.
   val intWbReservePorts: Seq[Int] = Seq(1, 2)
 
   for (p <- intWbReservePorts) {
@@ -36,5 +34,5 @@ class AnsWbFuBusyTable(val params: BundleParams = BundleParams()) extends Module
     }
   }
 
-  // FP 三个 FEX 各有独立 FpWB；load 口预留给 LSU，不在这里合并。
+  // Each of the three FEX units owns a distinct FpWB; load ports are reserved for LSU and excluded here.
 }

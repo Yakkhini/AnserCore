@@ -1,20 +1,15 @@
-/* 可配置的物理寄存器堆：地址 bank × 数据 split。
- *
- * 地址低位选择 bank，高位选择 bank 内 entry；每个 bank 内再按数据位切成
- * `numDataSplits` 个独立 array。读是异步读，由 `AnsDataPath` 在外部
- * `RegNext` 打一拍，保持与旧扁平 PRF 相同的 data0 → data1 时序；写是同步写。
- *
- * 默认 4 个地址 bank × 4 个 16-bit 数据 split，可通过 `AnsPrfConfig` 调整。
+/* Configurable PRF with address banks and data splits. Low address bits select the bank; high bits select its
+ * entry. Each bank has numDataSplits arrays. Reads are asynchronous and registered by AnsDataPath to preserve
+ * data0-to-data1 timing; writes are synchronous. Defaults are four address banks and four 16-bit splits,
+ * configurable through AnsPrfConfig.
  */
 package ansercore.backend.datapath
 
 import chisel3._
 import chisel3.util._
 
-/** 一个 banked PRF 的硬件形状。
-  *
-  * `numAddrBanks` 必须是 1/2/4/8；`numDataSplits` 必须是 1/2/4/8 且整除 `dataWidth`。
-  * `numEntries` 不要求整除 bank 数，最后一个 bank 允许有未使用的条目。
+/** Banked PRF dimensions. numAddrBanks and numDataSplits must be 1, 2, 4 or 8, and numDataSplits must divide dataWidth.
+  * numEntries need not divide evenly across banks; unused entries in the final bank are allowed.
   */
 final case class AnsRegFileParams(
   numEntries:    Int,
@@ -43,7 +38,7 @@ final case class AnsRegFileParams(
   def sliceWidth: Int = dataWidth / numDataSplits
 }
 
-/** PRF 分 bank 的默认配置；作为 `AnsDataPath` 的可选构造参数。 */
+/** Default PRF banking configuration, optionally passed to AnsDataPath. */
 final case class AnsPrfConfig(
   intAddrBanks:  Int = 4,
   intDataSplits: Int = 4,
@@ -98,7 +93,7 @@ class AnsRegFile(val p: AnsRegFileParams) extends Module {
   private def zeroAddr(addr: UInt): Bool =
     if (p.hasZero) addr === 0.U else false.B
 
-  // ---- 写：同步写；同一拍所有 bank 中只有 bankOf(addr) 命中 ----
+  // Synchronous writes select only bankOf(addr) each cycle.
   for (w <- 0 until p.numWrite) {
     val addr  = io.write(w).addr
     val bank  = bankOf(addr)
@@ -114,20 +109,23 @@ class AnsRegFile(val p: AnsRegFileParams) extends Module {
     assert(!io.write(w).wen || validAddr(addr), "AnsRegFile write address out of range")
   }
 
-  // renaming / WbDataPath 应保证同一拍没有两个写口写同一地址；这里兜底。
-  // hasZero 时地址 0 的写本来就是 no-op，不触发该断言。
-  for (i <- 0 until p.numWrite; j <- i + 1 until p.numWrite) {
+  // Rename/WbDataPath must prevent two ports from writing one address in the same cycle; assert defensively.
+  // Writes to address zero are no-ops when hasZero is enabled and do not trigger this assertion.
+  for {
+    i <- 0 until p.numWrite
+    j <- i + 1 until p.numWrite
+  } {
     val sameAddr = io.write(i).wen && io.write(j).wen &&
       io.write(i).addr === io.write(j).addr &&
       !zeroAddr(io.write(i).addr)
     assert(!sameAddr, "AnsRegFile write ports write the same address")
   }
 
-  // ---- 读：异步读，由 AnsDataPath 外部 RegNext 打拍 ----
+  // Asynchronous reads, registered externally by AnsDataPath.
   for (r <- 0 until p.numRead) {
-    val addr  = io.read(r).addr
-    val bank  = bankOf(addr)
-    val entry = entryOf(addr)
+    val addr   = io.read(r).addr
+    val bank   = bankOf(addr)
+    val entry  = entryOf(addr)
     val slices = (0 until numSplits).map { s =>
       if (numBanks == 1) {
         mem(0)(s)(entry)
@@ -138,7 +136,7 @@ class AnsRegFile(val p: AnsRegFileParams) extends Module {
         )
       }
     }
-    val raw = if (numSplits == 1) slices.head else Cat(slices.reverse)
+    val raw    = if (numSplits == 1) slices.head else Cat(slices.reverse)
     io.read(r).data := Mux(validAddr(addr) && !zeroAddr(addr), raw, 0.U(p.dataWidth.W))
   }
 }

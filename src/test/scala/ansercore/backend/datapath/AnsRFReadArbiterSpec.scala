@@ -17,7 +17,7 @@ class AnsRFReadArbiterSpec extends AnyFlatSpec with ChiselScalatestTester with M
 
   private val invertedGroups = Map(
     0 -> Seq(
-      // AnsDataPathParams 会按 priority 排序后送给 arbiter；这里直接给排序后的成员。
+      // AnsDataPathParams sorts members by priority; supply that sorted order directly here.
       AnsReadPortMember(exuIdx = 1, srcIdx = 0, portIdx = 0, priority = 0),
       AnsReadPortMember(exuIdx = 0, srcIdx = 0, portIdx = 0, priority = 1),
     )
@@ -25,7 +25,10 @@ class AnsRFReadArbiterSpec extends AnyFlatSpec with ChiselScalatestTester with M
 
   it should "pick the lowest member and grant address and winner from the same one-hot" in {
     test(new AnsRFReadArbiter(groups, nPorts = 1, nExu = 2, numSrc = 1, addrWidth = 8)) { dut =>
-      for (e <- 0 until 2; s <- 0 until 1) {
+      for {
+        e <- 0 until 2
+        s <- 0 until 1
+      } {
         dut.io.reqValid(e)(s).poke(false.B)
         dut.io.reqAddr(e)(s).poke(0.U)
       }

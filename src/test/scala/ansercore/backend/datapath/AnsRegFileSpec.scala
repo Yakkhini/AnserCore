@@ -12,12 +12,12 @@ class AnsRegFileSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   private val AddrWidth = 8
 
   private def params(
-    banks:      Int,
-    splits:     Int,
-    hasZero:    Boolean = false,
-    numEntries: Int     = 16,
-    numRead:    Int     = 4,
-    numWrite:   Int     = 4,
+    banks:         Int,
+    splits:        Int,
+    hasZero:       Boolean = false,
+    numEntries:    Int     = 16,
+    numRead:       Int     = 4,
+    numWrite:      Int     = 4,
   ): AnsRegFileParams =
     AnsRegFileParams(
       numEntries    = numEntries,
@@ -88,7 +88,7 @@ class AnsRegFileSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   it should "write different banks and entries in the same cycle" in {
     test(new AnsRegFile(params(4, 4))) { dut =>
       initWrites(dut)
-      val addresses = Seq(0, 4, 8, 12) // 同一 bank、不同 entry
+      val addresses = Seq(0, 4, 8, 12) // Same bank, different entries.
       addresses.zipWithIndex.foreach { case (addr, w) =>
         dut.io.write(w).wen.poke(true.B)
         dut.io.write(w).addr.poke(addr.U(AddrWidth.W))
@@ -117,7 +117,7 @@ class AnsRegFileSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       val addresses = Seq(1, 2, 3, 4, 5, 44, 45, 89, 90, 179)
       addresses.foreach(addr => writeOne(dut, 0, addr, pattern(addr)))
       addresses.foreach(addr => expectRead(dut, 0, addr, pattern(addr)))
-      // 越界地址读回 0
+      // Out-of-range reads return zero.
       expectRead(dut, 0, 200, 0)
     }
   }

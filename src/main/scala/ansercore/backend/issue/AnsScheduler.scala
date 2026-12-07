@@ -1,14 +1,7 @@
-/* Scheduler：一类同构 IQ 的管理器。
- *
- * 职责（对应设计文档 §5.1）：
- *   - 把 Dispatch 的 uop 接到各 IQ 入队口；
- *   - 汇总 PRF 写回唤醒并分发到每个 IQ；
- *   - 按 exuIdx 连接跨 Scheduler 的 IQ 唤醒；
- *   - 把 DataPath 的 data0/data1 响应、cancel 信号送回对应 IQ；
- *   - MemScheduler 额外连接 LSU 反馈与 load 唤醒，并负责 STA0 -> STD0 的 uop 复制。
- *
- * 结构对齐香山的 SchedulerImpBase / SchedulerArithImp / SchedulerMemImp：
- * 公共连线在泛型 Base，算术 / 访存子类分别提供公共 IO / 访存扩展 IO，由调用点显式实例化。
+/* Scheduler manages homogeneous IQs (design section 5.1): Dispatch enqueue, PRF writeback wakeups, cross-Scheduler
+ * IQ wakeups by exuIdx, and DataPath responses/cancellation. MemScheduler also connects LSU feedback/early wakeups
+ * and copies STA0 uops to STD0. Following XiangShan's Scheduler base/arithmetic/memory split, the base owns shared
+ * wiring and subclasses provide common or extended IO through explicit instantiation.
  */
 package ansercore.backend.issue
 
@@ -25,7 +18,7 @@ abstract class AnsSchedulerBase[I <: AnsSchedulerIO](
   import AnsScheduler.DispatchPort
 
   schd.validate(params)
-  // 在基类构造期间创建具体 IO，避免读取尚未初始化的子类 override val。
+  // Construct concrete IO during base construction rather than reading an uninitialized overridden subclass val.
   final val io: I = IO(ioGen)
 
   val nExu = AnsIssueParams.nExu
@@ -43,7 +36,7 @@ abstract class AnsSchedulerBase[I <: AnsSchedulerIO](
     }
   }
 
-  // ---- 默认输出 ----
+  // Default outputs.
   io.IQValidNumVec := 0.U.asTypeOf(io.IQValidNumVec)
   for (i <- 0 until nExu) {
     io.wakeupOut(i).valid  := false.B
@@ -51,10 +44,10 @@ abstract class AnsSchedulerBase[I <: AnsSchedulerIO](
     io.wbBusyTableWrite(i) := 0.U.asTypeOf(io.wbBusyTableWrite(i))
   }
 
-  // ---- 写回唤醒 ----
+  // Writeback wakeup.
   val wbWakeups = io.writeBackWakeup
 
-  // ---- 逐 IQ 连接 ----
+  // Per-IQ connections.
   private val deqPortOffsets = schd.iqs.scanLeft(0)(_ + _.numDeq)
   require(deqPortOffsets.last == schd.numDeqPorts, "dequeue port accounting mismatch")
   schd.iqs.zip(iqs).zip(deqPortOffsets.init).foreach { case ((iqParams, iq), deqBase) =>
@@ -79,27 +72,27 @@ abstract class AnsSchedulerBase[I <: AnsSchedulerIO](
       io.deq(deqPortIdx).bits  := iq.io.deq(d).bits
       iq.io.deq(d).ready       := io.deq(deqPortIdx).ready
 
-      io.wakeupOut(exu.exuIdx).valid       := iq.io.wakeupToIQ(d).valid
-      io.wakeupOut(exu.exuIdx).bits        := iq.io.wakeupToIQ(d).bits
+      io.wakeupOut(exu.exuIdx).valid := iq.io.wakeupToIQ(d).valid
+      io.wakeupOut(exu.exuIdx).bits  := iq.io.wakeupToIQ(d).bits
       io.wakeupOut(exu.exuIdx).bits.rcDest.foreach(_ := io.fromDataPath.rcDest.get(exu.exuIdx))
 
       io.IQValidNumVec(exu.exuIdx) := iq.io.validCntDeqVec(d)
     }
   }
 
-  // ---- Dispatch 入队 ----
+  // Dispatch enqueue.
 
-  /** 为给定的 Dispatch 直连口整束接线；特化入队口由子类单独连接。 */
+  /** Bulk-connect one direct Dispatch port; subclasses connect specialized enqueue ports separately. */
   final protected def bulkConnectDispatch(ports: Seq[DispatchPort]): Unit =
     ports.foreach { port =>
       port.iq.io.enq(port.enqSlot) <> io.fromDispatch(port.dispatchPort)
     }
 
-  /** 由具体子类在构造末尾调用，避免在基类构造器里调用抽象方法。 */
+  /** Called at the end of concrete subclass construction to avoid abstract method calls from the base constructor. */
   protected def connectDispatch(): Unit
 }
 
-/** 纯算术 Scheduler：Dispatch 直连口整束 `<>`。 */
+/** Arithmetic Scheduler with bulk-connected direct Dispatch ports. */
 final class AnsSchedulerArith(
   params: BundleParams = BundleParams(),
   schd:   AnsSchedulerParams,
@@ -112,7 +105,7 @@ final class AnsSchedulerArith(
   connectDispatch()
 }
 
-/** Mem Scheduler：LSU 反馈 / load 唤醒接线，以及 STA0 -> STD0 的原子分派。 */
+/** Memory Scheduler with LSU feedback, early load wakeup and atomic STA0-to-STD0 dispatch. */
 final class AnsSchedulerMem(
   params: BundleParams = BundleParams(),
   schd:   AnsSchedulerParams,
@@ -150,10 +143,9 @@ final class AnsSchedulerMem(
   }
   connectDispatch()
 
-  /** 把 STA0 的入队 uop 派生一份给 STD0。
-    *
-    * Dispatch 的 store uop: slot0 = rs1（地址），slot1 = rs2（store data）。 STA 只保留地址源；STD 只保留搬到 slot0 的 store data。两份 uop
-    * 均从原始输入构造，各目标端口只连接一次。
+  /** Derive an STD0 enqueue uop from STA0. Dispatch store slot0 holds rs1/address and slot1 holds rs2/data. STA retains
+    * only the address; STD moves only store data into slot0. Both derive from the original input and each destination
+    * port is connected once.
     */
   private def connectStaToStd(): Unit = {
     val srcIQ      = iqByName("STA0")
@@ -166,7 +158,7 @@ final class AnsSchedulerMem(
     for (e <- 0 until srcIQ.iq.numEnq) {
       val in = io.fromDispatch(schd.dispatchPortOf("STA0", e))
 
-      // STA 不使用 store data；清掉后不会等待它。
+      // STA does not consume store data; clearing it avoids waiting for that source.
       val staUop = WireInit(in.bits)
       staUop.srcType(srcSlot)  := SrcType.none.U
       staUop.srcState(srcSlot) := SourceState.ready.U
@@ -179,14 +171,14 @@ final class AnsSchedulerMem(
       dstIQ.io.enq(e).valid := in.valid && srcIQ.io.enq(e).ready
       dstIQ.io.enq(e).bits  := stdUop
 
-      // 两个队列都有空间时，才向 Dispatch 返回 ready。
+      // Return ready to Dispatch only when both queues have space.
       in.ready := srcIQ.io.enq(e).ready && dstIQ.io.enq(e).ready
       assert(srcIQ.io.enq(e).fire === in.fire, "STA enqueue must match the store input handshake")
       assert(dstIQ.io.enq(e).fire === in.fire, "STD enqueue must match the store input handshake")
     }
   }
 
-  /** 把 srcSlot 的源字段组复制到 dstSlot；neutralize 中的槽置 none/ready。 */
+  /** Copy source fields from srcSlot to dstSlot and set neutralized slots to none/ready. */
   private def makeCopiedUop(
     uop:        AnsScheduleRequest,
     srcSlot:    Int,
@@ -211,6 +203,6 @@ final class AnsSchedulerMem(
 
 object AnsScheduler {
 
-  /** Elaboration 阶段的端口映射，不增加硬件寄存器。 */
+  /** Elaboration-time port mapping, with no added hardware registers. */
   final case class DispatchPort(iq: AnsIssueQueue, enqSlot: Int, dispatchPort: Int)
 }

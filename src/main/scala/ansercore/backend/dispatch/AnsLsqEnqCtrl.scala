@@ -1,11 +1,7 @@
-/* LsqEnqCtrl：LQ/SQ shadow 分配（设计文档 §5.4）。
- *
- * Dispatch 是顺序执行的最后一步，这里按程序顺序给访存指令分配 lqIdx/sqIdx，
- * 并维护 LQ/SQ 空闲计数。指针/计数是 MemBlock 真实 LSQ 的本地投影：
- *   - 同拍返回 lqIdx/sqIdx，避免跨越到 LSQ 的组合路径；
- *   - 重定向后由 MemBlock 回传的取消计数恢复指针（t1/t2/t3 链）；
- *   - 送往 LSQ 的 enq 请求打一拍。
- * 标量配置下 load 占 1 个 LQ 条目，store 占 1 个 SQ 条目，AMO 两者各占 1 个。
+/* Shadow LQ/SQ allocation (design section 5.4). Dispatch is the last in-order stage, so allocate lqIdx/sqIdx in
+ * program order and track free counts locally. Return indices in the same cycle without a combinational path to
+ * LSQ. MemBlock cancellation counts restore pointers through the t1/t2/t3 chain after redirect; enqueue requests
+ * to LSQ are registered. Loads use one LQ entry, stores one SQ entry and AMOs one of each.
  */
 package ansercore.backend.dispatch
 
@@ -19,10 +15,10 @@ class AnsLsqEnqCtrlIO(val params: BundleParams = BundleParams()) extends Bundle 
   val redirect = Input(Valid(new AnsRenameRedirect(params)))
   val fromMem  = Input(new AnsMemToDispatchBundle(params))
 
-  /** Dispatch 侧接口：Dispatch 驱动 needAlloc/req/iqAccept，读回 canAccept/resp。 */
+  /** Dispatch drives needAlloc/req/iqAccept and receives canAccept/resp. */
   val enq = new AnsLsqEnqIO(params)
 
-  /** 送往 LSQ 的已寄存请求。 */
+  /** Registered requests sent to LSQ. */
   val toLsq = Output(new AnsLsqEnqOut(params))
 
   val lqFreeCount = Output(UInt(log2Up(AnsDispatchParams.lqEntries + 1).W))
@@ -58,7 +54,7 @@ class AnsLsqEnqCtrl(val params: BundleParams = BundleParams()) extends Module {
     sqCum(i + 1) := sqCum(i) + needSQ(i).asUInt
   }
 
-  // 只统计被 IQ 接收的 lane：遇到第一个未接收的 lane 就停止累加。
+  // Count only the accepted IQ prefix, stopping at the first unaccepted lane.
   val blockVec   = io.enq.iqAccept.map(!_) :+ true.B
   val lqAllocNum = PriorityMux(blockVec, lqCum)
   val sqAllocNum = PriorityMux(blockVec, sqCum)
@@ -98,7 +94,7 @@ class AnsLsqEnqCtrl(val params: BundleParams = BundleParams()) extends Module {
     resp.sqIdx := sqPtr + sqCum(i)
   }
 
-  // ---- 送往 LSQ 的寄存器化请求 ----
+  // Registered enqueue requests to LSQ.
   for (i <- 0 until width) {
     val doEnq = io.enq.req(i).valid && io.enq.iqAccept(i) && !io.redirect.valid && canAccept
     val bits  = Wire(new AnsLsqAllocation(params))

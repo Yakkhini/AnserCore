@@ -1,15 +1,6 @@
-/* 雁栖湖物理寄存器 FreeList。
- *
- * 昆明湖把公共逻辑放在 BaseFreeList，再用 MEFreeList / StdFreeList 两个子类实现差异。
- * 这里沿用相同的模块划分，但把子类差异压缩成三个小钩子：
- *   - freeListInit ：空闲表初值；
- *   - tailPtrInit  ：尾指针初值；
- *   - archAllocates：提交时该条指令是否让架构头指针前进(move 消除会跳过)。
- *
- * 与昆明湖的两点简化：
- *   1. 尾指针统一用「寄存器上周期值 + 本周期回收数」的组合形式，昆明湖 ME 用寄存器、
- *      Std 用寄存器+组合两套写法，行为等价但重复；
- *   2. 去掉向量 v0/vl 与 debug_rat / difftest 端口。
+/* Physical-register free lists following Kunminghu's base/integer/standard split. Subclasses provide freeListInit,
+ * tailPtrInit and archAllocates (which skips eliminated moves). Both forms use previous registered tail plus
+ * current reclaimed count. Vector v0/vl, debug_rat and difftest interfaces are excluded.
  */
 package ansercore.backend.rename
 
@@ -72,7 +63,7 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
   val headPtrOH   = RegInit(1.U(size.W))
   val archHeadPtr = RegInit(AnsFreeListPtr(size, false, 0))
 
-  // headPtr 前进 0..width 步的 one-hot，用于一次性给出 width 个候选物理寄存器。
+  // One-hot positions zero through width steps ahead of headPtr provide width allocation candidates.
   val headPtrOHVec = VecInit((0 to width).map(step => BitUtils.rotateLeftOH(headPtrOH, step, size)))
 
   val snapshotGen = Module(new AnsSnapshotGenerator(headPtr))
@@ -87,7 +78,7 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
   io.snapshotValids   := snapshotGen.io.valids
   io.snapshotEnqIndex := snapshotGen.io.enqIndex
 
-  // redirect / 快照恢复作用到 headPtr 需要两拍(与昆明湖一致)。
+  // Redirect/snapshot recovery reaches headPtr after two cycles, matching Kunminghu.
   val lastCycleRedirect = RegNext(RegNext(io.redirect, false.B), false.B)
   val lastCycleSnpt     = RegNext(RegNext(io.snpt, 0.U.asTypeOf(io.snpt)))
 
@@ -103,7 +94,7 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
     (archHeadPtr + walkCount).toOH,
   )
 
-  // ---- 分配：按「之前有多少条要分配」选取候选 ----
+  // Allocate candidates according to the number of preceding allocations.
   val indexWidth       = log2Ceil(width + 1)
   val phyRegCandidates = VecInit(headPtrOHVec.map(sel => Mux1H(sel, freeList)))
   for (i <- 0 until width) {
@@ -112,11 +103,11 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
     io.allocatePhyReg(i) := phyRegCandidates(allocateIndex)
   }
 
-  // ---- 架构头指针：提交时按需前进 ----
+  // Advance the architectural head as required at commit.
   val archAlloc = (0 until rabCommitWidth).map(i => io.commit.commitValid(i) && archAllocates(io.commit.info(i)))
   archHeadPtr := Mux(io.commit.isCommit, archHeadPtr + PopCount(archAlloc), archHeadPtr)
 
-  // ---- 推测头指针：正常分配或 walk 恢复时前进 ----
+  // Advance the speculative head for normal allocation or walk recovery.
   val walkAlloc   = io.walk && io.doAllocate
   val normalAlloc = io.canAllocate && io.doAllocate
   val doAllocate  = walkAlloc || normalAlloc
@@ -128,7 +119,7 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
   headPtr   := Mux(realDoAllocate, headPtrAllocate, headPtr)
   headPtrOH := Mux(realDoAllocate, headPtrOHAllocate, headPtrOH)
 
-  // ---- 回收：把释放的物理寄存器写回空闲表，并推进尾指针 ----
+  // Reclaim physical registers into the free list and advance the tail.
   val lastTailPtr = RegInit(AnsFreeListPtr(size, tailPtrInit._1, tailPtrInit._2))
   val tailPtr     = Wire(new AnsFreeListPtr(size))
   tailPtr           := lastTailPtr + PopCount(io.freeReq)
@@ -141,7 +132,7 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
   lastTailPtr       := tailPtr
   io.debugFreeCount := CircularQueuePtrHelper.distanceBetween(tailPtr, headPtr)
 
-  // ---- 空闲计数：打一拍后作为分配许可，改善时序 ----
+  // Register the free count before using it for allocation permission to shorten the path.
   val freeRegCnt = Mux(
     walkAlloc && !lastCycleRedirect,
     CircularQueuePtrHelper.distanceBetween(tailPtr, headPtr) - PopCount(io.walkReq),
@@ -172,32 +163,32 @@ abstract class AnsBaseFreeList(val size: Int, val physicalRegs: Int, params: Bun
   }
 }
 
-/** 整数 FreeList：支持 Move Elimination。 */
+/** Integer free list with move elimination. */
 class AnsMEFreeList(val params: BundleParams = BundleParams())
     extends AnsBaseFreeList(AnsRenameParams.intFreeListSize, AnsRenameParams.intPhyRegs, params) {
 
-  // 初始空闲表 {1, 2, ..., size-1, 0}：物理寄存器 0 恒映射 x0，不参与分配。
+  // Initial entries are {1, 2, ..., size-1, 0}; physical zero is permanently mapped to x0 and never allocated.
   override protected def freeListInit: Seq[UInt] =
     (0 until size).map(i => ((i + 1) % size).U(params.physicalRegWidth.W))
 
-  // 尾指针指向最后一个槽，使初始 freeRegCnt = size - 1。
+  // The tail points at the final slot, giving an initial freeRegCnt of size - 1.
   override protected def tailPtrInit: (Boolean, Int) = (false, size - 1)
 
-  // move 指令不分配物理寄存器，因此架构头指针不为 move 前进。
+  // Eliminated moves allocate no physical register and do not advance the architectural head.
   override protected def archAllocates(info: AnsRabCommitInfo): Bool = info.rfWen && !info.isMove
 }
 
-/** 浮点 FreeList：标准实现，无 move 消除。 */
+/** Standard floating-point free list without move elimination. */
 class AnsStdFreeList(val params: BundleParams = BundleParams())
     extends AnsBaseFreeList(AnsRenameParams.fpFreeListSize, AnsRenameParams.fpPhyRegs, params) {
 
-  // 空闲表从物理号 fpLogicRegs 开始：逻辑寄存器 0..31 已由架构 RAT 初始映射为自身。
+  // Free entries start at fpLogicRegs; architectural RAT initially maps logical registers 0-31 to themselves.
   override protected def freeListInit: Seq[UInt] =
     (0 until size).map(i => (i + AnsRenameParams.fpLogicRegs).U(params.physicalRegWidth.W))
 
-  // 尾指针 = (flag=true, 0)，使初始 freeRegCnt = size(整个环都是空闲)。
+  // Initial tail is (flag=true, value=0), giving size free entries across the entire ring.
   override protected def tailPtrInit: (Boolean, Int) = (true, 0)
 
-  // 每条浮点写指令必定分配新寄存器，提交即旧寄存器必死。
+  // Every FP writer allocates a new register, so its old physical register becomes reclaimable at commit.
   override protected def archAllocates(info: AnsRabCommitInfo): Bool = info.fpWen
 }

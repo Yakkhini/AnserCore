@@ -1,8 +1,6 @@
-/* 雁栖湖 CtrlBlock，对应设计文档 §4.1 的 CtrlBlock 子块。
- *
- * 负责 Decode 到 Dispatch 的边界：组合译码 -> T1 保持寄存器（含融合补丁）-> Rename
- * -> renamePipeDispatch -> Dispatch。Dispatch 之后连接 IQ / ROB / LSQ。
- * 内置重定向仲裁和快照目录，由 AnsBackend 接通 ROB 提交及恢复握手。
+/* CtrlBlock (design section 4.1) connects combinational decode, T1 holding registers with fusion patches, Rename,
+ * renamePipeDispatch and Dispatch. IQ, ROB and LSQ connect after Dispatch. Redirect arbitration and the snapshot
+ * directory live here; AnsBackend connects ROB commit and recovery handshakes.
  */
 package ansercore.backend
 
@@ -17,7 +15,7 @@ import ansercore.backend.issue.AnsIssueParams
 import ansercore.backend.rename._
 import ansercore.backend.rob._
 
-/** CtrlBlock 的调试镜像，覆盖 decode-to-rename 边界。 */
+/** CtrlBlock debug view covering the decode-to-rename boundary. */
 class AnsCtrlBlockDebugIO(val params: BundleParams = BundleParams()) extends Bundle {
   val t1Valid       = Output(Vec(params.renameWidth, Bool()))
   val renameInValid = Output(Vec(params.renameWidth, Bool()))
@@ -41,7 +39,7 @@ class AnsCtrlBlockDebugIO(val params: BundleParams = BundleParams()) extends Bun
   val dispatch   = Output(new AnsDispatchDebugIO(params))
 }
 
-/** CtrlBlock 顶层端口。 */
+/** CtrlBlock top-level ports. */
 class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   private val robConfig = AnsRobParams.from(params)
   val robPrecisePending = Input(Bool())
@@ -71,12 +69,12 @@ class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   // ROB supplies RAB retirement/replay; the local directory owns snapshot control.
   val rabCommits = Input(new AnsRabCommitIO(params))
 
-  // Dispatch -> IQ / ROB / LSQ 边界。
+  // Dispatch-to-IQ/ROB/LSQ boundary.
   val toIssueQueues = Vec(AnsDispatchParams.IQEnqSum, Decoupled(new ansercore.backend.issue.AnsScheduleRequest(params)))
   val enqRob        = Flipped(new AnsRobEnqIO(params))
   val lsqEnq        = Output(new AnsLsqEnqOut(params))
 
-  // Scheduler / MemBlock 回送的状态。
+  // Status returned by Scheduler and MemBlock.
   val IQValidNumVec         = Input(Vec(AnsIssueParams.nExu, UInt(AnsDispatchParams.iqValidNumWidth.W)))
   val wbPregsInt            = Input(Vec(AnsDispatchParams.nIntWb, Valid(UInt(params.physicalRegWidth.W))))
   val wbPregsFp             = Input(Vec(AnsDispatchParams.nFpWb, Valid(UInt(params.physicalRegWidth.W))))
@@ -226,7 +224,7 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   renamePipe.io.flush      := controlRedirect.valid
   renamePipe.io.outAllFire := dispatch.io.toRenameAllFire
 
-  // IQ 预选使用同拍的 T1 组（融合补丁后），比 fromRename 早一拍。
+  // IQ preselection uses the current T1 group after fusion patches, one cycle before fromRename.
   for (lane <- 0 until width) {
     dispatch.io.renameIn(lane).valid       := visibleValid(lane) && !controlRedirect.valid
     dispatch.io.renameIn(lane).bits.fuType := renameBits(lane).fuType

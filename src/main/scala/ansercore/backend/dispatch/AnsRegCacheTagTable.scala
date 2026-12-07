@@ -1,8 +1,6 @@
-/* RegCacheTagTable：整数 RegCache 的标签表（设计文档 §5.3）。
- *
- * 只维护"哪个物理寄存器已被缓存"，不实现数据阵列：全局 28 项（Int 16 + Mem 12），
- * 索引 5 bit。读端口按 tag 做 CAM 查询；写端口来自 Int/Mem Scheduler 唤醒。
- * 与香山一致，读命中要排除同拍分配的物理寄存器。
+/* Integer RegCache tags (design section 5.3), tracking cached physical registers without storing data. There are
+ * 28 entries (16 Int, 12 Mem) addressed by five bits. Reads use CAM lookup; writes come from Int/Mem Scheduler
+ * wakeups. Exclude physical registers allocated in the same cycle from read hits, as in XiangShan.
  */
 package ansercore.backend.dispatch
 

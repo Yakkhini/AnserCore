@@ -1,9 +1,6 @@
-/* 发射队列条目。
- *
- * 雁栖湖只有 EnqEntry 和 ComplexEntry 两类，二者使用同一套实现，区别仅在于：
- *   - EnqEntry 直接接收 Dispatch 的指令，并带入队后一拍的唤醒补查；
- *   - ComplexEntry 由 EnqEntry 整条转移（不经过 SimpleEntry）。
- * 所有条目都支持 IQ 推测唤醒和同拍 fast-forward 的数据源衰减。
+/* Issue-queue entry shared by EnqEntry and ComplexEntry. EnqEntry accepts Dispatch and rechecks the preceding
+ * cycle's wakeups one cycle after enqueue. ComplexEntry receives whole-entry transfers directly from EnqEntry. All
+ * entries support speculative IQ wakeup and same-cycle forwarding source decay.
  */
 package ansercore.backend.issue
 
@@ -29,7 +26,7 @@ class AnsEntryIO(
   val data0Cancel  = Input(Vec(AnsIssueParams.nExu, Bool()))
   val ldCancel     = Vec(params.loadPipelineWidth, Flipped(new LoadCancel))
 
-  // 入队第一拍补查：唤醒和取消都来自前一拍
+  // First-cycle enqueue recheck uses wakeup and cancellation from the preceding cycle.
   val enqWakeUpWB1    = Vec(iq.wbWakeUpCount, Flipped(Valid(new AnsWbWakeUp(params))))
   val enqWakeUpIQ1    = Vec(iq.wakeupSourceExuIdx.size, Flipped(Valid(new AnsIqWakeUp(params))))
   val enqLdCancel1    = Input(Vec(params.loadPipelineWidth, new LoadCancel))
@@ -51,14 +48,14 @@ class AnsEntryIO(
   val exuSources     = Vec(params.numSrc, Output(UInt(log2Ceil(params.maxExuCount + 1).W)))
   val loadDependency = Vec(params.loadPipelineWidth, Output(UInt(params.loadDependencyWidth.W)))
 
-  val entry          = Valid(new AnsEntryBundle(params, iq))
-  val transEntry     = Valid(new AnsEntryBundle(params, iq))
-  val enqReady       = Output(Bool())
-  val cancelBypass   = Output(Bool())
-  val isFirstIssue   = Output(Bool())
+  val entry        = Valid(new AnsEntryBundle(params, iq))
+  val transEntry   = Valid(new AnsEntryBundle(params, iq))
+  val enqReady     = Output(Bool())
+  val cancelBypass = Output(Bool())
+  val isFirstIssue = Output(Bool())
 }
 
-/** 组合命中：原始 IQ 命中用于选择，过滤后的命中用于更新状态。 */
+/** Combinational hits: raw IQ hits drive selection; filtered hits update stored state. */
 class AnsSrcWakeupInfo(val params: BundleParams) extends Bundle {
   val iqRaw          = Bool()
   val iqValid        = Bool()
@@ -120,7 +117,7 @@ class AnsEntry(
     result
   }
 
-  // 历史补查先形成当前状态；只对入队后的第一拍有效。
+  // Apply historical rechecks to form current state only in the first cycle after enqueue.
   val currentStatus = WireInit(status)
   for (s <- 0 until params.numSrc) {
     val src     = status.srcStatus(s)
@@ -193,7 +190,7 @@ class AnsEntry(
     cancelSource(s) := !inherentReady && LoadShouldCancel(issueDep, io.ldCancel)
     sourceReady(s)  := inherentReady || SourceState.isReady(src.srcState) || wake.iqRaw
 
-    // 当拍原始命中保留 forward 的生产者身份；0-lat 失败由消费者 data0 拦截。
+    // Current raw hits preserve the forwarding producer identity; the consumer's data0 blocks zero-latency failures.
     out.dataSources       := Mux(wake.iqRaw, DataSource.forward.U, src.dataSources)
     out.exuSources        := Mux(wake.iqRaw, wake.exuSource, src.exuSources)
     out.srcLoadDependency := Mux(

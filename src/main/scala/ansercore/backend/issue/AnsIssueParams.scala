@@ -1,15 +1,7 @@
-/* 雁栖湖 Issue 域的静态参数。
- *
- * 这里集中描述 Scheduler / IssueQueue / ExeUnit 的硬件形状：
- *   - 三类 Scheduler：Int / Fp / Mem；
- *   - 每个 IQ 的条目数、入队口、出队口（每个出队口对应一个 ExeUnit）；
- *   - 每个 ExeUnit 支持的 FuType、固定/不确定延迟、PRF 读写口和写回口。
- *
- * 与香山相比：
- *   - 去掉向量 / 虚拟化 / SSIT / 访存 set 预测；
- *   - 每个 IQ 的 OthersEntry 全部是 ComplexEntry，不做 SimpleEntry 及其迁移；
- *   - Scheduler 类型只保留 Int / Fp / Mem，每个 IQ 有 2 个入队口；
- *     STD0 由 MemScheduler 从 STA0 同拍复制，不占 Dispatch 端口。
+/* Static issue-domain configuration for Int, Fp and Mem Schedulers; IQ entries/enqueue/dequeue ports; and ExeUnit
+ * FuTypes, latencies and PRF/writeback ports. Excludes vector, virtualization, SSIT and store-set prediction.
+ * OthersEntry consists only of ComplexEntries. Each IQ has two enqueue ports; MemScheduler duplicates STA0 into
+ * STD0 in the same cycle without a Dispatch port.
  */
 package ansercore.backend.issue
 
@@ -29,7 +21,9 @@ case object AnsIntScheduler extends AnsSchedulerType
 case object AnsFpScheduler  extends AnsSchedulerType
 case object AnsMemScheduler extends AnsSchedulerType
 
-/** FU 延迟模型：固定延迟进入 FuBusyTable / 推测唤醒；不确定延迟只靠 WB 唤醒。 */
+/** FU latency model: fixed latency uses busy tables and speculative wakeup; uncertain latency wakes only through
+  * writeback.
+  */
 sealed trait AnsFuLatency {
   def value: Option[Int]
 }
@@ -56,9 +50,8 @@ final case class AnsFuConfig(
   )
 }
 
-/** 一个 ExeUnit 的静态属性。
-  *
-  * `intRdPorts` / `fpRdPorts` 按源槽给出 PRF 读口编号（-1 表示该槽不读对应寄存器堆）。 `intWbPort` / `fpWbPort` 是写回端口编号，-1 表示不写回。
+/** Static ExeUnit properties. intRdPorts/fpRdPorts map source slots to PRF read ports (-1 means unused).
+  * intWbPort/fpWbPort identify writeback ports, with -1 meaning no writeback.
   */
 final case class AnsExuParams(
   name:               String,
@@ -137,7 +130,7 @@ final case class AnsExuParams(
 
   def fuTypes: Seq[Int] = fuConfigs.map(_.fuType).distinct
 
-  /** 固定延迟 FUs；不确定延迟 FUs 不进推测唤醒和固定延迟忙表。 */
+  /** Fixed-latency FUs; uncertain FUs do not use speculative wakeup or fixed-latency busy tables. */
   def fuLatencyMap: Map[Int, Int] =
     fixedLatencyMap(fuConfigs)
 
@@ -150,7 +143,7 @@ final case class AnsExuParams(
 
   def hasUncertainFu: Boolean = fuConfigs.exists(_.latency.value.isEmpty)
 
-  /** 该 EXU 是否能作为 IQ 推测唤醒源。 */
+  /** Whether this EXU can source speculative IQ wakeups. */
   def isIQWakeUpSource: Boolean = hasIssueWakeup || isLoad
 
   def hasIssueWakeup: Boolean = hasCertainFu && (intWbPort >= 0 || fpWbPort >= 0)
@@ -170,9 +163,9 @@ final case class AnsExuParams(
     mem    = schdType == AnsMemScheduler,
   )
 
-  /** 该 EXU 的写回域/端口（用于 DataPath 和 WbFuBusyTable）。
-    *
-    * 统计可能写对应 PRF 的 FU：falu 比较/分类写 int、算术写 FP；fcvt 也可能写两种域，fmac 只写 FP。 每条指令是否预约由实际 intWen/fpWen 决定。
+  /** Possible EXU writeback domains/ports for DataPath and WbFuBusyTable. falu compare/classify writes integer results
+    * while arithmetic writes FP; fcvt can write either domain; fmac writes only FP. Actual intWen/fpWen determines each
+    * instruction's reservation.
     */
   def intWbLatencyMap: Map[Int, Int] =
     if (writesInt) fixedLatencyMap(fuConfigs.filter(_.writesIntRf)) else Map.empty
@@ -190,20 +183,20 @@ final case class AnsExuParams(
   def isFpExeUnit: Boolean  = schdType == AnsFpScheduler
   def isMemExeUnit: Boolean = schdType == AnsMemScheduler
 
-  /** 该 fuType 是否属于不确定延迟操作。 */
+  /** Whether fuType denotes an uncertain-latency operation. */
   def isUncertainFu(fuType: UInt): Bool = {
     val bits = fuConfigs.filter(_.latency.value.isEmpty).map(cfg => fuType === cfg.fuType.U)
     bits.reduceOption(_ || _).getOrElse(false.B)
   }
 
-  /** 该 fuType 是否属于某个固定延迟 FU。 */
+  /** Whether fuType belongs to a fixed-latency FU. */
   def isFixedFu(fuType: UInt): Bool = {
     val bits = fuConfigs.filter(_.latency.value.nonEmpty).map(cfg => fuType === cfg.fuType.U)
     bits.reduceOption(_ || _).getOrElse(false.B)
   }
 }
 
-/** 单个 IQ 的静态属性；每个出队口对应一个 ExeUnit。 */
+/** Static IQ properties; each dequeue port corresponds to an ExeUnit. */
 final case class AnsIssueQueueParams(
   name:               String,
   iqIdx:              Int,
@@ -230,12 +223,12 @@ final case class AnsIssueQueueParams(
     wakeupSourceExuIdx.distinct.size == wakeupSourceExuIdx.size && wakeupSourceExuIdx.forall(_ >= 0),
     s"$name wakeup source indices must be unique and non-negative",
   )
-  // 多出口 IQ 的 FU 集合必须互斥，否则同一 entry 可能被两个出口同时选中。
+  // FU sets on different IQ exits must be disjoint to prevent two exits selecting one entry.
   require(
     exus.combinations(2).forall { case Seq(a, b) => a.fuTypes.toSet.intersect(b.fuTypes.toSet).isEmpty },
     s"$name dequeue ports must accept disjoint FU sets",
   )
-  // 同一个 IQ 的两个出口不得共享 PRF 读/写口；跨 IQ 共享是允许的。
+  // Two exits of one IQ must not share PRF read/write ports; sharing across IQs is allowed.
   require(
     exus.combinations(2).forall { case Seq(a, b) =>
       val aIntRd = a.intRdPorts.filter(_ >= 0).toSet
@@ -277,17 +270,17 @@ final case class AnsIssueQueueParams(
   def issueBundleParams: IssueQueueParams =
     IssueQueueParams(numEntries = AnsIssueParams.maxEntries, wakeupSourceExuIdx = wakeupSourceExuIdx)
 
-  /** 每个 IQ 都观察全部整数/浮点写回口，靠 srcType 过滤域。 */
+  /** Each IQ observes all integer and FP writeback ports and filters domains by srcType. */
   def wbWakeUpCount: Int = AnsIssueParams.nIntWb + AnsIssueParams.nFpWb
 
-  /** 某出队口是否接收某 fuType。 */
+  /** Whether a dequeue port accepts a fuType. */
   def portAccepts(deqIdx: Int, fuType: UInt): Bool = {
     val bits = exus(deqIdx).fuTypes.map(t => fuType === t.U)
     bits.reduce(_ || _)
   }
 }
 
-/** 一组 IQ 构成一个 Scheduler。 */
+/** A Scheduler consists of a group of IQs. */
 final case class AnsSchedulerParams(
   schdType: AnsSchedulerType,
   iqs:      Seq[AnsIssueQueueParams],
@@ -303,13 +296,13 @@ final case class AnsSchedulerParams(
 
   def validate(params: BundleParams): Unit = iqs.foreach(_.validate(params))
 
-  /** Dispatch 直接喂入的 IQ；STD0 由 MemScheduler 从 STA0 复制，不占 Dispatch 端口。 */
+  /** IQs fed directly by Dispatch; MemScheduler copies STA0 into STD0 without a Dispatch port. */
   val dispatchIQs: Seq[AnsIssueQueueParams] = iqs.filterNot(_.name == "STD0")
 
-  /** Dispatch 可见的入队口数量；复制目的 IQ 不占端口。 */
+  /** Dispatch-visible enqueue-port count, excluding replication destinations. */
   def dispatchEnqPorts: Int = dispatchIQs.map(_.numEnq).sum
 
-  /** (IQ, 入队槽) 对应的 `fromDispatch` 端口号。 */
+  /** fromDispatch port number for an (IQ, enqueue slot) pair. */
   def dispatchPortOf(iq: String, slot: Int): Int = {
     val pos = dispatchIQs.indexWhere(_.name == iq)
     require(pos >= 0, s"$iq is not dispatch-fed in $schdType")
@@ -321,21 +314,21 @@ final case class AnsSchedulerParams(
 
   def numDeqPorts: Int = iqs.map(_.numDeq).sum
 
-  /** 出队口对应的全局 ExeUnit 编号，顺序与 IO.deq 一致。 */
+  /** Global ExeUnit indices corresponding to dequeue ports, in IO.deq order. */
   def deqExuIdx: Seq[Int] = iqs.flatMap(_.exus.map(_.exuIdx))
 
   def exus: Seq[AnsExuParams] = iqs.flatMap(_.exus)
 
-  /** 本 Scheduler 收到的 IQ 唤醒源（按全局 exuIdx 排序）。 */
+  /** IQ wakeup sources received by this Scheduler, ordered by global exuIdx. */
   def wakeupInExuIdx: Seq[Int] = iqs.flatMap(_.wakeupSourceExuIdx).distinct.sorted
 
-  /** 本 Scheduler 能发出的 IQ 唤醒源。 */
+  /** IQ wakeup sources produced by this Scheduler. */
   def wakeupOutExuIdx: Seq[Int] = exus.filter(_.isIQWakeUpSource).map(_.exuIdx).sorted
 
   def iqIdxInScheduler(iqIdx: Int): Int = iqs.indexWhere(_.iqIdx == iqIdx)
 }
 
-/** 雁栖湖后端 Issue 域的唯一拓扑来源。 */
+/** Single source of backend issue-domain topology. */
 object AnsIssueParams {
   private def fixed(
     fuType:    Int,
@@ -597,24 +590,24 @@ object AnsIssueParams {
     .exuIdx
 
   // ---- IQ composition (order matches AnsDispatchParams.iqList) ----
-  // 整数 IQ 推测唤醒只由整数执行单元产生。FEX0/FEX2 的比较/分类及 F2I 整数结果按固定时刻
-  // 写回 IntWB1/IntWB2，但只产生实际 WB 唤醒，不进入整数 IQ 的推测唤醒；
-  // FEX0/FEX2 写 FP PRF 的结果继续作为 FP IQ 的推测唤醒源。
+  // Only integer EXUs produce speculative integer-IQ wakeups. FEX0/FEX2 compare/classify/F2I results
+  // write IntWB1/IntWB2 at fixed times but wake integer IQs only through actual writeback.
+  // FEX0/FEX2 FP results remain speculative wakeup sources for FP IQs.
   private val intWakeSrc: Seq[Int] =
     allExus.filter(e => e.isIQWakeUpSource && e.writesInt && e.isIntExeUnit).map(_.exuIdx).sorted
   private val fpWakeSrc: Seq[Int]  =
     allExus.filter(e => e.isIQWakeUpSource && e.writesFp && e.isFpExeUnit).map(_.exuIdx).sorted
   private val memWakeSrc: Seq[Int] = memExus.filter(_.isLoad).map(_.exuIdx)
 
-  // Load 只提前唤醒整数消费者；浮点 load 等实际 WB。
+  // Loads wake integer consumers early; FP load consumers wait for actual writeback.
   private val intWakeAll: Seq[Int] = (intWakeSrc ++ memWakeSrc).distinct.sorted
   private val fpWakeAll: Seq[Int]  = fpWakeSrc
-  // 访存指令的源可以是整数或浮点，必须接收两类唤醒。
+  // Memory operands may be integer or FP and must accept both wakeup domains.
   private val memWakeAll: Seq[Int] = (intWakeSrc ++ fpWakeSrc ++ memWakeSrc).distinct.sorted
 
-  // 四宽分派的容量基线：Int 3×20 + Fp 2×16 + Mem 4×16 = 156 项。
-  // numEntries 包含每个 IQ 的 2 个 EnqEntry；Dispatch 参数由此处派生。
-  // 整数 IQ：ALU0+MUL0、ALU1+MUL1、ALU2+BJU0；同 IQ 两个出口读写口不相交。
+  // Four-wide dispatch capacity baseline: Int 3x20 + Fp 2x16 + Mem 4x16 = 156 entries.
+  // numEntries includes the two EnqEntries in each IQ; Dispatch parameters derive from this configuration.
+  // Integer IQs pair ALU0/MUL0, ALU1/MUL1 and ALU2/BJU0 with disjoint read/write ports per IQ.
   val intScheduler: AnsSchedulerParams = AnsSchedulerParams(
     AnsIntScheduler,
     Seq(
@@ -741,7 +734,7 @@ object AnsIssueParams {
   require(allIQs.map(_.name).distinct.size == allIQs.size, "global IQ names must be unique")
   require(allIQs.flatMap(_.exus) == allExus, "IQ topology must cover each EXU once in port order")
 
-  /** 由 Dispatch 直接入队的 IQ（复制目的 IQ 除外），顺序即 AnsDispatchParams.iqList。 */
+  /** IQs directly enqueued by Dispatch, excluding replication destinations, in AnsDispatchParams.iqList order. */
   val dispatchIQs: Seq[AnsIssueQueueParams] = allSchedulers.flatMap(_.dispatchIQs)
 
   require(dispatchIQs.size == 8, "Dispatch expects 8 issue queues")
@@ -756,14 +749,14 @@ object AnsIssueParams {
   val uncertainOwner: AnsExuParams = allExus.find(_.splitUncertain).get
   val nUncertainGroups: Int        = uncertainOwner.uncertainGroups.size
   val loadPipelineWidth: Int       = loadExus.size
-  // 每个 STA / STD 出口有独立的 ROB 完成事件，不与 load lane 数量绑定。
+  // Each STA/STD exit has an independent ROB completion event, unrelated to the number of load lanes.
   val lsuCompletionWidth: Int      = memExus.count(_.isStore)
   val uncertainCompletionIdx: Int  = allExus.count(e => !e.isLoad && !e.isStore)
   val lsuResultCompletionBase: Int = uncertainCompletionIdx + 1
   val lsuEventCompletionBase: Int  = lsuResultCompletionBase + loadPipelineWidth
   val nCompletion: Int             = lsuEventCompletionBase + lsuCompletionWidth
   val uncertainIntWbPort: Int      = uncertainOwner.uncertainIntWbPort
-  // LSU 最终结果独占连续写口，排在所有普通 EXU / 不定长完成写口之后。
+  // Final LSU results own consecutive write ports after ordinary EXU and uncertain-completion ports.
   val lsuIntWbBase: Int            = allExus.flatMap(e => Seq(e.intWbPort, e.uncertainIntWbPort)).max + 1
   val lsuFpWbBase: Int             = allExus.map(_.fpWbPort).max + 1
   val nIntWb: Int                  = lsuIntWbBase + loadPipelineWidth

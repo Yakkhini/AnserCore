@@ -11,9 +11,8 @@ import chisel3.util._
 object Bundles {
   private def widthFor(size: Int): Int = math.max(1, log2Ceil(size))
 
-  /** Fetch-side exception bitmap carried from the frontend to decode.
-    *
-    * 只包含前端能够观测到的取指异常；译码器在 `AnsDecodeExceptionBits` 中把它们映射到统一的异常位图。
+  /** Fetch exception bitmap from the frontend. Only frontend-observable fetch faults belong here;
+    * AnsDecodeExceptionBits maps them into the unified exception bitmap.
     */
   object FetchExceptionBits {
     val misaligned  = 0
@@ -22,60 +21,56 @@ object Bundles {
     val width       = 3
   }
 
-  /** Width and capacity choices used by the bundles.
-    *
-    * 这些参数决定 bundle 的硬件形状，而不仅仅是软件侧的默认值。 These parameters define hardware widths and capacities, not software defaults.
-    *
-    * Keeping them in one record prevents a producer and a consumer from silently choosing different widths for the same
-    * field. 将参数集中管理，可以避免接口两端为同一字段使用不一致的位宽。
+  /** Hardware widths and capacities used by bundles. Keeping them in one record prevents producers and consumers from
+    * silently choosing different widths for the same field.
     */
   final case class BundleParams(
-    /** Integer datapath width / 整数数据通路位宽. */
+    /** Integer datapath width. */
     xlen:                Int          = 64,
-    /** Width of reconstructed PCs and redirect targets / 还原 PC 与重定向目标的位宽. */
+    /** Width of reconstructed PCs and redirect targets. */
     pcWidth:             Int          = 64,
-    /** Encoded instruction width / 指令编码位宽. */
+    /** Encoded instruction width. */
     instructionWidth:    Int          = 32,
-    /** Number of register-like source operands / 类寄存器源操作数数量. */
+    /** Number of register-like source operands. */
     numSrc:              Int          = 3,
     /** Integer source slots per lane; scalar int instructions have at most 2. */
     numIntSrc:           Int          = 2,
     /** FP source slots per lane; only FP FMA needs 3 (numSrc defaults to 3). */
     numFpSrc:            Int          = 3,
-    /** Instructions grouped in one frontend block / 一个前端 block 中的指令数量. */
+    /** Instructions grouped in one frontend block. */
     fetchWidth:          Int          = 4,
     /** Fetch slots per FTQ entry; default matches 4 lanes with two halfword slots per lane. */
     predictWidth:        Int          = 8,
-    /** Number of entries in the fetch target queue / 取指目标队列深度. */
+    /** Number of entries in the fetch target queue. */
     ftqEntries:          Int          = 64,
-    /** Logical register index width / 逻辑寄存器编号位宽. */
+    /** Logical register index width. */
     logicalRegWidth:     Int          = 5,
-    /** Physical register index width after rename / 重命名后物理寄存器编号位宽. */
+    /** Physical register index width after rename. */
     physicalRegWidth:    Int          = 8,
-    /** ROB sequence index width / 重排序缓冲区序号位宽. */
+    /** ROB sequence index width. */
     robIndexWidth:       Int          = 8,
-    /** Issue-queue and memory-queue index width / 发射队列和访存队列索引位宽. */
+    /** Issue-queue and memory-queue index width. */
     queueIndexWidth:     Int          = 8,
-    /** Number of independently represented exception bits / 异常位图中的异常数量. */
+    /** Number of independently represented exception bits. */
     exceptionBits:       Int          = 16,
-    /** Rename width used to encode instruction size metadata / 重命名宽度对应的指令尺寸编码. */
+    /** Rename width used to encode instruction size metadata. */
     renameWidth:         Int          = 4,
     commitWidth:         Int          = 4,
-    /** Number of load-pipeline dependency slots / 每个源操作数记录的前序 load 依赖槽数量. */
+    /** Number of load-pipeline dependency slots per source. */
     loadPipelineWidth:   Int          = 2,
-    /** Bits per load dependency slot / 单个 load 依赖槽的编码位宽. */
+    /** Bits per load dependency slot. */
     loadDependencyWidth: Int          = 2,
-    /** Maximum execution-unit latency represented by busy tables / busy 表可表示的最大执行延迟. */
+    /** Maximum execution latency represented by busy tables. */
     maxLatency:          Int          = 16,
-    /** Maximum execution units addressable by a source code. 源选择编码可寻址的最大执行单元数。 */
+    /** Maximum execution units addressable by a source code. */
     maxExuCount:         Int          = 16,
-    /** Maximum number of replicated wakeup destinations / 唤醒复制目的端的最大数量. */
+    /** Maximum number of replicated wakeup destinations. */
     maxWakeupCopies:     Int          = 2,
-    /** Integer RegCache entries / 整数寄存器缓存条目数. */
+    /** Integer RegCache entries. */
     intRegCacheEntries:  Int          = 16,
     uop:                 AnsUopParams = AnsUopParams(),
     /** Elaborate the integer RegCache data/tag path. */
-    enableRegCache:     Boolean      = false,
+    enableRegCache:      Boolean      = false,
   ) {
     require(xlen > 0, "xlen must be positive")
     require(pcWidth > 0, "pcWidth must be positive")
@@ -104,17 +99,15 @@ object Bundles {
     /** Width of the FTQ entry offset field. */
     def ftqOffsetWidth: Int = widthFor(predictWidth)
 
-    /** Total RegCache entries / 寄存器缓存总条目数. */
+    /** Total RegCache entries. */
     def regCacheEntries: Int = intRegCacheEntries
 
-    /** Global RegCache index width / 寄存器缓存全局索引位宽. */
+    /** Global RegCache index width. */
     def regCacheIndexWidth: Int = widthFor(regCacheEntries)
   }
 
-  /** Circular pointer into the fetch target queue.
-    *
-    * `flag` distinguishes the two halves of the circular queue, so age comparisons remain correct across wrap-around.
-    * 与香山一致：`flag` 用于区分环形队列的两个半区，跨回绕比较不能退化成裸 `UInt >`。
+  /** Circular fetch target queue pointer. As in XiangShan, flag distinguishes the two queue halves so age comparisons
+    * remain valid across wraparound; a raw UInt comparison is insufficient.
     */
   class FtqPtr(val params: BundleParams = BundleParams())
       extends ansercore.utils.CircularQueuePtr[FtqPtr](params.ftqEntries) {
@@ -134,39 +127,35 @@ object Bundles {
     }
   }
 
-  /** Static properties of one execution unit.
-    *
-    * `numRegSrc` and `wbPathNum` change the dimensions of several nested fields. They must therefore be passed
-    * identically to every bundle at the boundary of that execution unit.
-    *
-    * `numRegSrc` 和 `wbPathNum` 会改变多个嵌套字段的维度，必须在执行单元 边界两侧使用完全相同的配置。
+  /** Static execution-unit properties. numRegSrc and wbPathNum determine nested field dimensions and must match on both
+    * sides of the execution-unit boundary.
     */
   final case class ExecutionUnitParams(
-    /** Stable execution-unit identifier / 执行单元的稳定编号. */
+    /** Stable execution-unit identifier. */
     exuIdx:         Int     = 0,
-    /** Number of source values read before execution / 执行前读取的源操作数数量. */
+    /** Number of source values read before execution. */
     numRegSrc:      Int     = 3,
-    /** Number of data paths that can write back / 可写回的数据通路数量. */
+    /** Number of data paths that can write back. */
     wbPathNum:      Int     = 1,
-    /** Maximum source width accepted by the unit / 执行单元接受的最大源数据位宽. */
+    /** Maximum source width accepted by the unit. */
     srcDataWidth:   Int     = 64,
-    /** Maximum result width produced by the unit / 执行单元产生的最大结果位宽. */
+    /** Maximum result width produced by the unit. */
     destDataWidth:  Int     = 64,
-    /** Unit has an integer-register destination / 是否写整数寄存器. */
+    /** Unit has an integer-register destination. */
     writesInteger:  Boolean = true,
-    /** Unit has a floating-point destination / 是否写浮点寄存器. */
+    /** Unit has a floating-point destination. */
     writesFloating: Boolean = false,
-    /** Unit can resolve a control-flow instruction / 是否能解析控制流指令. */
+    /** Unit can resolve a control-flow instruction. */
     hasBranch:      Boolean = false,
-    /** Unit can execute a load / 是否能执行 load. */
+    /** Unit can execute a load. */
     hasLoad:        Boolean = false,
-    /** Unit can execute a store / 是否能执行 store. */
+    /** Unit can execute a store. */
     hasStore:       Boolean = false,
-    /** Unit can emit a redirect / 是否能产生重定向. */
+    /** Unit can emit a redirect. */
     hasRedirect:    Boolean = false,
-    /** Certain integer latency used by scheduling / 调度使用的确定整数延迟. */
+    /** Certain integer latency used by scheduling. */
     intLatency:     Int     = 1,
-    /** Certain floating-point latency used by scheduling / 调度使用的确定浮点延迟. */
+    /** Certain floating-point latency used by scheduling. */
     fpLatency:      Int     = 3,
   ) {
     require(exuIdx >= 0, "exuIdx must be non-negative")
@@ -175,17 +164,13 @@ object Bundles {
     require(intLatency > 0 && fpLatency > 0, "execution-unit latencies must be positive")
   }
 
-  /** Issue-queue properties that affect one-hot and wakeup fields.
-    *
-    * `wakeupSourceExuIdx` uses local positions in the encoded source field; it is not a global one-hot hardware field.
-    * The order must be stable across source encoding and decoding.
-    *
-    * `wakeupSourceExuIdx` 使用源选择字段中的局部位置，而不是全局硬件位图； 编码和解码两侧必须保持相同的顺序。
+  /** Issue-queue properties affecting one-hot and wakeup fields. wakeupSourceExuIdx uses local positions in the encoded
+    * source field, not a global one-hot hardware field; encoding and decoding must use the same order.
     */
   final case class IssueQueueParams(
-    /** Number of entries represented by the address one-hot / 队列条目数量. */
+    /** Number of entries represented by the address one-hot. */
     numEntries:         Int      = 16,
-    /** Execution units that can wake this queue / 可以唤醒该队列的执行单元编号. */
+    /** Execution units that can wake this queue. */
     wakeupSourceExuIdx: Seq[Int] = Seq.empty,
   ) {
     require(numEntries > 0, "numEntries must be positive")
@@ -209,26 +194,25 @@ object Bundles {
   }
 
   object SourceState {
-    val width       = 2
-    val ready       = 0
-    val waiting     = 1
+    val width   = 2
+    val ready   = 0
+    val waiting = 1
 
     def apply(): UInt = UInt(width.W)
 
     def isReady(state: UInt): Bool = state === ready.U
   }
 
-  /* Where an operand comes from at dequeue time / 出队时操作数的来源.
-   * Bit 3 marks a "registered" source (PRF or RegCache) that needs a physical
-   * read port; the remaining bits select the datum. The encoding follows the
-   * scalar backend reference so the IQ and DataPath agree on decay order.
+  /* Operand source at dequeue. Bit 3 marks a registered source (PRF or RegCache) requiring a physical read port;
+   * other bits select the datum. The encoding follows the scalar backend reference so IQ and DataPath agree on
+   * decay order.
    */
   object DataSource {
     val width = 4
     val zero  = 0
 
-    /** 组合 forward：直接使用生产者 EXU 当拍输出。 BypassNetwork 与 EXU 之间有一级 `AnsExuInputPipe` 输入寄存，组合 forward 不会成环； IQ
-      * 唤醒命中当拍发射时使用该档位。
+    /** Combinational forwarding from the producer EXU's current output, used when an IQ entry issues on its wakeup
+      * cycle. AnsExuInputPipe registers the BypassNetwork-to-EXU boundary to break combinational loops.
       */
     val forward      = 1
     val bypass       = 2
@@ -250,15 +234,9 @@ object Bundles {
     def readZero(source:     UInt): Bool = source === zero.U
   }
 
-  /* Functional-unit class of an instruction.
-   * 指令所属的功能单元类别。
-   *
-   * The encoding follows XiangShan's scalar `FuType`: every real class owns
-   * one bit.  Zero is reserved for the decode-table default.  This makes class
-   * predicates short, synthesizable OR-reductions and keeps the operation
-   * identity as the pair `(fuType, fuOpType)` rather than the op field alone.
-   * 编码沿用香山标量 FuType 的一热形式；0 保留给译码表默认项。这样类别判断
-   * 可以直接写成一热 OR，完整运算由 `(fuType, fuOpType)` 唯一确定。
+  /* Functional-unit class of an instruction. Like XiangShan's scalar FuType, each real class owns one bit and zero
+   * is reserved for the decode default. Class predicates use OR reductions; the pair (fuType, fuOpType) identifies
+   * an operation.
    */
   object FuType {
     private def oneHot(bit: Int): Int = 1 << bit
@@ -326,13 +304,9 @@ object Bundles {
     def isDivSqrt(fuType: UInt): Bool = isAny(fuType, div, fdiv)
   }
 
-  /* Shared micro-op field. 具体操作按功能单元分组管理。
-   *
-   * The numeric values intentionally restart in every group, like XiangShan's
-   * package-level operation objects.  A consumer must always match both fields:
-   * `fuType === FuType.alu && fuOpType === ALUOpType.add`, never `fuOpType`
-   * alone.  Nine bits leave room for encoded subfields used by future RVB23
-   * execution units while keeping the bundle width stable.
+  /* Shared micro-op field, with operation values grouped by functional unit. Values restart in each group, as in
+   * XiangShan's operation objects. Consumers must match both fuType and fuOpType. Nine bits leave room for future
+   * RVB23 subfields without changing bundle width.
    */
   object FuOpType {
     val width = 9
@@ -347,7 +321,7 @@ object Bundles {
       (fuType === expectedFuType.U(FuType.width.W)) && (op === expectedOp)
   }
 
-  /* Integer ALU, shift and upper-immediate operations. 整数 ALU、移位与高位立即数操作。 */
+  /* Integer ALU, shift and upper-immediate operations. */
   object ALUOpType {
     // [6:4] selects the operation family; low bits select the operation.
     def sll = "b000_0001".U
@@ -386,12 +360,8 @@ object Bundles {
     def apply(): UInt = UInt(FuOpType.width.W)
   }
 
-  /* Integer multiply/divide operations share one encoded subspace.
-   * 整数乘除法共享一个子编码空间，FuType 再区分 mul 与 div。
-   *
-   * Bit 4 separates divide from multiply, while the low bits retain the
-   * operation shape.  This mirrors XiangShan's MDUOpType and lets one MDU
-   * inspect the op without inventing a second global opcode namespace.
+  /* Integer multiply/divide operations share an encoded subspace, distinguished by FuType. Bit 4 separates divide
+   * from multiply; low bits retain the operation shape, following XiangShan's MDUOpType.
    */
   object MDUOpType {
     // [4] divide, [2] word operation; divide [1] unsigned, [0] remainder.
@@ -442,7 +412,7 @@ object Bundles {
     def apply(): UInt = MDUOpType()
   }
 
-  /* Unconditional jumps. 无条件跳转。 */
+  /* Unconditional jumps. */
   object JumpOpType {
     def jal  = "b00".U
     def jalr = "b01".U
@@ -450,7 +420,7 @@ object Bundles {
     def apply(): UInt = UInt(FuOpType.width.W)
   }
 
-  /* Conditional branches. 条件分支。 */
+  /* Conditional branches. */
   object BRUOpType {
     // [3:1] comparison kind; [0] inverts the branch condition.
     def beq  = "b000_000".U
@@ -466,7 +436,7 @@ object Bundles {
     def apply(): UInt = UInt(FuOpType.width.W)
   }
 
-  /* CSR, privileged and Zimop operations. CSR、特权与 Zimop 操作。 */
+  /* CSR, privileged and Zimop operations. */
   object CSROpType {
     // CSR accesses preserve funct3 in [2:0]; [2] therefore means immediate.
     def csrrw  = "b001_001".U
@@ -491,7 +461,7 @@ object Bundles {
     def apply(): UInt = UInt(FuOpType.width.W)
   }
 
-  /* Fence and TLB operations. 屏障与 TLB 操作。 */
+  /* Fence and TLB operations. */
   object FenceOpType {
     def fence     = "b10000".U
     def sfenceVma = "b10001".U
@@ -501,12 +471,8 @@ object Bundles {
     def apply(): UInt = UInt(FuOpType.width.W)
   }
 
-  /* Loads, stores, atomics, cache-management and prefetch operations.
-   * 访存、原子、缓存管理与预取操作。
-   *
-   * Each FuType-owned subgroup starts at zero.  For example, `lh` and `sh`
-   * deliberately share an opcode; `ldu` and `stu` provide the distinction.
-   * 每个 FuType 子组独立编号，例如 `lh` 与 `sh` 可同码，必须结合 ldu/stu 判断。
+  /* Loads, stores, atomics, cache management and prefetch. Each FuType subgroup starts at zero; lh and sh may
+   * share an opcode because ldu and stu distinguish them.
    */
   object LSUOpType {
     // ldu: [1:0] is access size, [2] unsigned; floating loads use [4].
@@ -576,9 +542,7 @@ object Bundles {
     def apply(): UInt = UInt(FuOpType.width.W)
   }
 
-  /* Bit-manipulation operations: Zba/Zbb/Zbs (the RVB23 "B" set) and Zicond.
-   * 位操作：Zba/Zbb/Zbs（RVB23 的 B 集合）与 Zicond。
-   */
+  /* Bit manipulation: Zba/Zbb/Zbs (the RVB23 B set) and Zicond. */
   object BKUOpType {
     // Zba and shifts use the same operation-family layout as ALUOpType.
     def slliUw   = "b000_0000".U
@@ -680,7 +644,7 @@ object Bundles {
     def apply(): UInt = UInt(FuOpType.width.W)
   }
 
-  /* Floating-point fused multiply-add and multiplies. 浮点乘加与乘法。 */
+  /* Floating-point fused multiply-add and multiply operations. */
   object FMACOpType {
     // [5:4] format: S=01, D=10; [3:0] operation.
     def fmulS   = "b01_0000".U
@@ -701,10 +665,8 @@ object Bundles {
     def apply(): UInt = UInt(FuOpType.width.W)
   }
 
-  /* Floating-point conversions and register moves. 浮点转换与寄存器搬运。
-   *
-   * Conversion direction, integer signedness and source/destination format are
-   * encoded here.  Execution never needs to recover them from the instruction.
+  /* Floating-point conversions and register moves. Direction, integer signedness and source/destination formats
+   * are encoded here so execution need not recover them from the instruction.
    */
   object FCVTOpType {
     // [8:7] kind: 00 move, 01 fp->int, 10 int->fp, 11 fp->fp/Zfa.
@@ -759,7 +721,7 @@ object Bundles {
     def apply(): UInt = UInt(FuOpType.width.W)
   }
 
-  /* Floating-point divide and square root. 浮点除法与开方。 */
+  /* Floating-point divide and square root. */
   object FDivSqrtOpType {
     // [2:1] format: S=01, D=10; [0] square root.
     def fdivS  = "b01_0".U
@@ -789,11 +751,8 @@ object Bundles {
     def apply(): UInt = UInt(width.W)
   }
 
-  /** Immediate payload carried by the pipeline.
-    *
-    * Decode stores only the bits encoded in the instruction; sign or zero extension to XLEN happens at the execution
-    * side. B/J drop their implicit zero LSB and U keeps 20 bits without the 12-bit shift, so the packed field is
-    * `width` bits instead of XLEN. 立即数在流水线中只保留编码位段，扩展由执行端完成。
+  /** Packed immediate payload. Decode retains instruction-encoded bits; execution extends to XLEN. B/J omit their
+    * implicit zero LSB and U retains 20 bits without the 12-bit shift, keeping the payload at width bits.
     */
   object ImmPacking {
     val width = 20
@@ -862,10 +821,8 @@ object Bundles {
     def apply(): UInt = UInt(width.W)
   }
 
-  /** Connect fields with the same name from a source-shaped bundle.
-    *
-    * Only fields already present in both records are connected; ownership of fields with different names remains
-    * explicit at the call site. 只连接两端同名字段，不同名字段仍由调用方显式处理，避免隐藏接口语义。
+  /** Connect matching fields from a source-shaped bundle. Only fields present in both records are connected; callers
+    * explicitly handle fields with different names.
     */
   def connectSamePort(bundleSource: Bundle, bundleSink: Bundle): Unit = {
     bundleSource.elements.foreach { case (name, data) =>
@@ -875,19 +832,18 @@ object Bundles {
     }
   }
 
-  /** Frontend-to-decode contract / 取指到译码之间的接口.
-    *
-    * RVB23 只规定指令的架构语义；预测信息和前端身份标签属于乱序实现所需的微架构状态。
+  /** Frontend-to-decode contract. RVB23 specifies architectural instruction semantics; prediction metadata and frontend
+    * identity tags are microarchitectural state required for out-of-order execution.
     */
   class StaticInst(val params: BundleParams = BundleParams()) extends Bundle {
 
-    /** 前端提供的原始指令编码；压缩指令使用低 16 bit，译码器负责展开。 */
+    /** Raw frontend instruction; compressed instructions occupy the low 16 bits and are expanded by Decode. */
     val instr = UInt(params.instructionWidth.W)
 
     /** Fetch fault on the second halfword; its address is recovered from the FTQ at retirement. */
     val fetchFaultSecondHalf = Bool()
 
-    /** 前端已识别的取指异常位图；译码器会把它映射到统一异常位图并追加非法指令位。 */
+    /** Frontend fetch exception bitmap; Decode maps it into the unified bitmap and adds illegal-instruction faults. */
     val exceptionBits = UInt(FetchExceptionBits.width.W)
 
     /** FTQ entry pointer; with `ftqOffset` it identifies the instruction across the frontend pipeline. */
@@ -896,18 +852,17 @@ object Bundles {
     /** Slot within the FTQ entry; two halfword slots per lane when RVC is enabled. */
     val ftqOffset = UInt(params.ftqOffsetWidth.W)
 
-    /** 当前指令是否为该 FTQ entry 中最后一条有效指令，用于阻止融合/ROB 压缩跨块。 */
+    /** Last valid instruction in this FTQ entry; prevents fusion and ROB compression across blocks. */
     val isLastInFtqEntry = Bool()
 
   }
 
-  /** Decode output before register renaming / 重命名前的译码结果.
-    *
-    * 这里只保留标量 RVB23 和乱序后端需要的信息；不包含向量、虚拟化、SSIT/WaitTable 或调试单步状态。
+  /** Decode output before rename. Contains scalar RVB23 and out-of-order backend metadata, excluding vector,
+    * virtualization, SSIT/WaitTable and debug single-step state.
     */
   class DecodedInst(val params: BundleParams = BundleParams()) extends Bundle {
 
-    /** 原始指令编码，用于异常报告、调试和提交端指令识别。 */
+    /** Raw instruction for exception reporting, debug and commit-time identification. */
     val instr = UInt(params.instructionWidth.W)
 
     /** Fetch fault on the second halfword; its address is recovered from the FTQ at retirement. */
@@ -916,7 +871,7 @@ object Bundles {
     val retireCount          = UInt(2.W)
     val commitFtqOffset      = UInt(params.ftqOffsetWidth.W)
 
-    /** 统一异常位图，包含前端异常、取指故障和非法指令。 */
+    /** Unified exception bitmap including frontend, fetch and illegal-instruction faults. */
     val exceptionBits = UInt(params.exceptionBits.W)
 
     /** FTQ entry pointer; with `ftqOffset` it identifies the instruction across the frontend pipeline. */
@@ -925,55 +880,55 @@ object Bundles {
     /** Slot within the FTQ entry; two halfword slots per lane when RVC is enabled. */
     val ftqOffset = UInt(params.ftqOffsetWidth.W)
 
-    /** 该 FTQ entry 的末条标志，融合和 ROB 压缩不能跨越该边界。 */
+    /** Last instruction in this FTQ entry; fusion and ROB compression cannot cross this boundary. */
     val isLastInFtqEntry = Bool()
 
-    /** 每个源槽的类别：整数寄存器、浮点寄存器、立即数或无源。 */
+    /** Source kind per slot: integer register, floating-point register, immediate or none. */
     val srcType = Vec(params.numSrc, SrcType())
 
-    /** 译码得到的逻辑源寄存器号；重命名后转换为 `psrc`。 */
+    /** Decoded logical source register indices, converted to psrc during rename. */
     val logicalSrc = Vec(params.numSrc, UInt(params.logicalRegWidth.W))
 
-    /** 逻辑目的寄存器号。 */
+    /** Logical destination register index. */
     val logicalDest = UInt(params.logicalRegWidth.W)
 
-    /** 功能单元类别；与 `fuOpType` 共同唯一确定标量运算。 */
+    /** Functional-unit class; together with fuOpType uniquely identifies the scalar operation. */
     val fuType = FuType()
 
-    /** 功能单元内部操作码，其含义由 `fuType` 解释。 */
+    /** Unit-local opcode interpreted according to fuType. */
     val fuOpType = FuOpType()
 
-    /** 指令是否写整数寄存器堆。 */
+    /** Instruction writes the integer register file. */
     val intWen = Bool()
 
-    /** 指令是否写浮点寄存器堆。 */
+    /** Instruction writes the floating-point register file. */
     val fpWen = Bool()
 
-    /** 必须等待更老指令先向前推进，适用于部分 CSR/内存序指令。 */
+    /** Wait for older instructions to advance, as required by selected CSR and memory-ordering instructions. */
     val waitForward = Bool()
 
-    /** 阻止更年轻指令越过当前指令。 */
+    /** Prevent younger instructions from passing this instruction. */
     val blockBackward = Bool()
 
-    /** 指令提交时必须刷新自身之后的流水线状态。 */
+    /** Flush younger pipeline state when this instruction commits. */
     val commitSelfFlush = Bool()
 
-    /** 指令允许与相邻简单指令共享 ROB 条目。 */
+    /** Instruction may share a ROB entry with adjacent simple instructions. */
     val canRobCompress = Bool()
 
-    /** 立即数字段的编码类型，供融合和执行输入选择使用。 */
+    /** Immediate encoding kind used by fusion and execution operand selection. */
     val immType = ImmType()
 
-    /** 打包后的立即数；执行端用 `ImmPacking.extend` 扩展到 XLEN。 */
+    /** Packed immediate, extended to XLEN by ImmPacking.extend at execution. */
     val imm = UInt(ImmPacking.width.W)
 
-    /** 可由重命名阶段消除的整数寄存器 move。 */
+    /** Integer register move eligible for elimination at rename. */
     val isMove = Bool()
 
-    /** ROB/提交端使用的指令类别。 */
+    /** Instruction class used by ROB and commit. */
     val commitType = CommitType()
 
-    /** 是否已经携带异常。异常状态只存一份，避免额外状态与位图不一致。 */
+    /** Whether an exception is present; keep exception state in one place to avoid divergence from the bitmap. */
     def hasException: Bool = exceptionBits.orR
   }
 
@@ -1005,13 +960,12 @@ object Bundles {
     }
   }
 
-  /** Renamed instruction sent to dispatch / 完成重命名并送往分派的微操作.
-    *
-    * 这些字段中只有指令、寄存器和异常语义由 RVB23 直接约束；ROB、LSQ、预测、依赖和快照字段是实现精确异常与乱序执行所必需的状态。
+  /** Renamed instruction sent to dispatch. RVB23 constrains instruction, register and exception semantics; ROB, LSQ,
+    * prediction, dependency and snapshot fields support precise exceptions and out-of-order execution.
     */
   class DynInst(val params: BundleParams = BundleParams()) extends Bundle {
 
-    /** 原始指令编码。 */
+    /** Raw instruction encoding. */
     val instr = UInt(params.instructionWidth.W)
 
     /** Fetch fault on the second halfword; its address is recovered from the FTQ at retirement. */
@@ -1019,7 +973,7 @@ object Bundles {
     val lastIsRvc            = Bool()
     val commitFtqOffset      = UInt(params.ftqOffsetWidth.W)
 
-    /** 统一异常位图；非零时该指令不能产生正常架构写回。 */
+    /** Unified exception bitmap; a nonzero value prevents normal architectural writeback. */
     val exceptionBits = UInt(params.exceptionBits.W)
 
     /** FTQ entry pointer; with `ftqOffset` it identifies the instruction after rename. */
@@ -1028,61 +982,61 @@ object Bundles {
     /** Slot within the FTQ entry. */
     val ftqOffset = UInt(params.ftqOffsetWidth.W)
 
-    /** 重命名后仍需保留的源类别，用于选择寄存器堆和唤醒域。 */
+    /** Source kinds retained after rename to select the register file and wakeup domain. */
     val srcType = Vec(params.numSrc, SrcType())
 
-    /** 逻辑目的寄存器，用于提交或重定向后的映射恢复。 */
+    /** Logical destination for mapping recovery at commit or redirect. */
     val logicalDest = UInt(params.logicalRegWidth.W)
 
-    /** 功能单元类别。 */
+    /** Functional-unit class. */
     val fuType = FuType()
 
-    /** 功能单元内部操作码。 */
+    /** Unit-local opcode. */
     val fuOpType = FuOpType()
 
-    /** 整数寄存器写使能。 */
+    /** Integer register write enable. */
     val intWen = Bool()
 
-    /** 浮点寄存器写使能。 */
+    /** Floating-point register write enable. */
     val fpWen = Bool()
 
-    /** 等待更老指令向前推进。 */
+    /** Wait for older instructions to advance. */
     val waitForward = Bool()
 
-    /** 阻止更年轻指令越过。 */
+    /** Prevent younger instructions from passing. */
     val blockBackward = Bool()
 
-    /** 提交时刷新后续流水线。 */
+    /** Flush younger pipeline state at commit. */
     val commitSelfFlush = Bool()
 
-    /** 立即数类型。 */
+    /** Immediate encoding kind. */
     val immType = ImmType()
 
-    /** 打包立即数；送执行端后再扩展。 */
+    /** Packed immediate, extended at execution. */
     val imm = UInt(ImmPacking.width.W)
 
-    /** 提交类别。 */
+    /** Commit class. */
     val commitType = CommitType()
 
-    /** 重命名后的物理源寄存器号。 */
+    /** Renamed physical source register indices. */
     val psrc = Vec(params.numSrc, UInt(params.physicalRegWidth.W))
 
-    /** 新分配或 move 消除复用的物理目的寄存器号。 */
+    /** Newly allocated physical destination, or reused source for an eliminated move. */
     val pdest = UInt(params.physicalRegWidth.W)
 
-    /** 指令所属的 ROB 条目。 */
+    /** ROB entry containing this instruction. */
     val robIdx        = UInt(params.robIndexWidth.W)
     val robUopIdx     = UInt(params.uop.uopIndexWidth.W)
     val snapshotFirst = Bool()
     val snapshotSlot  = UInt(2.W)
 
-    /** 整个 ROB 组的不可变成员、完成和架构退休描述。 */
+    /** Immutable membership, completion and architectural retirement metadata for the entire ROB group. */
     val group = new AnsRobGroupInfo(params.uop)
 
-    /** 当前 move 是否已通过复用物理源寄存器完成消除。 */
+    /** Move was eliminated by reusing its physical source register. */
     val eliminatedMove = Bool()
 
-    /** 是否已经携带异常；由异常位图组合产生，不额外保存一份状态。 */
+    /** Exception predicate derived combinationally from the bitmap, without duplicate stored state. */
     def hasException: Bool = exceptionBits.orR
 
     def isMemory: Bool = FuType.isMemory(fuType)
@@ -1102,13 +1056,10 @@ object Bundles {
     var sourceIndex  = 0
   }
 
-  /** Per-stage issue response encoding / 每个流水级的响应编码.
-    *
-    *   - `block` : 这一级没有通过，条目必须清 issued 并重新发射；
-    *   - `uncertain` : 这一级通过了，但最终结果还要等后续阶段（访存/向量反馈），条目既不清理也不重发；
-    *   - `success` : 最终完成，条目可以清除。
-    *
-    * 编码与香山的 RespType 一致。访存请求在 DataPath 接收后会返回 uncertain，等待 LSU 终结反馈。
+  /** Per-stage response encoding, matching XiangShan RespType. block means the stage failed and the entry must clear
+    * issued and retry. uncertain means the stage passed but completion still awaits downstream feedback; retain the
+    * entry without reissuing. success allows entry removal. Memory requests return uncertain after DataPath acceptance
+    * and wait for terminal LSU feedback.
     */
   object IssueRespType {
     val width     = 2
@@ -1121,10 +1072,8 @@ object Bundles {
     def isSuccess(resp:   UInt): Bool = resp === success.U
   }
 
-  /** One issue-queue entry response / 一个发射队列条目的响应.
-    *
-    * `resp = block` 表示这一级没有通过，指令需要重发；`success` 表示可以清除条目； `uncertain` 表示这一级通过但还不是最终完成，访存 IQ 等待 LSU 反馈。 `fuType`
-    * 回送以便忙表释放正确的延迟槽。
+  /** Issue-queue entry response. block requests a retry, success releases the entry, and uncertain waits for final
+    * completion such as LSU feedback. fuType identifies the busy-table latency slot to release.
     */
   class IssueEntryResponse(val params: BundleParams = BundleParams()) extends Bundle {
     val fuType = FuType()
@@ -1174,7 +1123,7 @@ object Bundles {
     val loadDependency  = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
   }
 
-  /** Issue queue to datapath / 发射队列到数据通路的接口. */
+  /** Issue-queue-to-datapath interface. */
   class IssueQueueIssueBundle(
     val issueParams: IssueQueueParams    = IssueQueueParams(),
     val exuParams:   ExecutionUnitParams = ExecutionUnitParams(),
@@ -1182,7 +1131,7 @@ object Bundles {
     val shape:       IssueTransportShape = IssueTransportShape(),
   ) extends Bundle {
     // `srcType` is separate from `src`; it selects the source of each value.
-    // `srcType` 与 `src` 分开，前者决定每个数据值的选择来源。
+    // Keep srcType separate from src; the type determines each value's source.
     val srcType     = Vec(exuParams.numRegSrc, SrcType())
     val regCacheIdx = Option.when(params.enableRegCache)(
       Vec(exuParams.numRegSrc, UInt(params.regCacheIndexWidth.W))
@@ -1205,9 +1154,9 @@ object Bundles {
     def wakeupSourceExuIdx: Seq[Int] = issueParams.wakeupSourceExuIdx
   }
 
-  /** Per-EXU fixed-latency reservations / 各 EXU 已登记的固定延迟写回预约，供中央忙表按物理写口合并。 */
+  /** Per-EXU fixed-latency writeback reservations, merged by physical write port in the central busy table. */
   class WbFuBusyTableWriteBundle(
-    val tableWidth: Int,
+    val tableWidth: Int
   ) extends Bundle {
 
     /** Slot reservations indexed by remaining fixed latency. */
@@ -1215,9 +1164,9 @@ object Bundles {
     val fpWbBusyTable  = UInt(tableWidth.W)
   }
 
-  /** Busy-table read payload / busy 表读取接口. */
+  /** Busy-table read payload. */
   class WbFuBusyTableReadBundle(
-    val tableWidth: Int,
+    val tableWidth: Int
   ) extends Bundle {
     val intWbBusyTable = UInt(tableWidth.W)
     val fpWbBusyTable  = UInt(tableWidth.W)
@@ -1228,7 +1177,7 @@ object Bundles {
     val immType = ImmType()
   }
 
-  /** Redirect emitted by an execution unit / 执行单元产生的控制流重定向. */
+  /** Control-flow redirect emitted by an execution unit. */
   class Redirect(val params: BundleParams = BundleParams()) extends Bundle {
     val target            = UInt(params.pcWidth.W)
     val taken             = Bool()
@@ -1265,7 +1214,7 @@ object Bundles {
     val isFirstIssue = Bool()
 
     // Copy fields are meaningful only when copyValid is asserted.
-    // 复制字段只有在 copyValid 置位时才有意义。
+    // Replicated fields are meaningful only when copyValid is set.
     val copyValid  = Bool()
     val copyDest   = Vec(math.max(copyNum, 1), UInt(params.physicalRegWidth.W))
     val copyIntWen = Vec(math.max(copyNum, 1), Bool())
@@ -1312,7 +1261,7 @@ object Bundles {
 
   }
 
-  /** Execution-unit result / 执行单元结果. */
+  /** Execution-unit result. */
   class ExuOutput(
     val params:    BundleParams        = BundleParams(),
     val exuParams: ExecutionUnitParams = ExecutionUnitParams(),
@@ -1343,7 +1292,7 @@ object Bundles {
     val resolvedNextPc  = Valid(UInt(params.pcWidth.W))
   }
 
-  /** Register-file write port / 寄存器堆写端口. */
+  /** Register-file write port. */
   class RegisterWriteBundle(
     val addressWidth: Int,
     val dataWidth:    Int,
@@ -1355,12 +1304,8 @@ object Bundles {
     val data = UInt(dataWidth.W)
   }
 
-  /** Writeback payload made from one selected execution result.
-    *
-    * `dataIndex` is a Scala-time choice of result path. It is intentionally not a hardware mux select: the selected
-    * path is part of the physical writeback-port configuration.
-    *
-    * `dataIndex` 是 elaboration 阶段确定的数据路径，而不是硬件 mux 选择信号； 选中的路径属于物理写回端口配置。
+  /** Writeback payload from one selected result. dataIndex selects the result path at elaboration time as part of
+    * physical write-port configuration; it is not a hardware mux select.
     */
   class WriteBackBundle(
     val params:    BundleParams        = BundleParams(),
@@ -1445,7 +1390,7 @@ object Bundles {
     val ecallM             = 13
   }
 
-  /** Commit-time exception information / 提交阶段异常信息. */
+  /** Commit-time exception information. */
   class ExceptionInfo(val params: BundleParams = BundleParams()) extends Bundle {
     val pc            = UInt(params.pcWidth.W)
     val instr         = UInt(params.instructionWidth.W)
@@ -1468,13 +1413,13 @@ object Bundles {
       widthFor(params.maxLatency + 1)
   }
 
-  /** Encoded source execution-unit selector / 编码后的执行单元源选择. */
+  /** Encoded source execution-unit selector. */
   class ExuSource(val sourceCount: Int) extends Bundle {
     require(sourceCount > 0, "sourceCount must be positive")
 
     val value = UInt(widthFor(sourceCount + 1).W)
 
-    /** Convert the local encoded source index to one-hot form. 将局部源编号转换成 one-hot 形式。 */
+    /** Convert the local encoded source index to one-hot form. */
     def toExuOH: Vec[Bool] = {
       val result = Wire(Vec(sourceCount, Bool()))
       for (index <- 0 until sourceCount) {
@@ -1483,7 +1428,7 @@ object Bundles {
       result
     }
 
-    /** Expand only the ordered subset accepted by a consumer. 只展开消费者接受的、有固定顺序的执行单元子集。 */
+    /** Expand only the ordered execution-unit subset accepted by a consumer. */
     def toExuOH(filter: Seq[Int]): Vec[Bool] = {
       require(filter.nonEmpty, "filter must contain at least one source")
       require(
@@ -1505,18 +1450,17 @@ object Bundles {
     def apply(sourceCount: Int): ExuSource = new ExuSource(sourceCount)
   }
 
-  /** Cancel a pending register wakeup / 取消尚未完成的寄存器唤醒. */
+  /** Cancel a pending register wakeup. */
   class CancelSignal(val params: BundleParams = BundleParams()) extends Bundle {
     val intWen = Bool()
     val fpWen  = Bool()
     val pdest  = UInt(params.physicalRegWidth.W)
   }
 
-  /** 每条 load 流水线独立提供的取消信号。
-    *
-    * first/second 对应依赖 bit0/bit1 的两个取消时间位置，不表示失败原因或 load/DCache 总时延。 对照当前参考香山版本的
-    * mem/pipeline/LoadUnit.scala、HybridUnit.scala：接口保留 ld1Cancel/ld2Cancel，但 ld1Cancel 固定为 0，仅 ld2Cancel 根据失败条件产生取消。
-    * 本接口保留对应的 first/second；即使 LSU 仅使用 second，仍需保留两位依赖年龄， 通过 01 -> 10 -> 00 对齐同一次 load 的取消窗口，不能据此把依赖缩成一位。
+  /** Independent cancellation signals per load pipeline. first/second match dependency bits 0/1 and denote cancellation
+    * age, not failure cause or total load/cache latency. In the reference XiangShan LoadUnit/HybridUnit, ld1Cancel is
+    * tied low and ld2Cancel carries cancellation. Retain both dependency ages even when only second is used: 01 -> 10
+    * -> 00 aligns the cancellation window for one load.
     */
   class LoadCancel extends Bundle {
     val first  = Bool()
@@ -1525,8 +1469,9 @@ object Bundles {
 
   object LoadShouldCancel {
 
-    /** 对每条 load 流水线同时匹配 first 与依赖 bit0、second 与依赖 bit1，再对所有流水线取 OR。 是否取消取决于依赖年龄，不按消费者处于 data0/data1 来选择 first/second。
-      * 返回值表示携带这些依赖的源或执行尝试需要取消，消费者也可以是 ALU 等非 load 指令。
+    /** Match first against dependency bit 0 and second against bit 1 in every load pipeline, then OR the matches.
+      * Cancellation follows dependency age, not the consumer's data0/data1 stage. It cancels the dependent source or
+      * execution attempt, including non-load consumers such as ALUs.
       */
     def apply(loadDependency: Seq[UInt], ldCancel: Seq[LoadCancel]): Bool = {
       require(loadDependency.size == ldCancel.size, "dependency and cancel dimensions differ")

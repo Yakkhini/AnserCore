@@ -105,7 +105,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.clock.step(4)
   }
 
-  /** 驱动 Dispatch 看到的 T1 组（只用到 fuType 做 IQ 预选）。 */
+  /** Drive Dispatch's T1 group; only fuType is used for IQ preselection. */
   private def renameIn(dut: AnsDispatch, lane: Int, fuType: Int): Unit = {
     dut.io.renameIn(lane).valid.poke(true.B)
     dut.io.renameIn(lane).bits.fuType.poke(fuType.U)
@@ -146,7 +146,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     dut.io.fromRename(lane).valid.poke(true.B)
   }
 
-  /** uopSelIQ 在 toRenameAllFire 时采样 T1 组：先单独打一拍再给 fromRename。 */
+  /** uopSelIQ samples T1 on toRenameAllFire; step once before supplying fromRename. */
   private def selectIQs(dut: AnsDispatch, fuTypes: Seq[Int]): Unit = {
     clearRenameIn(dut)
     fuTypes.zipWithIndex.foreach { case (fu, lane) => renameIn(dut, lane, fu) }
@@ -160,7 +160,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     test(new AnsDispatch(params)) { dut =>
       resetDispatch(dut)
 
-      // ALU 出队口按负载排序：ALU1(0) < ALU2(2) < ALU0(4)。
+      // ALU ports rank by occupancy: ALU1(0) < ALU2(2) < ALU0(4).
       dut.io.IQValidNumVec(AnsDispatchParams.exuALU0).poke(4.U)
       dut.io.IQValidNumVec(AnsDispatchParams.exuALU1).poke(0.U)
       dut.io.IQValidNumVec(AnsDispatchParams.exuALU2).poke(2.U)
@@ -182,14 +182,14 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     test(new AnsDispatch(params)) { dut =>
       resetDispatch(dut)
 
-      // 负载全 0：rank0/1/2 = ALU0/ALU1/ALU2；4 条 ALU 的组内序号为 0,1,2,3，
-      // 因此 lane0 和 lane3 都选中 Int-IQ0。
+      // With all occupancies zero, ranks 0/1/2 select ALU0/ALU1/ALU2; four ALU lanes have positions 0/1/2/3.
+      // Thus lanes 0 and 3 both select Int-IQ0.
       selectIQs(dut, Seq.fill(4)(FuType.alu))
       for (i <- 0 until 4) {
         driveUop(dut, i, FuType.alu, pdest = i + 1)
       }
 
-      // lane0 -> IQ0 port0，lane3 -> IQ0 port1，同拍都可入队。
+      // Lane 0 uses IQ0 port 0 and lane 3 uses port 1; both can enqueue together.
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0, 0)).valid.expect(true.B)
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0, 0)).bits.pdest.expect(1.U)
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0, 1)).valid.expect(true.B)
@@ -210,7 +210,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
         driveUop(dut, i, FuType.alu, pdest = i + 1)
       }
 
-      // port0 可进 lane0；lane3 因为 port1 不 ready 被挡，保持选择等下一拍。
+      // Port 0 accepts lane 0; lane 3 retains its selection while port 1 is not ready.
       dut.io.fromRename(0).ready.expect(true.B)
       dut.io.fromRename(3).ready.expect(false.B)
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0, 0)).valid.expect(true.B)
@@ -245,7 +245,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       driveUop(dut, 2, FuType.ldu, pdest  = 13)
       driveUop(dut, 3, FuType.stu, pdest  = 14, intWen = false)
 
-      // DIV 现在路由到 MUL0（Int-IQ0）。
+      // DIV routes to MUL0 in Int-IQ0.
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).valid.expect(true.B)
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.intIQ0)).bits.pdest.expect(11.U)
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.fpIQ0)).valid.expect(true.B)
@@ -285,7 +285,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.enqRob.isEmpty.poke(true.B)
       dut.io.fromRename(0).ready.expect(true.B)
 
-      // blockBackward 只放行本 lane。
+      // blockBackward admits only the current lane.
       driveUop(dut, 0, FuType.alu, pdest = 1, blockBackward = true)
       driveUop(dut, 1, FuType.alu, pdest = 2)
       dut.io.fromRename(0).ready.expect(true.B)
@@ -299,7 +299,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.debug.lqFreeCount.expect(AnsDispatchParams.lqEntries.U)
       dut.io.debug.sqFreeCount.expect(AnsDispatchParams.sqEntries.U)
 
-      // 第一组：ldu + stu。
+      // First group: ldu plus stu.
       selectIQs(dut, Seq(FuType.ldu, FuType.stu))
       driveUop(dut, 0, FuType.ldu, pdest = 1)
       driveUop(dut, 1, FuType.stu, pdest = 2, intWen = false)
@@ -314,7 +314,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.fromRename(0).valid.poke(false.B)
       dut.io.fromRename(1).valid.poke(false.B)
 
-      // 第二组：AMO 同时占用 LQ 和 SQ。
+      // Second group: AMO consumes both LQ and SQ entries.
       selectIQs(dut, Seq(FuType.mou))
       driveUop(dut, 0, FuType.mou, pdest = 3)
       dut.io.toIssueQueues(enqPort(AnsDispatchParams.sta0)).bits.lqIdx.expect(1.U)
@@ -330,7 +330,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     test(new AnsDispatch(params.copy(enableRegCache = true))) { dut =>
       resetDispatch(dut)
 
-      // 同拍分配旁路：lane0 写 pdest=9，lane1 读 9 应为 waiting。
+      // Same-cycle allocation bypass: lane 0 allocates pdest 9, so lane 1 reading 9 must wait.
       selectIQs(dut, Seq.fill(2)(FuType.alu))
       driveUop(dut, 0, FuType.alu, pdest = 9)
       driveUop(
@@ -347,7 +347,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.fromRename(0).valid.poke(false.B)
       dut.io.fromRename(1).valid.poke(false.B)
 
-      // 分配后的 preg 保持 busy；同拍唤醒下一拍生效，并把 tag=9 写入 RegCache slot5。
+      // The allocated register stays busy; wakeup takes effect next cycle and writes tag 9 into RegCache slot 5.
       selectIQs(dut, Seq(FuType.alu))
       driveUop(
         dut,
@@ -368,7 +368,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.fromRename(0).valid.poke(false.B)
       dut.io.wakeUpAll.wakeUpInt(0).valid.poke(false.B)
 
-      // preg 9 已唤醒并命中 RegCache slot5；preg 20 尚未缓存。
+      // Register 9 is ready and hits RegCache slot 5; register 20 is not cached yet.
       selectIQs(dut, Seq(FuType.alu))
       driveUop(
         dut,
@@ -391,7 +391,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.fromRename(0).valid.poke(false.B)
       dut.io.wakeUpAll.wakeUpInt(0).valid.poke(false.B)
 
-      // tag=20 已写入 slot6，再查询应命中。
+      // Tag 20 has been written into slot 6 and should now hit.
       selectIQs(dut, Seq(FuType.alu))
       driveUop(
         dut,
@@ -440,7 +440,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.clock.step()
       dut.io.debug.uopSelIQ(0).foreach(_.expect(false.B))
 
-      // LsqEnqCtrl 在 redirect 后一拍关闭，然后恢复（t1/t2/t3 取消链）。
+      // LsqEnqCtrl closes one cycle after redirect and later reopens through the t1/t2/t3 cancellation chain.
       dut.clock.step()
       dut.io.debug.lsqCanAccept.expect(false.B)
       dut.clock.step()

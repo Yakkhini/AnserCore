@@ -18,7 +18,7 @@ class AnsWBCollideCheckerSpec extends AnyFlatSpec with ChiselScalatestTester wit
       dut.io.intWen.foreach(_.poke(false.B))
       dut.io.fpWen.foreach(_.poke(false.B))
 
-      // ALU0 与 BJU0 共享 int 写口 0；两者都是固定延迟。
+      // Fixed-latency ALU0 and BJU0 share integer write port 0.
       val first  = AnsIssueParams.exuIdxOf("ALU0")
       val second = AnsIssueParams.exuIdxOf("BJU0")
       dut.io.valid(first).poke(true.B)
@@ -37,7 +37,7 @@ class AnsWBCollideCheckerSpec extends AnyFlatSpec with ChiselScalatestTester wit
       dut.io.intGrant(second).expect(true.B)
       dut.io.intConflict(second).expect(false.B)
 
-      // fp 域独立：FEX0 与 FEX2 不在同一写口。
+      // The FP domain is independent: FEX0 and FEX2 use distinct ports.
       val fpFirst  = AnsIssueParams.exuIdxOf("FEX0")
       val fpSecond = AnsIssueParams.exuIdxOf("FEX2")
       dut.io.valid(fpFirst).poke(true.B)
@@ -51,7 +51,7 @@ class AnsWBCollideCheckerSpec extends AnyFlatSpec with ChiselScalatestTester wit
       dut.io.fpConflict(fpFirst).expect(false.B)
       dut.io.fpConflict(fpSecond).expect(false.B)
 
-      // FEX0 的 F2I 与 MUL0 的固定 mul 同拍抢 IntWB1：MUL0 p1 赢。
+      // FEX0 F2I and MUL0 fixed multiply contend for IntWB1; MUL0 priority 1 wins.
       dut.io.valid.foreach(_.poke(false.B))
       dut.io.intWen.foreach(_.poke(false.B))
       dut.io.fpWen.foreach(_.poke(false.B))
@@ -67,12 +67,12 @@ class AnsWBCollideCheckerSpec extends AnyFlatSpec with ChiselScalatestTester wit
       dut.io.intConflict(mul0).expect(true.B)
       dut.io.intConflict(fpFirst).expect(true.B)
 
-      // DIV 是 held，不参与 data0 固定写口检查；FEX0 单独请求时不冲突。
+      // Held DIV is excluded from data0 fixed-write checks; FEX0 alone has no conflict.
       dut.io.fuType(mul0).poke(FuType.div.U)
       dut.io.intGrant(fpFirst).expect(true.B)
       dut.io.intConflict(fpFirst).expect(false.B)
 
-      // FEX0 的 FP 结果不进入 int 冲突检查。
+      // FEX0 FP results are excluded from integer writeback conflict checks.
       dut.io.valid(mul0).poke(false.B)
       dut.io.intWen(fpFirst).poke(false.B)
       dut.io.fpWen(fpFirst).poke(true.B)

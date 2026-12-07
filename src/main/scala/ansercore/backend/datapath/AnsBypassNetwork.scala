@@ -1,10 +1,7 @@
-/* BypassNetwork：发射操作数的最终选择。
- *
- * DataPath data1 只负责把 PRF/RegCache 数据读出来并填进 ExuInput；本模块按
- * `dataSources` 选择 reg / regcache / forward / bypass / imm / zero。
- * forward 是生产者的组合输出，bypass 是打 1 拍的副本，选择依据是条目记录的
- * `exuSources`（生产者 exuIdx + 1）。BN 与 EXU 之间的 `AnsExuInputPipe` 切断
- * forward 的组合环。
+/* Final operand selection after DataPath data1 reads PRF/RegCache into ExuInput. dataSources selects reg,
+ * regcache, forward, bypass, imm or zero. forward uses the producer's combinational output; bypass uses its
+ * one-cycle delayed copy. exuSources records producer exuIdx + 1. AnsExuInputPipe breaks the combinational
+ * forwarding loop between this network and EXUs.
  */
 package ansercore.backend.datapath
 
@@ -19,10 +16,11 @@ class AnsBypassNetworkIO(val params: BundleParams = BundleParams()) extends Bund
   val fromDataPath =
     Vec(AnsIssueParams.nExu, Flipped(Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc)))))
 
-  /** RegCache 读数据，按 exu×src 展平；关闭配置下不生成该端口。 */
-  val rcData = Option.when(params.enableRegCache)(Input(Vec(AnsIssueParams.nExu, Vec(params.numSrc, UInt(params.xlen.W)))))
+  /** RegCache read data flattened by EXU and source; the port is absent when disabled. */
+  val rcData =
+    Option.when(params.enableRegCache)(Input(Vec(AnsIssueParams.nExu, Vec(params.numSrc, UInt(params.xlen.W)))))
 
-  /** EXU 组合输出：forward / bypass 的来源。 */
+  /** Combinational EXU outputs supplying forward and bypass data. */
   val fromExu = Vec(AnsIssueParams.nExu, Flipped(Valid(UInt(params.xlen.W))))
 
   val frm            = Input(UInt(3.W))

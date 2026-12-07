@@ -4,111 +4,166 @@ import chisel3._
 import chisel3.util._
 import ansercore.backend.Bundles.BundleParams
 
-/** Single ownership of architectural state; supervisor aliases never duplicate registers. */
-class AnsCsrRegisters(val params: BundleParams = BundleParams()) extends Module {
-  val io      = IO(new Bundle {
-    val write   = Input(Valid(new AnsCsrWrite))
-    val trap    = Input(Valid(new AnsCsrTrapEvent))
-    val xret    = Input(Valid(Bool())) // true=MRET, false=SRET
-    val retired = Input(UInt(params.uop.retiredWidth(params.commitWidth).W))
-    val fflags  = Input(Valid(UInt(5.W)))
-    val dirtyFs = Input(Bool())
-    val state   = Output(new AnsCsrState)
+class AnsCsrAccessResult extends Bundle {
+  val known            = Bool()
+  val read             = UInt(64.W)
+  val rmw              = UInt(64.W)
+  val minimumPrivilege = UInt(2.W)
+  val readOnly         = Bool()
+  val refetch          = Bool()
+}
+
+/** Composition and bindings only. Every architectural register has one independent owner. */
+class AnsCsrRegisters(params: BundleParams = BundleParams(), config: AnsCsrParams = AnsCsrParams()) extends Module {
+  val io                                                            = IO(new Bundle {
+    val address        = Input(UInt(12.W))
+    val access         = Output(new AnsCsrAccessResult)
+    val write          = Input(Valid(new AnsCsrWrite))
+    val events         = Input(new AnsCsrEventSet(params.pcWidth))
+    val privilege      = Input(UInt(2.W))
+    val retired        = Input(UInt(params.uop.retiredWidth(params.commitWidth).W))
+    val fflags         = Input(Valid(UInt(5.W)))
+    val dirtyFs        = Input(Bool())
+    val pending        = Input(UInt(64.W))
+    val time           = Input(UInt(64.W))
+    val hartId         = Input(UInt(64.W))
+    val state          = Output(new AnsCsrState)
+    val eventState     = Output(new AnsCsrEventState)
+    val trapState      = Output(new AnsCsrTrapState)
+    val permitState    = Output(new AnsCsrPermitState)
+    val pendingState   = Output(new AnsCsrPendingState)
+    val interruptState = Output(new AnsCsrInterruptState)
   })
-  val initial = WireInit(0.U.asTypeOf(new AnsCsrState))
-  initial.privilege := 3.U
-  initial.stimecmp  := "hffffffffffffffff".U
-  val state                       = RegInit(initial)
-  val next                        = WireInit(state)
-  // A write to minstret replaces the increment attributable to that instruction.
-  // Serialized execution guarantees its retirement is the next nonempty retirement event.
-  val instretWritePending         = RegInit(false.B)
-  val retired                     = io.retired - Mux(instretWritePending && io.retired.orR, 1.U, 0.U)
-  when(io.retired.orR)(instretWritePending         := false.B)
-  import AnsCsrField._
-  when(!state.mcountinhibit(0))(next.mcycle        := state.mcycle + 1.U)
-  when(!state.mcountinhibit(2))(next.minstret      := state.minstret + retired)
-  when(io.fflags.valid)(next.fcsr                  := state.fcsr | io.fflags.bits)
-  when(io.dirtyFs || io.fflags.valid)(next.mstatus := replace(state.mstatus, (BigInt(3) << 13).U, BigInt(3) << 13))
-  when(io.write.valid) {
-    val value = io.write.bits.data
-    switch(io.write.bits.addr) {
-      is("h300".U) {
-        val status = replace(state.mstatus, value, statusMask)
-        next.mstatus := Mux(value(12, 11) === 2.U, replace(status, 0.U, BigInt(3) << 11), status)
-      }
-      is("h100".U)(next.mstatus       := replace(state.mstatus, value, supervisorMask))
-      is("h302".U)(next.medeleg       := value & exceptionMask.U)
-      is("h303".U)(next.mideleg       := value & delegationMask.U)
-      is("h304".U)(next.mie           := value & interruptMask.U)
-      is("h104".U)(next.mie           := (state.mie & ~state.mideleg) | (value & state.mideleg & delegationMask.U))
-      is("h344".U) {
-        val mask = Mux(state.menvcfg(63), 0x202.U(64.W), 0x222.U(64.W))
-        next.mip := (state.mip & ~mask) | (value & mask)
-      }
-      is("h144".U)(next.mip           := bit(state.mip, 1, Mux(state.mideleg(1), value(1), state.mip(1))))
-      is("h305".U)(next.mtvec         := tvec(value))
-      is("h105".U)(next.stvec         := tvec(value))
-      is("h340".U)(next.mscratch      := value)
-      is("h140".U)(next.sscratch      := value)
-      is("h341".U)(next.mepc          := value & "hfffffffffffffffe".U)
-      is("h141".U)(next.sepc          := value & "hfffffffffffffffe".U)
-      is("h342".U)(next.mcause        := value)
-      is("h142".U)(next.scause        := value)
-      is("h343".U)(next.mtval         := value)
-      is("h143".U)(next.stval         := value)
-      is("h306".U)(next.mcounteren    := value & 7.U)
-      is("h106".U)(next.scounteren    := value & 7.U)
-      is("h320".U)(next.mcountinhibit := value & 5.U)
-      is("h30a".U)(next.menvcfg       := value & (BigInt(1) << 63).U)
-      is("h14d".U)(next.stimecmp      := value)
-      is("hb00".U)(next.mcycle        := value)
-      is("hb02".U) { next.minstret := value; instretWritePending := true.B }
-      is("h001".U) {
-        next.fcsr    := Cat(state.fcsr(7, 5), value(4, 0));
-        next.mstatus := replace(state.mstatus, (BigInt(3) << 13).U, BigInt(3) << 13)
-      }
-      is("h002".U) {
-        next.fcsr    := Cat(value(2, 0), state.fcsr(4, 0));
-        next.mstatus := replace(state.mstatus, (BigInt(3) << 13).U, BigInt(3) << 13)
-      }
-      is("h003".U) {
-        next.fcsr := value(7, 0); next.mstatus := replace(state.mstatus, (BigInt(3) << 13).U, BigInt(3) << 13)
-      }
+  import AnsCsrAddress._
+  import AnsCsrLayouts.{Counter, Interrupt, Status}
+  val modules: Map[Int, AnsCsrRegister]                             = AnsCsrCatalog.owners.map { d =>
+    val m: AnsCsrRegister = d.address match {
+      case `mstatus`  => Module(new AnsCsrMstatus)
+      case `fcsr`     => Module(new AnsCsrFcsr)
+      case `mcycle`   => Module(new AnsCsrCounter(d, params, false))
+      case `minstret` => Module(new AnsCsrCounter(d, params, true))
+      case _          => Module(new AnsCsrRegister(d))
+    }
+    m.io.write := 0.U.asTypeOf(m.io.write)
+    m.io.event.clear()
+    d.address -> m
+  }.toMap
+  def raw(a: Int): UInt                                             = modules(a).io.raw
+  val status                                                        = modules(mstatus).io.value
+  modules(mstatus).asInstanceOf[AnsCsrMstatus].dirty := io.dirtyFs || io.fflags.valid ||
+    (io.write.valid && Seq(fcsr, fflags, frm).map(a => io.write.bits.addr === a.U).reduce(_ || _))
+  modules(fcsr).asInstanceOf[AnsCsrFcsr].fflags := io.fflags
+  for (a <- Seq(mcycle, minstret)) {
+    val c = modules(a).asInstanceOf[AnsCsrCounter]
+    c.control.retired := io.retired
+    c.control.inhibit := modules(mcountinhibit).io.value(if (a == mcycle) Counter.CY else Counter.IR).asBool
+  }
+  modules(mstatus).io.event.connectFrom(io.events.status)
+  for (
+    (update, addresses) <-
+      Seq(io.events.machine -> Seq(mepc, mcause, mtval), io.events.supervisor -> Seq(sepc, scause, stval))
+  ) {
+    for ((a, data) <- addresses.zip(Seq(update.bits.epc, update.bits.cause, update.bits.tval))) {
+      val m = modules(a)
+      m.storedFields.foreach(f => m.io.event.set(f, update.valid, f.extract(data)))
     }
   }
-  when(io.xret.valid) {
-    val machine   = io.xret.bits
-    val privilege = Mux(machine, state.mstatus(12, 11), Cat(0.U(1.W), state.mstatus(8)))
-    val m         = replace(bit(bit(state.mstatus, 3, state.mstatus(7)), 7, true.B), 0.U, BigInt(3) << 11)
-    val s         = bit(bit(bit(state.mstatus, 1, state.mstatus(5)), 5, true.B), 8, false.B)
-    val status    = Mux(machine, m, s)
-    next.mstatus   := Mux(privilege =/= 3.U, bit(status, 17, false.B), status)
-    next.privilege := privilege
+  def ownerRead(a: Int): UInt                                       = a match {
+    case `misa`    => config.misa.U(64.W)
+    case `mip`     => io.pending
+    case `time`    => io.time
+    case `mhartid` => io.hartId
+    case _         => modules(a).io.read
   }
-  when(io.trap.valid) {
-    val event = io.trap.bits
-    next.privilege := event.privilege
-    when(event.privilege === 3.U) {
-      next.mstatus := replace(
-        bit(bit(state.mstatus, 7, state.mstatus(3)), 3, false.B),
-        state.privilege << 11,
-        BigInt(3) << 11,
-      )
-      next.mepc    := event.epc & "hfffffffffffffffe".U
-      next.mcause  := event.cause
-      next.mtval   := event.tval
-    }.otherwise {
-      next.mstatus := bit(bit(bit(state.mstatus, 5, state.mstatus(1)), 1, false.B), 8, state.privilege === 1.U)
-      next.sepc    := event.epc & "hfffffffffffffffe".U
-      next.scause  := event.cause
-      next.stval   := event.tval
+  def writeOwner(a: Int, valid: Bool, data: UInt, mask: UInt): Unit = {
+    when(valid) {
+      modules(a).io.write.valid := true.B
+      modules(a).io.write.data  := data
+      modules(a).io.write.mask  := mask
     }
   }
-  assert(
-    PopCount(Seq(io.write.valid, io.xret.valid, io.trap.valid)) <= 1.U,
-    "CSR architectural events must be serialized",
-  )
-  state := next
-  io.state := state
+  val ownerBindings                                                 = AnsCsrCatalog.owners.map { d =>
+    val read = ownerRead(d.address)
+    val mask =
+      if (d.address == mip)
+        Mux(
+          modules(menvcfg).io.value(AnsCsrLayouts.STCE).asBool,
+          (d.writableMask & ~Interrupt.STIP.mask).U(64.W),
+          d.writableMask.U(64.W),
+        )
+      else d.writableMask.U(64.W)
+    AnsCsrBinding(
+      d,
+      read,
+      if (d.address == mip) raw(mip) else read,
+      (v: Bool, data: UInt) => writeOwner(d.address, v, data, mask),
+    )
+  }
+  val aliasBindings                                                 = AnsCsrCatalog.aliases.map { d =>
+    val a         = d.alias.get
+    val owner     = AnsCsrCatalog.required(a.owner)
+    val source    = ownerRead(a.owner)
+    val visible   = AnsCsrLayout.pack(d.fields)(f => owner.fields.find(_.name == f.name).get.extract(source))
+    val delegated = d.address == sie || d.address == sip
+    val read      = if (delegated) visible & raw(mideleg) else visible
+    val rmw       = if (d.address == sip) raw(mip) & raw(mideleg) else read
+    val writable  = d.fields.filter(f => a.writableFields.contains(f.name))
+    AnsCsrBinding(
+      d,
+      read,
+      rmw,
+      (v: Bool, data: UInt) => {
+        val translated = AnsCsrLayout.pack(writable.map(f => owner.fields.find(_.name == f.name).get)) { field =>
+          d.fields.find(_.name == field.name).get.extract(data)
+        }
+        val mask       = AnsCsrLayout.mask(writable.map(f => owner.fields.find(_.name == f.name).get)).U(64.W)
+        writeOwner(a.owner, v, translated, if (delegated) mask & raw(mideleg) else mask)
+      },
+    )
+  }
+  val csrRwMap                                                      = (ownerBindings ++ aliasBindings).sortBy(_.definition.address)
+  require(csrRwMap.map(_.definition) == AnsCsrCatalog.definitions, "CSR binding/catalog mismatch")
+  val readHits                                                      = csrRwMap.map(b => io.address === b.definition.address.U(12.W))
+  io.access.known := readHits.reduce(_ || _)
+  io.access.read := Mux1H(readHits.zip(csrRwMap.map(_.read)))
+  io.access.rmw := Mux1H(readHits.zip(csrRwMap.map(_.rmw)))
+  io.access.minimumPrivilege := Mux1H(readHits.zip(csrRwMap.map(_.definition.minimumPrivilege.U(2.W))))
+  io.access.readOnly := Mux1H(readHits.zip(csrRwMap.map(_.definition.readOnly.B)))
+  io.access.refetch := Mux1H(readHits.zip(csrRwMap.map(_.definition.requiresRefetchOnWrite.B)))
+  csrRwMap.foreach(b => b.write(io.write.valid && io.write.bits.addr === b.definition.address.U, io.write.bits.data))
+  when(io.write.valid)(assert(csrRwMap.map(b => io.write.bits.addr === b.definition.address.U).reduce(_ || _)))
+
+  io.state.privilege                  := io.privilege
+  // Compatibility/debug view: stored bits only, no new state and no alias copies.
+  for {
+    group        <- Seq(io.state.machine, io.state.supervisor, io.state.unprivileged)
+    (name, sink) <- group.elements
+  } {
+    sink := raw(AnsCsrCatalog.owners.find(_.name == name).get.address)
+  }
+  io.eventState.status                := status
+  io.eventState.privilege             := io.privilege
+  io.eventState.mepc                  := raw(mepc)
+  io.eventState.sepc                  := raw(sepc)
+  io.trapState.privilege              := io.privilege
+  io.trapState.medeleg                := raw(medeleg)
+  io.trapState.mtvec                  := raw(mtvec)
+  io.trapState.stvec                  := raw(stvec)
+  io.permitState.privilege            := io.privilege
+  io.permitState.fs                   := status(Status.FS)
+  io.permitState.frm                  := modules(fcsr).io.value(AnsCsrLayouts.Fcsr.FRM)
+  io.permitState.tsr                  := status(Status.TSR).asBool
+  io.permitState.tw                   := status(Status.TW).asBool
+  io.permitState.tvm                  := status(Status.TVM).asBool
+  io.permitState.mcounteren           := raw(mcounteren)(2, 0)
+  io.permitState.scounteren           := raw(scounteren)(2, 0)
+  io.permitState.stce                 := modules(menvcfg).io.value(AnsCsrLayouts.STCE).asBool
+  io.pendingState.software            := raw(mip)
+  io.pendingState.stimecmp            := raw(stimecmp)
+  io.pendingState.stce                := modules(menvcfg).io.value(AnsCsrLayouts.STCE).asBool
+  io.interruptState.privilege         := io.privilege
+  io.interruptState.mie               := raw(mie)
+  io.interruptState.mideleg           := raw(mideleg)
+  io.interruptState.machineEnabled    := status(Status.MIE).asBool
+  io.interruptState.supervisorEnabled := status(Status.SIE).asBool
 }

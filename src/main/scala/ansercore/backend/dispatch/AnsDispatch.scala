@@ -1,15 +1,8 @@
-/* Dispatch 顶层：Rename 之后、Issue Queue 之前的分派级（设计文档 §4.2）。
- *
- * 组成（对应文档 §4.1）：
- *   - Int/Fp BusyTable：维护物理寄存器 ready/busy；
- *   - RegCacheTagTable：整数源命中标签查询；
- *   - LsqEnqCtrl：LQ/SQ shadow 指针与条目分配；
- *   - 分派逻辑：ROB/LSQ/IQ 资源检查、fuType -> IQ 路由与负载均衡、整组握手。
- *
- * 与香山 NewDispatch 的差异：
- *   - 标量 RVB23，无向量/向量 LSQ；STD0 不占 Dispatch 入队口；
- *   - BusyTable 保存 loadDependency 并响应 ldCancel；singleStep 只保留端口；
- *   - IQ 负载均衡平局按设计文档取较小索引（香山因比较矩阵写法取较大索引）。
+/* Dispatch stage between Rename and IQ (design sections 4.1/4.2). Includes integer/FP BusyTables, integer RegCache
+ * tags, shadow LQ/SQ allocation, resource checks, FU-to-IQ routing, load balancing and group handshakes. Scalar
+ * RVB23 has no vector LSQ; STD0 consumes no Dispatch enqueue port. BusyTables track load
+ * dependencies/cancellation; singleStep retains only a port. Load ties select the lower index, unlike the
+ * reference XiangShan comparison matrix.
  */
 package ansercore.backend.dispatch
 
@@ -25,7 +18,7 @@ class AnsDispatchIO(val params: BundleParams = BundleParams()) extends Bundle {
   private val iqSum     = AnsDispatchParams.IQEnqSum
   private val phyWidth  = params.physicalRegWidth
 
-  /** 融合补丁后的 T1 组，仅用于 fuType 识别（绕过 Rename 的延迟）。 */
+  /** T1 group after fusion patches, used only for early fuType identification ahead of Rename. */
   val renameIn        = Input(Vec(laneCount, Valid(new AnsDispatchPreselect)))
   val fromRename      = Vec(laneCount, Flipped(Decoupled(new DynInst(params))))
   val toRenameAllFire = Output(Bool())
@@ -139,8 +132,8 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
       Some(table)
     } else None
 
-  // ---- 组装进入 IQ/ROB/LSQ 的 uop ----
-  // 标量整数指令最多 2 个源寄存器，只有 FP FMA 需要第 3 个源槽。
+  // Assemble uops for IQ, ROB and LSQ.
+  // Scalar integer instructions need at most two register sources; only FP FMA needs the third source slot.
   val fromRenameUpdate = Wire(Vec(width, Valid(new AnsScheduleRequest(params))))
   for (i <- 0 until width) {
     val uop = io.fromRename(i).bits
@@ -181,8 +174,8 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
       if (params.enableRegCache) {
         if (j < numIntSrc) {
           val rcPort = rcTagTable.get.io.read(i * numIntSrc + j)
-          rcPort.ren := io.fromRename(i).valid && SrcType.isInteger(uop.srcType(j))
-          rcPort.tag := uop.psrc(j)
+          rcPort.ren                                  := io.fromRename(i).valid && SrcType.isInteger(uop.srcType(j))
+          rcPort.tag                                  := uop.psrc(j)
           fromRenameUpdate(i).bits.useRegCache.get(j) := rcPort.valid
           fromRenameUpdate(i).bits.regCacheIdx.get(j) := rcPort.addr
         } else {
@@ -219,7 +212,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
 
   val lsqCanAccept = lsqCtrl.io.enq.canAccept
 
-  // ---- IQ 负载均衡预选 ----
+  // IQ load-balancing preselection.
   val groups  = AnsDispatchParams.multiIQGroups.toIndexedSeq
   val singles = AnsDispatchParams.singleIQ.toIndexedSeq
 
@@ -232,7 +225,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
     groupHits(g)(i) := io.renameIn(i).valid && sel
   }
 
-  // 本 lane 之前同组 uop 的数量：用作负载均衡的排序序号。
+  // Count earlier uops of this group to assign the load-balancing rank.
   val groupCounts = Wire(Vec(groups.size, Vec(width, UInt(log2Up(width).W))))
   for (g <- groups.indices) {
     groupCounts(g)(0) := 0.U
@@ -241,7 +234,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
     }
   }
 
-  // 平局取较小索引：低索引行用 <=，高索引行用严格 <。行内 1 的个数即该出队口的负载排名。
+  // Break ties toward lower indices: lower rows use <= and higher rows use <; row PopCount ranks the dequeue port.
   val compareMatrix: Seq[Seq[Seq[Bool]]] = groups.map { group =>
     val loads = group.exuIdx.map(idx => io.IQValidNumVec(idx))
     val n     = loads.size
@@ -254,12 +247,12 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
 
   val iqSort: Seq[Seq[Seq[Bool]]] = groups.indices.map { g =>
     val n = groups(g).exuIdx.size
-    // 这里 rank 是同group的第几名，m 是 iqIdx, compareMatrix(g)(m) 是指 [true,  false, true ]
-    // PopCount 是指赢了几个对手, rank1 的一定是赢了 n-1 对手, rank2 的一定是赢了 n-2 对手.
+    // rank is this uop's position in its group; m indexes the IQ and compareMatrix(g)(m) records pairwise wins.
+    // PopCount counts defeated candidates: the first-ranked candidate wins n-1 comparisons, the second n-2.
     Seq.tabulate(n, n)((rank, m) => PopCount(compareMatrix(g)(m)) === (n - 1 - rank).U)
   }
 
-  // 排名 -> 出队口 -> 该出队口所属的 IQ。
+  // Map rank to dequeue port, then to the IQ owning that port.
   val iqAtRank: Seq[Vec[UInt]] = groups.indices.map { g =>
     val n = groups(g).exuIdx.size
     VecInit(
@@ -285,7 +278,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
     }
   }
 
-  // 与香山一致：整组接收时用 T1 组预选，逐 lane 完成 handshake 后清零。
+  // Use T1 preselection when accepting a whole group, then clear lanes after their handshakes, as in XiangShan.
   val uopSelIQ = RegInit(VecInit(Seq.fill(width)(VecInit(Seq.fill(iqNum)(false.B)))))
   for (i <- 0 until width) {
     when(io.toRenameAllFire) {
@@ -304,8 +297,8 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
     uopSelIQMatrix(i)(iq) := PopCount((0 to i).map(k => uopSelIQ(k)(iq)))
   }
 
-  // 每个 IQ 的入队容量：本 lane 及其之前 lane 占用的所有端口都必须 ready，
-  // 否则会破坏"端口靠前更老"的年龄顺序。
+  // All enqueue ports occupied by this lane and earlier lanes must be ready.
+  // Otherwise lower-numbered ports would no longer contain older instructions.
   val uopBlockByIQ = Wire(Vec(width, Bool()))
   for (i <- 0 until width) {
     uopBlockByIQ(i) := (0 until iqNum)
@@ -319,7 +312,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
       .reduce(_ || _)
   }
 
-  // ---- 资源检查 ----
+  // Resource checks.
   val isWaitForward        = VecInit(
     (0 until width).map(i => io.fromRename(i).valid && io.fromRename(i).bits.waitForward)
   )
@@ -346,7 +339,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
     io.fromRename(i).valid && (FuType.isStore(fuType) || FuType.isAtomic(fuType))
   })
 
-  // 含当前 lane 的前缀需求，与 LSQ 空闲计数做严格比较（与香山一致）。
+  // Compare prefix demand including this lane strictly against LSQ free counts, as in XiangShan.
   val loadCount  = VecInit((0 until width).map(i => PopCount(loadNeed.take(i + 1))))
   val storeCount = VecInit((0 until width).map(i => PopCount(storeNeed.take(i + 1))))
 
@@ -369,7 +362,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
       notBlockedByPrevious(i) && io.enqRob.canAcceptForDispatch
   }
 
-  // ---- 整组握手 ----
+  // Whole-group handshake.
   for (i <- 0 until width) {
     val fire = allowDispatch(i) && !uopBlockByIQ(i) && thisCanActualOut(i) && lsqCanAccept
     io.fromRename(i).ready    := fire
@@ -377,7 +370,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
       !io.fromRename(i).bits.eliminatedMove && !io.fromRename(i).bits.hasException
   }
 
-  // ---- ROB / LSQ 入队 ----
+  // ROB and LSQ enqueue.
   for (i <- 0 until width) {
     val req = io.fromRename(i)
     io.enqRob.needAlloc(i) := io.fromRename(i).valid
@@ -391,9 +384,9 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
     }
   }
 
-  // ---- IQ 输出 ----
-  // 每个 IQ 的第 e 个入队口选"到本 lane 为止第 e+1 条选中该 IQ 的指令"，
-  // 保证 lane 顺序映射到端口顺序（端口 0 更老）。
+  // IQ outputs.
+  // IQ enqueue port e selects the (e+1)th instruction assigned to that IQ through the current lane.
+  // This preserves lane-to-port age order, with port 0 oldest.
   for {
     iq <- 0 until iqNum
     e  <- 0 until AnsDispatchParams.iqList(iq).numEnq

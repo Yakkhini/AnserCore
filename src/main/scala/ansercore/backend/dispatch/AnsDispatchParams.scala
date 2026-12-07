@@ -1,9 +1,7 @@
-/* Dispatch 静态参数：IQ 组成、fuType 路由、LSQ 深度与唤醒/写回端口数。
- *
- * 位置见设计文档 §4.1/§5.3；IQ 数量按项目裁决收敛为 Int3 + Fp2 + Mem3，
- * STD0 由 MemScheduler 同拍复制，因此不占 Dispatch 入队口。
- * 每个 IQ 有 2 个入队口：IQ 数量（IQNum）与入队端口总数（IQEnqSum）是两回事，
- * 负载均衡的候选是出队口（exuIdx），先选出 EXU 再映射回它所属的 IQ。
+/* Static Dispatch configuration (design sections 4.1/5.3): IQ composition, fuType routing, LSQ depth and
+ * wakeup/writeback ports. Uses Int3, Fp2 and Mem3 IQs, each with two enqueue ports. MemScheduler duplicates STD0
+ * in the same cycle without consuming a Dispatch port. IQNum differs from IQEnqSum. Load balancing selects dequeue
+ * ports by exuIdx, then maps back to their owning IQs.
  */
 package ansercore.backend.dispatch
 
@@ -12,7 +10,7 @@ import chisel3.util.log2Up
 import ansercore.backend.Bundles.FuType
 import ansercore.backend.issue.AnsIssueParams
 
-/** 单个 Issue Queue 的静态属性。 */
+/** Static properties of one issue queue. */
 final case class AnsIQParams(
   name:       String,
   fuTypes:    Seq[Int],
@@ -26,14 +24,14 @@ final case class AnsIQParams(
   require(numEntries > 0 && numEnq > 0 && numDeq > 0, s"$name has invalid dimensions")
 }
 
-/** 一组共享同一候选出队口（EXU）集合的 fuType；用于负载均衡。 */
+/** FuTypes sharing a candidate dequeue-port/EXU set for load balancing. */
 final case class AnsIQGroup(fuTypes: Seq[Int], exuIdx: Seq[Int]) {
   require(fuTypes.nonEmpty && exuIdx.nonEmpty, "IQ group must not be empty")
   require(exuIdx.distinct.size == exuIdx.size, "IQ group exu indices must be unique")
 }
 
 object AnsDispatchParams {
-  // IQ 端口顺序固定：Int IQ0~2、Fp IQ0~1、LDU0/LDU1/STA0。
+  // Fixed IQ order: Int IQ0-2, Fp IQ0-1, LDU0, LDU1 and STA0.
   val intIQ0 = 0
   val intIQ1 = 1
   val intIQ2 = 2
@@ -43,7 +41,7 @@ object AnsDispatchParams {
   val ldu1   = 6
   val sta0   = 7
 
-  // IQ 拓扑、容量和端口数以 Issue 参数为唯一来源，避免两份配置漂移。
+  // Issue parameters are the sole source of IQ topology, capacities and port counts.
   val iqList: Seq[AnsIQParams] = AnsIssueParams.dispatchIQs.map { iq =>
     AnsIQParams(
       name       = iq.name,
@@ -56,7 +54,7 @@ object AnsDispatchParams {
     )
   }
 
-  // 全局 EXU 编号；以 AnsIssueParams 为唯一来源。
+  // Global EXU indices come exclusively from AnsIssueParams.
   val exuALU0: Int = AnsIssueParams.exuIdxOf("ALU0")
   val exuMUL0: Int = AnsIssueParams.exuIdxOf("MUL0")
   val exuALU1: Int = AnsIssueParams.exuIdxOf("ALU1")
@@ -70,14 +68,14 @@ object AnsDispatchParams {
   val exuLDU1: Int = AnsIssueParams.exuIdxOf("LDU1")
   val exuSTA0: Int = AnsIssueParams.exuIdxOf("STA0")
 
-  /** IQ 个数；与入队端口总数 IQEnqSum 区分开。 */
+  /** Number of IQs, distinct from the total enqueue-port count IQEnqSum. */
   val IQNum: Int          = iqList.size
   val IQEnqSum: Int       = iqList.map(_.numEnq).sum
   val iqEnqBase: Seq[Int] = iqList.scanLeft(0)(_ + _.numEnq).init
 
   def iqEnqPort(iq: Int, slot: Int = 0): Int = iqEnqBase(iq) + slot
 
-  /** exuIdx -> Dispatch 视角的 IQ 索引（与 AnsIssueParams.dispatchIQs 顺序一致）。 */
+  /** Map exuIdx to Dispatch IQ index in AnsIssueParams.dispatchIQs order. */
   val exuToIQ: Map[Int, Int] = AnsIssueParams.dispatchIQs.zipWithIndex.flatMap { case (iq, i) =>
     iq.exus.map(_.exuIdx -> i)
   }.toMap
@@ -93,7 +91,7 @@ object AnsDispatchParams {
 
   val iqValidNumWidth: Int = log2Up(iqList.map(_.numEntries).max + 1)
 
-  /** fuType 可落到多个出队口时，按出队口负载做均衡。 */
+  /** Balance fuTypes with multiple eligible dequeue ports by port occupancy. */
   val multiIQGroups: Seq[AnsIQGroup] = Seq(
     AnsIQGroup(Seq(FuType.alu), Seq(exuALU0, exuALU1, exuALU2)),
     AnsIQGroup(Seq(FuType.mul, FuType.bku), Seq(exuMUL0, exuMUL1)),
@@ -101,7 +99,7 @@ object AnsDispatchParams {
     AnsIQGroup(Seq(FuType.ldu), Seq(exuLDU0, exuLDU1)),
   )
 
-  /** 仅有一个合法出队口的 fuType。 */
+  /** FuTypes with exactly one eligible dequeue port. */
   val singleIQ: Seq[(Int, Int)] = Seq(
     FuType.brh   -> exuBJU0,
     FuType.jmp   -> exuBJU0,
@@ -130,11 +128,11 @@ object AnsDispatchParams {
     )
   }
 
-  // LSQ shadow 深度；MemBlock 文档确定后在此同步。
+  // Shadow LSQ depth; synchronize with the MemBlock specification when finalized.
   val lqEntries: Int = 72
   val sqEntries: Int = 64
 
-  // 写回与唤醒端口数。拓扑以 AnsIssueParams 为唯一来源。
+  // Writeback and wakeup port counts derive from AnsIssueParams topology.
   val nIntWb: Int         = AnsIssueParams.nIntWb
   val nFpWb: Int          = AnsIssueParams.nFpWb
   val nIntWakeUp: Int     = AnsIssueParams.nIntWakeUp
@@ -142,6 +140,6 @@ object AnsDispatchParams {
   val nMemWakeUp: Int     = AnsIssueParams.nMemWakeUp
   val nRegCacheWrite: Int = nIntWakeUp + nMemWakeUp
 
-  // 执行单元总数：Int 6 + Fp 3 + Mem 4（LDU0/LDU1/STA0/STD0）。
+  // EXU count: six integer, three FP and four memory units (LDU0/LDU1/STA0/STD0).
   val nExu: Int = AnsIssueParams.nExu
 }

@@ -101,11 +101,11 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     dut.io.enq(0).valid.poke(false.B)
   }
 
-  /** 模拟 DataPath：data0 通过时静默，下一拍 data1 success 才清除已发射条目。 */
+  /** Model DataPath: data0 is silent on success; next-cycle data1 success releases the issued entry. */
   private def respond(dut: AnsIssueQueue, robIdx: Int): Unit = {
     val aluPort = 0
     val resp    = dut.io.data1Resp(aluPort)
-    // data0 静默（保持 idle 的 valid=0），推进一拍到 data1 阶段。
+    // Keep data0 valid low and advance one cycle into data1.
     dut.clock.step()
     resp.valid.poke(true.B)
     resp.bits.fuType.poke(FuType.alu.U)
@@ -227,7 +227,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       var cycles = 0
       while (!seen && cycles < 6) {
         if (dut.io.deq(0).valid.peek().litToBoolean) {
-          // 端口 0 的 uop 更老，必须先发射。
+          // Port 0's uop is older and must issue first.
           dut.io.deq(0).bits.common.pdest.expect(3.U)
           seen = true
         } else {
@@ -263,7 +263,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.clock.step(2)
       dut.io.deq(0).valid.expect(false.B)
 
-      // intWakeAll(0) 对应 ALU0。
+      // intWakeAll(0) corresponds to ALU0.
       dut.io.wakeUpFromIQ(0).valid.poke(true.B)
       dut.io.wakeUpFromIQ(0).bits.pdest.poke(5.U)
       dut.io.wakeUpFromIQ(0).bits.intWen.poke(true.B)
@@ -282,13 +282,10 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
-  /** 0-lat 唤醒 -> 发射延迟骨架。
-    *
-    * 生产者（ALU，pdest = 7）与消费者（ALU，等 pdest = 7）同时入队。测试台模拟 AnsBackend 的 组合唤醒广播：本拍观察 `wakeupToIQ(0)`，同拍送回 `wakeUpFromIQ(0)`
-    * WakeupQueue 输出已经寄存，Backend 不再增加寄存级。
-    *
-    * 当前期望：消费者在广播当拍（生产者 data0）被选中，生产者与消费者的 deq 相差 1 拍， 消费者读到组合 forward（`DataSource.forward`）；BN 与 EXU 之间已有
-    * `AnsExuInputPipe` 输入寄存，forward 不会成环。
+  /** Zero-latency wakeup/issue timing harness. Enqueue an ALU producer writing pdest 7 and its dependent ALU together.
+    * Feed the registered wakeupToIQ(0) combinationally back into wakeUpFromIQ(0), as Backend does without another
+    * register. The consumer is selected in the broadcast cycle (producer data0), dequeues one cycle after the producer
+    * and uses DataSource.forward. AnsExuInputPipe breaks the BypassNetwork-to-EXU forwarding loop.
     */
   it should "measure 0-lat IQ wakeup to issue latency" in {
     test(new AnsIssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
@@ -326,7 +323,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       var consumerDeq = -1
       var cycle       = 0
       while (cycle < 20 && (producerDeq < 0 || consumerDeq < 0)) {
-        // 将已寄存的广播直接送回 IQ。
+        // Feed the registered broadcast directly back to IQ.
         val wValid  = dut.io.wakeupToIQ(0).valid.peek().litToBoolean
         val wPdest  = dut.io.wakeupToIQ(0).bits.pdest.peek().litValue.toInt
         val wIs0Lat = dut.io.wakeupToIQ(0).bits.is0Lat.peek().litToBoolean
@@ -344,7 +341,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
           if (pdest == 7 && producerDeq < 0) producerDeq = cycle
           if (pdest == 8 && consumerDeq < 0) {
             consumerDeq = cycle
-            // 组合广播后消费者下一拍发射，读到生产者的组合 forward。
+            // After combinational broadcast, the consumer issues next cycle with the producer's combinational forwarding source.
             dut.io.deq(0).bits.common.dataSources(0).expect(DataSource.forward.U)
           }
         }

@@ -1,16 +1,7 @@
-/* IssueQueue：发射队列顶层。
- *
- * 结构（对应设计文档 §5.2）：
- *   Entries（EnqEntry + ComplexEntry）
- *   ├─ FuBusyTableWrite/Read × numDeq（按端口自动裁剪）
- *   ├─ WbFuBusyTableWrite/Read × numDeq（按端口自动裁剪）
- *   ├─ AgeDetector（EnqEntry 池 / ComplexEntry 池）
- *   └─ MultiWakeupQueue × numDeq（固定延迟推测唤醒）
- *
- * 简化：
- *   - 不区分 SimpleEntry；
- *   - 非确定延迟 FU（div/csr/fence/fdiv/ldu/stu/mou）不产生推测唤醒，只由 WB 唤醒；
- *   - IQ 唤醒在 WakeupQueue 合流后统一打一拍，避免 IQ 内部组合环。
+/* IssueQueue top level (design section 5.2). Entries contains EnqEntry and ComplexEntry pools with per-port
+ * FU/writeback busy tables, per-pool age matrices and per-dequeue MultiWakeupQueues. No SimpleEntry is used.
+ * Uncertain div/csr/fence/fdiv/ldu/stu/mou operations wake only through WB. Merged WakeupQueue outputs are
+ * registered once to break IQ combinational loops.
  */
 package ansercore.backend.issue
 
@@ -36,7 +27,7 @@ class AnsIssueQueue(
   val entries = Module(new AnsEntries(params, iq))
 
   // ------------------------------------------------------------------
-  // 入队：Dispatch DynInst -> EntryBundle
+  // Enqueue conversion from Dispatch DynInst to EntryBundle.
   // ------------------------------------------------------------------
   def makeEntryBundle(uop: AnsScheduleRequest): AnsEntryBundle = {
     val entry = Wire(new AnsEntryBundle(params, iq))
@@ -65,7 +56,7 @@ class AnsIssueQueue(
         Seq(
           (!isReg)                                            -> DataSource.immediate.U(DataSource.width.W),
           (SrcType.isInteger(srcType) && uop.psrc(j) === 0.U) -> DataSource.zero.U(DataSource.width.W),
-          useRc -> DataSource.regCache.U(DataSource.width.W),
+          useRc                                               -> DataSource.regCache.U(DataSource.width.W),
         ),
       )
       entry.status.srcStatus(j).srcLoadDependency := VecInit(
@@ -85,7 +76,7 @@ class AnsIssueQueue(
   }
 
   // ------------------------------------------------------------------
-  // 唤醒输入：延迟一拍副本用于 EnqEntry 补查
+  // Wakeup inputs include a one-cycle delayed copy for EnqEntry rechecks.
   // ------------------------------------------------------------------
   val wakeUpWBD1    = RegNext(io.wakeUpFromWB, 0.U.asTypeOf(io.wakeUpFromWB))
   val wakeUpIQD1    = RegNext(io.wakeUpFromIQ, 0.U.asTypeOf(io.wakeUpFromIQ))
@@ -109,7 +100,7 @@ class AnsIssueQueue(
   }
 
   // ------------------------------------------------------------------
-  // 发射选择
+  // Issue selection.
   // ------------------------------------------------------------------
   val validVec    = VecInit(entries.io.valid.asBools)
   val canIssueVec = VecInit(entries.io.canIssue.asBools)
@@ -136,7 +127,7 @@ class AnsIssueQueue(
     )
   )
 
-  /** 每次调用创建独立写侧；预约有效条件由 FU / WB 调用方给出。 */
+  /** Each call creates an independent write side; FU/WB callers supply reservation enables. */
   private def makeBusyTableWrite(latencies: Map[Int, Int], deqPort: Int, deqValid: Bool): AnsFuBusyTableWrite = {
     val write = Module(new AnsFuBusyTableWrite(latencies, latWidth))
     write.io.deqValid  := deqValid
@@ -146,7 +137,7 @@ class AnsIssueQueue(
     write
   }
 
-  /** 每次调用创建独立读侧；FU 使用本地忙表，WB 使用中央汇总后的忙表。 */
+  /** Each call creates an independent read side; FU uses local occupancy and WB uses central occupancy. */
   private def makeBusyMask(latencies: Map[Int, Int], busyTable: UInt): UInt = {
     val read = Module(new AnsFuBusyTableRead(latencies, numEntries, latWidth))
     read.io.fuBusyTable := busyTable
@@ -167,8 +158,8 @@ class AnsIssueQueue(
     }
 
     // ---- WbFuBusyTable：int ----
-    // 写回口可能被多个 EXU 共享；即使本 EXU 只有一种延迟，也要输出预约向量，
-    // 供中央忙表合并后屏蔽跨周期写回冲突；同拍候选由 data0 仲裁。
+    // EXUs may share writeback ports, so even single-latency EXUs must emit reservation vectors.
+    // The central busy table merges them for cross-cycle conflicts; data0 arbitrates same-cycle candidates.
     val intWbTableEn = exu.writesInt && exu.intWbLatencyMap.nonEmpty
     val intTable     = Wire(UInt(latWidth.W))
     if (intWbTableEn) {
@@ -203,25 +194,25 @@ class AnsIssueQueue(
     io.wbBusyTableWrite(d).intWbBusyTable := intTable
     io.wbBusyTableWrite(d).fpWbBusyTable  := fpTable
 
-    // ---- 合并忙表 + 端口 fuType 过滤 ----
+    // Combine busy-table masks and port fuType filtering.
     val acceptVec   = VecInit((0 until numEntries).map(e => iq.portAccepts(d, fuTypeVec(e))))
-    // 不确定槽 busy 只屏蔽同 FU 的条目；DIV 忙不能挡住同出口的 MUL。
+    // An uncertain busy slot masks only the same FU; a busy DIV must not block MUL on the same exit.
     val exuBusyMask = VecInit(fuTypeVec.map(t => (t & io.exuBusy(d)).orR)).asUInt
     deqCanIssueVec(d) := canIssueVec.asUInt & (~fuBusyMaskVec(d)).asUInt &
       (~intWbMaskVec(d)).asUInt & (~fpWbMaskVec(d)).asUInt &
       (~exuBusyMask).asUInt & acceptVec.asUInt
   }
 
-  // ---- 年龄选择 ----
-  // 入队口 i 固定写 EnqEntry i；年龄矩阵需要的是"哪个 entry 入队"的 one-hot。
+  // Age selection.
+  // Enqueue port i always writes EnqEntry i; the age matrix needs the one-hot identity of allocated entries.
   val enqAgeEnq = VecInit((0 until numEnq).map { i =>
     Mux(enqFireVec(i), UIntToOH(i.U, numEnq), 0.U(numEnq.W))
   })
 
-  // 每个条目池只保留一份年龄矩阵：状态更新只依赖入队/转移事件，与出队口无关；
-  // 出队口之间的差异全部由各自的 canIssue 向量表达（其中已包含 portAccepts 的 FU 过滤）。
-  // 共享前提是两个口的候选互斥——由 AnsIssueParams 的 FU 集合互斥 require 保证。
-  // 若将来支持 deqFuSame，第二个口需要像香山 subDeqRequest 一样排除第一个口的选中项。
+  // Each entry pool owns one age matrix whose updates depend only on enqueue/transfer events.
+  // Per-exit differences are expressed by canIssue vectors, including portAccepts FU filtering.
+  // Sharing relies on disjoint exit candidates, enforced by AnsIssueParams FU-set requirements.
+  // If deqFuSame is added, the second exit must exclude the first exit's selection, as in XiangShan subDeqRequest.
   val enqOldestAll    = AnsAgeDetector(
     numEnq,
     enqAgeEnq,
@@ -247,7 +238,7 @@ class AnsIssueQueue(
   }
 
   // ------------------------------------------------------------------
-  // 出队 bundle
+  // Dequeue bundle.
   // ------------------------------------------------------------------
   val deqDlyValid = RegInit(VecInit(Seq.fill(numDeq)(false.B)))
   val deqDlyBits  = Reg(
@@ -276,7 +267,7 @@ class AnsIssueQueue(
     deqBeforeDly(d).bits.srcType := entry.bits.srcType
     deqBeforeDly(d).bits.psrc    := entry.bits.psrc
     deqBeforeDly(d).bits.regCacheIdx.foreach(_ := entry.bits.regCacheIdx.get)
-    deqBeforeDly(d).bits.immType     := payload.immType
+    deqBeforeDly(d).bits.immType := payload.immType
 
     val common = deqBeforeDly(d).bits.common
     common.fuType          := entry.bits.fuType
@@ -313,7 +304,7 @@ class AnsIssueQueue(
   }
 
   // ------------------------------------------------------------------
-  // 推测唤醒
+  // Speculative wakeup.
   // ------------------------------------------------------------------
   for (d <- 0 until numDeq) {
     val exu = iq.exus(d)
@@ -329,10 +320,10 @@ class AnsIssueQueue(
       flush.ldCancel  := io.ldCancel
       flush.data0Fail := io.data0Resp(d).valid && IssueRespType.isBlocked(io.data0Resp(d).bits.resp)
       flush.data1Fail := io.data1Resp(d).valid && IssueRespType.isBlocked(io.data1Resp(d).bits.resp)
-      // data1Fail 在唤醒队列内部撤销推测唤醒，是消费者取消 data1 结果的唯一来源；
-      // 不再向 IQ 广播 data1Cancel。
-      // FEX 的 F2I 整数结果只走实际 WB，不产生整数 IQ 推测唤醒；
-      // FEX 写 FP PRF 的结果（fpWen）仍进入唤醒队列，继续唤醒 FP IQ。
+      // data1Fail revokes speculative wakeup inside WakeupQueue and is the sole source of consumer data1 cancellation.
+      // No additional data1Cancel broadcast to IQ is needed.
+      // FEX F2I integer results use actual writeback only, without speculative integer-IQ wakeup.
+      // FEX results writing FP PRF (fpWen) still enter WakeupQueue and wake FP IQs.
       val iqWakeupEligible = !(exu.isFpExeUnit.B && deqBeforeDly(d).bits.common.intWen)
       wq.io.flush                       := flush
       wq.io.enq.valid                   := deqBeforeDly(d).valid && hasLat && iqWakeupEligible
@@ -354,7 +345,7 @@ class AnsIssueQueue(
   }
 
   // ------------------------------------------------------------------
-  // 状态
+  // Status.
   // ------------------------------------------------------------------
   val othersValidCnt = PopCount(validVec.drop(numEnq))
   io.status.validCnt := PopCount(validVec)

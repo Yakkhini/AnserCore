@@ -270,7 +270,7 @@ class AnsEntrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.clock.step()
       dut.io.deqSel.poke(false.B)
 
-      // data0 返回 uncertain：条目保持在飞行中，timer 推进到 data1。
+      // An uncertain data0 response keeps the entry in flight and advances its timer to data1.
       dut.io.data0Resp(0).valid.poke(true.B)
       dut.io.data0Resp(0).bits.resp.poke(IssueRespType.uncertain.U)
       dut.clock.step()
@@ -279,7 +279,7 @@ class AnsEntrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.valid.expect(true.B)
       dut.io.canIssue.expect(false.B)
 
-      // data1 再返回 uncertain：仍然保持，不清除、不重发。
+      // Another uncertain response in data1 retains the entry without clearing or reissuing.
       dut.io.data1Resp(0).valid.poke(true.B)
       dut.io.data1Resp(0).bits.resp.poke(IssueRespType.uncertain.U)
       dut.clock.step()

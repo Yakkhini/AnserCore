@@ -1,11 +1,7 @@
-/* 雁栖湖寄存器别名表(RAT)。
- *
- * AnsRenameTable 对应昆明湖 RenameTable.scala，AnsRenameTableManager 对应 RenameTableWrapper.scala。
- * 只保留整数/浮点两张表，去掉向量 v0/vl、difftest 与调试旁路。
- *
- * 读写时序沿用昆明湖的 T0/T1 折叠(见 AnsRenameTable 内注释)：
- *   - 推测写的三源仲裁：redirect(快照/架构态) > walk/rename 推测写 > 保持；
- *   - 读端口用「锁存地址读表 + 写数据旁路」两路优先 mux。
+/* Register alias tables. AnsRenameTable and AnsRenameTableManager correspond to Kunminghu RenameTable/Wrapper.
+ * Retains integer/FP tables without vector, difftest or debug bypass. T0/T1 timing prioritizes redirect
+ * snapshot/architectural restore over walk/rename writes over hold; reads prioritize write-data bypass over a
+ * lookup using the registered address.
  */
 package ansercore.backend.rename
 
@@ -44,7 +40,7 @@ class AnsRenameTable(val isInteger: Boolean, val params: BundleParams = BundlePa
 
   val io = IO(new AnsRenameTableIO(params, isInteger))
 
-  // spec/arch 初值：整数全 0(x0 -> p0)；浮点恒等映射(f_i -> p_i)。
+  // Initial speculative/architectural mappings: all integer registers map to p0; FP uses identity mapping.
   val initTable =
     if (isInteger) VecInit.fill(logicRegs)(0.U(params.physicalRegWidth.W))
     else VecInit.tabulate(logicRegs)(i => i.U(params.physicalRegWidth.W))
@@ -56,8 +52,8 @@ class AnsRenameTable(val isInteger: Boolean, val params: BundleParams = BundlePa
   val oldPdest      = RegInit(VecInit(Seq.fill(rabCommitWidth)(0.U(params.physicalRegWidth.W))))
   val needFree      = RegInit(VecInit(Seq.fill(rabCommitWidth)(false.B)))
 
-  // 写：T0 的 specWritePorts 实际在 T1 生效(t1WSpec)；读：T0 锁存地址，T1 读表，
-  // 并把 T0 写入的数据旁路到 T1 的读数据。
+  // T0 specWritePorts take effect as t1WSpec in T1; reads register their address in T0 and access the table in T1.
+  // Bypass T0 write data into the T1 read result.
   val t1Redirect = RegNext(io.redirect, false.B)
   val t1Raddr    = io.readPorts.map(port => RegEnable(port.addr, !port.hold))
   val t1Rdata    = VecInit(t1Raddr.map(specTable(_)))
@@ -78,7 +74,7 @@ class AnsRenameTable(val isInteger: Boolean, val params: BundleParams = BundlePa
   io.snapshotValids   := snapshotGen.io.valids
   io.snapshotEnqIndex := snapshotGen.io.enqIndex
 
-  // spec 表三源仲裁：redirect 用快照/架构态全表替换，否则用推测写(最近优先级最高)。
+  // Redirect replaces the entire speculative table from a snapshot/architectural state; otherwise apply writes with latest-writer priority.
   val t1WSpecOH = t1WSpec.map(w => Mux(w.wen, UIntToOH(w.addr), 0.U))
   for ((next, entry) <- specTableNext.zipWithIndex) {
     val matchVec = t1WSpecOH.map(_.apply(entry))
@@ -92,7 +88,7 @@ class AnsRenameTable(val isInteger: Boolean, val params: BundleParams = BundlePa
   }
   specTable := specTableNext
 
-  // 读端口：写入旁路优先于表内容。
+  // Read ports prioritize write bypass over stored table contents.
   for ((port, i) <- io.readPorts.zipWithIndex) {
     val t0Bypass   = io.specWritePorts.map { w =>
       w.wen && Mux(port.hold, w.addr === t1Raddr(i), w.addr === port.addr)
@@ -103,7 +99,7 @@ class AnsRenameTable(val isInteger: Boolean, val params: BundleParams = BundlePa
     port.data := Mux(t1Bypass.asUInt.orR, bypassData, t1Rdata(i))
   }
 
-  // 架构表写 + 旧物理寄存器追踪(用于 FreeList 回收)。
+  // Architectural writes and old physical-register tracking for FreeList reclamation.
   for ((w, i) <- io.archWritePorts.zipWithIndex) {
     when(w.wen)(archTableNext(w.addr) := w.data)
     val archMask = VecInit(Seq.fill(params.physicalRegWidth)(w.wen)).asUInt
@@ -114,8 +110,8 @@ class AnsRenameTable(val isInteger: Boolean, val params: BundleParams = BundlePa
   }
   archTable := archTableNext
 
-  // need_free 只对整数表有意义：move 消除会让多个逻辑寄存器共享同一物理寄存器，
-  // 必须全表扫描确认旧物理寄存器不再被任何架构寄存器引用后才能回收。
+  // need_free applies only to integer RAT: move elimination can share one physical register across logical registers.
+  // Scan the whole architectural table before reclaiming an old physical register to ensure no mapping still references it.
   if (isInteger) {
     for (((old, free), i) <- oldPdest.zip(needFree).zipWithIndex) {
       val blockedByDuplicate = if (i == 0) false.B else VecInit(oldPdest.take(i).map(_ === old)).asUInt.orR
@@ -172,9 +168,12 @@ class AnsRenameTableManagerIO(val params: BundleParams) extends Bundle {
   val debugFpSpec  = Vec(fpLogicRegs, Output(UInt(params.physicalRegWidth.W)))
 }
 
-/** 把两张 RAT、读端口与提交/回滚写端口封装到一起。 */
+/** Wrap both RATs, read ports and commit/walk write ports. */
 class AnsRenameTableManager(val params: BundleParams = BundleParams()) extends Module {
-  require(params.renameWidth == rabCommitWidth, "walk 写端口与 rename 写端口需共用同一组推测写端口")
+  require(
+    params.renameWidth == rabCommitWidth,
+    "walk and rename write ports must share the same speculative write-port group",
+  )
 
   val io = IO(new AnsRenameTableManagerIO(params))
 
@@ -202,7 +201,7 @@ class AnsRenameTableManager(val params: BundleParams = BundleParams()) extends M
     val commitValid = io.rabCommits.commitValid(i)
     val walkValid   = io.rabCommits.walkValid(i)
 
-    // 架构写：提交时更新。
+    // Update architectural mappings at commit.
     intRat.io.archWritePorts(i).wen  := io.rabCommits.isCommit && commitValid && info.rfWen
     intRat.io.archWritePorts(i).addr := info.ldest
     intRat.io.archWritePorts(i).data := info.pdest
@@ -210,7 +209,7 @@ class AnsRenameTableManager(val params: BundleParams = BundleParams()) extends M
     fpRat.io.archWritePorts(i).addr  := info.ldest
     fpRat.io.archWritePorts(i).data  := info.pdest
 
-    // 推测写：先放 walk 恢复，稍后由 rename 推测写覆盖。
+    // Apply walk recovery first; later rename writes override speculative mappings.
     intRat.io.specWritePorts(i).wen  := io.rabCommits.isWalk && walkValid && info.rfWen
     intRat.io.specWritePorts(i).addr := info.ldest
     intRat.io.specWritePorts(i).data := info.pdest

@@ -1,14 +1,7 @@
-/* 雁栖湖 rename 顶层模块。
- *
- * 对应设计文档 3/4/5 节与昆明湖 Rename.scala，实现：
- *   物理寄存器分配、RAT 更新、源操作数映射、同拍 bypass、Move Elimination、
- *   ROB 序号分配、快照生成、Walk 恢复。
- *
- * 与昆明湖的关键差异(详见 markdown/rename-ds.md)：
- *   - 只有整数/浮点两类寄存器，去掉向量 v0/vl/vp 及其 FreeList / RAT；
- *   - 去掉 SSIT / WaitTable(存储集预测)，相应字段固定为 0；
- *   - bypass 用从 lane0 递增的 foldLeft 直接表达，最近的写者最后生效；
- *   - 去掉性能计数器、difftest、trace 等非功能逻辑，保留文档要求的 stallReason。
+/* Rename top level (design sections 3/4/5): physical allocation, RAT updates, source mapping, same-cycle bypass,
+ * move elimination, ROB index allocation, snapshots and walk recovery. Unlike Kunminghu, uses only integer/FP
+ * registers and excludes vector/SSIT/WaitTable state. Ascending lane-order foldLeft gives the latest writer
+ * priority. Excludes performance counters, difftest and trace, while retaining stallReason; see rename-ds.md.
  */
 package ansercore.backend.rename
 
@@ -80,7 +73,7 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
   val fpFreeList   = Module(new AnsStdFreeList(params))
   val ratManager   = Module(new AnsRenameTableManager(params))
 
-  // 输出的 DynInst 缓冲，供快照生成与最终输出复用。
+  // Output DynInst buffer shared by snapshot generation and final output.
   val uops = Wire(Vec(width, new DynInst(params)))
 
   val dispatchCanAccept = io.out.head.ready
@@ -96,8 +89,8 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
     freeList.io.commit   := io.rabCommits
   }
 
-  // RAT 早读请求：地址由 Backend 在 T1 前驱动，数据只在 rename 内部使用。
-  // `AnsRatReadRequest` 与 Backend 的 RAT 请求端口同形，可直接对接。
+  // Early RAT requests use addresses driven before T1; read data stays inside Rename.
+  // AnsRatReadRequest matches Backend's RAT request shape for direct connection.
   for (i <- 0 until width) {
     for (j <- 0 until AnsRenameParams.intReadPorts) {
       ratManager.io.intReadPorts(i)(j).hold := io.intReadPorts(i)(j).hold
@@ -111,7 +104,7 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
   ratManager.io.redirect   := io.restore
   ratManager.io.rabCommits := io.rabCommits
 
-  // ---- ROB 压缩 ----
+  // ROB compression.
   compressUnit.io.in.zip(io.in).foreach { case (sink, source) =>
     sink.valid := source.valid
     sink.bits  := source.bits
@@ -119,12 +112,12 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
   val needRobFlags = compressUnit.io.out.needRobFlags
   val instrSizes   = compressUnit.io.out.instrSizes
 
-  // 统计本周期真正要进入 ROB 的指令数（需要独占 ROB 条目）。
+  // Count instructions that actually require a new ROB entry this cycle.
   def needRob(lane: Int): Bool = io.in(lane).valid && needRobFlags(lane)
   val robOffset                = (0 until width).map(lane => PopCount((0 until lane).map(needRob(_))))
   val validCount               = PopCount((0 until width).map(needRob(_)))
 
-  // Rename 分配的 robIdx 领先 ROB 一拍：这样快照能记录 CFI 的 robIdx。
+  // Rename allocates robIdx one cycle ahead of ROB so snapshots can record CFI identities.
   val robIdxHead          = RegInit(0.U(robWidth.W))
   val lastCycleMispredict = RegNext(io.redirect.valid && !io.redirect.bits.flushItself, false.B)
   val robIdxHeadNext      = Mux(
@@ -134,20 +127,20 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
   )
   robIdxHead := robIdxHeadNext
 
-  // ---- 逐 lane 的目标寄存器判定 ----
+  // Per-lane destination-register classification.
   val hasException = Wire(Vec(width, Bool()))
   val isMove       = Wire(Vec(width, Bool()))
   val needIntDest  = Wire(Vec(width, Bool()))
   val needFpDest   = Wire(Vec(width, Bool()))
   for (i <- 0 until width) {
     hasException(i) := io.in(i).bits.hasException
-    // move 消除只在无异常时生效。
+    // Eliminate moves only when exception-free.
     isMove(i)       := io.in(i).valid && io.in(i).bits.isMove && !hasException(i)
     needIntDest(i)  := io.in(i).valid && io.in(i).bits.intWen
     needFpDest(i)   := io.in(i).valid && io.in(i).bits.fpWen
   }
 
-  // ---- 分配 / Walk 请求 ----
+  // Allocation and walk requests.
   val walkNeedIntDest = Wire(Vec(width, Bool()))
   val walkNeedFpDest  = Wire(Vec(width, Bool()))
   val walkIsMove      = Wire(Vec(width, Bool()))
@@ -170,7 +163,7 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
     )
   }
 
-  // ---- 源操作数映射(读 RAT) ----
+  // Source mapping through RAT reads.
   val psrcRaw = Wire(Vec(width, Vec(numSrc, UInt(phyWidth.W))))
   for (i <- 0 until width) {
     val srcType = io.in(i).bits.srcType
@@ -188,7 +181,7 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
     )
     psrcRaw(i) := VecInit(slot0, slot1, ratManager.io.fpReadPorts(i)(2).data)
 
-    // 宏融合：被融合指令的源 2 复用下一条 lane 已读出的端口，或直接取 x0。
+    // Macro fusion reuses the next lane's already-read port for source 2, or selects x0.
     if (i < width - 1) {
       when(io.fusionInfo(i).rs2FromRs2)(psrcRaw(i)(1) := ratManager.io.intReadPorts(i + 1)(1).data)
         .elsewhen(io.fusionInfo(i).rs2FromRs1)(psrcRaw(i)(1) := ratManager.io.intReadPorts(i + 1)(0).data)
@@ -196,9 +189,9 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
     }
   }
 
-  // ---- 同拍 bypass + pdest ----
-  // 对 lane i 的每个源，检查更早的 lane k<i 是否写同一逻辑寄存器且写类型匹配。
-  // foldLeft 从 lane0 递增，后迭代的 Mux 位于外层，因此最近的写者优先(与昆明湖一致)。
+  // Same-cycle bypass and pdest.
+  // For each source in lane i, check earlier lanes k<i for a matching logical register and write domain.
+  // Ascending foldLeft places later writers in outer muxes, giving the nearest writer priority as in Kunminghu.
   val psrc  = Wire(Vec(width, Vec(numSrc, UInt(phyWidth.W))))
   val pdest = Wire(Vec(width, UInt(phyWidth.W)))
   psrc(0)  := psrcRaw(0)
@@ -218,13 +211,13 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
     pdest(i) := Mux(isMove(i), psrc(i)(0), allocatedDest(i))
   }
 
-  // ---- 输出 valid 先行确定(不依赖快照)，供 genSnapshot 使用 ----
+  // Determine output valid independently of snapshots for genSnapshot.
   for (i <- 0 until width) {
     io.out(i).valid := io.in(i).valid && freeListsReady && !io.recovering && !io.redirect.valid
   }
 
-  // ---- 快照生成 ----
-  // 触发条件：与上一个快照保持距离、缓冲未满、上一拍未生成、且是新的指令组。
+  // Snapshot generation.
+  // Generate for a new group when sufficiently spaced from the last snapshot, with capacity and no generation last cycle.
   val snapshot    = Wire(Vec(width, Bool()))
   val genSnapshot = (0 until width).map(i => io.out(i).fire && snapshot(i)).reduce(_ || _)
   io.snapshotCreated.valid       := genSnapshot
@@ -236,10 +229,10 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
     !io.lastSnapshot.valid || ((robIdxHeadNext - io.lastSnapshot.bits.robPtr.toUInt) >= sameSnptDistance),
     false.B,
   )
-  // 快照缓冲区未满才允许生成，避免 ROB 记录到未真正入队的 snapshot。
+  // Require snapshot capacity so ROB cannot record a snapshot that was never enqueued.
   val allowSnpt           = notInSameSnpt && !lastCycleCreateSnpt && !io.snptIsFull
 
-  // ---- 组装输出 DynInst ----
+  // Assemble output DynInst.
   for (i <- 0 until width) {
     uops(i)        := 0.U.asTypeOf(new DynInst(params))
     Bundles.connectSamePort(uops(i), io.in(i).bits)
@@ -272,7 +265,7 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
     snapshot(i)               := allowSnpt && FuType.isControlFlow(io.in(i).bits.fuType) && io.in(i).fire
   }
 
-  // FreeList 在 T0 拍快照 headPtr，RAT 内部再打一拍拍快照 spec_table(与昆明湖一致)。
+  // FreeList snapshots headPtr in T0; RAT snapshots spec_table one cycle later, as in Kunminghu.
   val freeListSnpt = Wire(new AnsSnapshotPort(params))
   freeListSnpt         := io.snpt
   freeListSnpt.snptEnq := genSnapshot
@@ -284,7 +277,7 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
   tableSnpt.snptEnq  := genSnapshot
   ratManager.io.snpt := tableSnpt
 
-  // ---- RAT 推测写(重命名) ----
+  // Speculative RAT writes during rename.
   for (i <- 0 until width) {
     ratManager.io.intRenamePorts(i).wen  :=
       needIntDest(
@@ -301,7 +294,7 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
     ratManager.io.fpRenamePorts(i).data := allocatedDest(i)
   }
 
-  // ---- FreeList 回收(提交时释放旧物理寄存器) ----
+  // FreeList reclamation of old physical registers at commit.
   for (i <- 0 until rabCommitWidth) {
     intFreeList.io.freeReq(i)    := ratManager.io.intNeedFree(i)
     intFreeList.io.freePhyReg(i) := RegNext(ratManager.io.intOldPdest(i))
@@ -311,13 +304,13 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
     fpFreeList.io.freePhyReg(i) := ratManager.io.fpOldPdest(i)
   }
 
-  // ---- 输出握手 ----
+  // Output handshake.
   for (i <- 0 until width) {
     io.in(i).ready := !io.in(0).valid || canOut
     io.out(i).bits := uops(i)
   }
 
-  // ---- 阻塞原因（文档 4.2.1） ----
+  // Stall reasons (design section 4.2.1).
   val anyInputValid = VecInit(io.in.map(_.valid)).asUInt.orR
   io.stallReason.integerFreeList  := anyInputValid && !intFreeList.io.canAllocate
   io.stallReason.floatingFreeList := anyInputValid && !fpFreeList.io.canAllocate
@@ -333,7 +326,7 @@ class AnsRename(val params: BundleParams = BundleParams()) extends Module {
   io.debugIntFreeCount := intFreeList.io.debugFreeCount
   io.debugFpFreeCount  := fpFreeList.io.debugFreeCount
 
-  // ---- 协议断言（参考昆明湖/rename-codex） ----
+  // Protocol assertions following Kunminghu and rename-codex.
   for (i <- 0 until width) {
     when(io.in(i).valid) {
       assert(!(io.in(i).bits.intWen && io.in(i).bits.fpWen), "one scalar uop cannot write both register files")

@@ -81,16 +81,16 @@ class AnsCsrBackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       execute(csr(0x341, 1), 0x1018)
       d.io.platform.mtip.poke(true.B)
       execute(BigInt("30200073", 16), 0x101c, Some(0x400), interrupt = true, younger = true)
-      d.io.debug.csr.mepc.expect(0x700.U)
-      d.io.debug.csr.mcause.expect(((BigInt(1) << 63) | 7).U)
+      d.io.debug.csr.machine.mepc.expect(0x700.U)
+      d.io.debug.csr.machine.mcause.expect(((BigInt(1) << 63) | 7).U)
       d.io.debug.csr.privilege.expect(3.U)
       d.io.platform.mtip.poke(false.B)
       execute(csr(0x341, 0, 2, 2), 0x400) // csrrs x2,mepc,x0
       execute(csr(0x340, 2), 0x404)       // verify WB -> PRF -> CSR operand
-      d.io.debug.csr.mscratch.expect(0x700.U)
+      d.io.debug.csr.machine.mscratch.expect(0x700.U)
       execute(BigInt("30200073", 16), 0x408, Some(0x700))
       d.io.debug.csr.privilege.expect(0.U)
-      d.io.debug.csr.minstret.expect(retiredTotal.U)
+      d.io.debug.csr.machine.minstret.expect(retiredTotal.U)
     }
   }
 }

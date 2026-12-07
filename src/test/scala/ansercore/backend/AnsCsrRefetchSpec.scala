@@ -150,8 +150,8 @@ class AnsCsrRefetchSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
         val result  = run(program, program.dropRight(1).map(_.pc).toSet, 54)
         result.redirects shouldBe (if (baseline) count else 0)
         if (!baseline) result.recovering shouldBe 0
-        d.io.debug.csr.mscratch.expect(53.U)
-        if (count == 3) { d.io.debug.csr.mepc.expect(0x600.U); d.io.debug.csr.mtvec.expect(0x400.U) }
+        d.io.debug.csr.machine.mscratch.expect(53.U)
+        if (count == 3) { d.io.debug.csr.machine.mepc.expect(0x600.U); d.io.debug.csr.machine.mtvec.expect(0x400.U) }
         println(
           s"CSR_REFETCH_METRIC writes=$count baseline=$baseline cycles=${result.cycles} " +
             s"redirects=${result.redirects} recovering=${result.recovering} gaps=${result.gaps.mkString(",")}"

@@ -4,23 +4,38 @@ import chisel3._
 import chisel3.util._
 import ansercore.backend.Bundles.BundleParams
 
-/** Combinational trap selection. The caller owns acceptance and registers the matching target. */
-class AnsCsrTrap(val params: BundleParams) extends Module {
-  val io    = IO(new Bundle {
-    val request = Input(new AnsTrapRequest(params))
-    val state   = Input(new AnsCsrState)
-    val event   = Output(new AnsCsrTrapEvent)
-    val target  = Output(UInt(params.pcWidth.W))
+class AnsCsrTrapState extends Bundle {
+  val privilege = UInt(2.W)
+  val medeleg   = UInt(64.W)
+  val mtvec     = UInt(64.W)
+  val stvec     = UInt(64.W)
+}
+
+/** Select destination and vector; ROB already selected the synchronous cause and tval. */
+class AnsCsrTrapHandle(params: BundleParams) extends Module {
+  val io     = IO(new Bundle {
+    val request   = Input(new AnsTrapRequest(params))
+    val state     = Input(new AnsCsrTrapState)
+    val toS       = Output(Bool())
+    val registers = Output(new AnsCsrTrapRegisters)
+    val target    = Output(UInt(params.pcWidth.W))
   })
-  val trap  = io.request
-  val s     = io.state
-  val cause = trap.cause
-  val toS   = Mux(trap.isInterrupt, trap.targetPrivilege === 1.U, s.privilege =/= 3.U && s.medeleg(cause))
-  val tvec  = Mux(toS, s.stvec, s.mtvec)
-  io.target          := (tvec & "hfffffffffffffffc".U) + Mux(trap.isInterrupt && tvec(1, 0) === 1.U, cause << 2, 0.U)
-  io.event.privilege := Mux(toS, 1.U, 3.U)
-  io.event.epc       := trap.pc
-  io.event.cause     := (trap.isInterrupt.asUInt << 63) | cause
-  // Cause/tval are normalized together by the exception producer/selector.
-  io.event.tval      := Mux(trap.isInterrupt, 0.U, trap.trapValue)
+  import AnsCsrField.TrapVector
+  val t      = io.request
+  val toS    = Mux(
+    t.isInterrupt,
+    t.targetPrivilege === AnsPrivilege.SValue,
+    io.state.privilege =/= AnsPrivilege.MValue && io.state.medeleg(t.cause),
+  )
+  val tvec   = Mux(toS, io.state.stvec, io.state.mtvec)
+  val offset = Mux(
+    t.isInterrupt && tvec(TrapVector.ModeHi, TrapVector.ModeLo) === TrapVector.Vectored.U,
+    t.cause << TrapVector.BaseLo,
+    0.U,
+  )
+  io.toS             := toS
+  io.target          := (tvec & TrapVector.BaseMask.U(64.W)) + offset
+  io.registers.epc   := t.pc
+  io.registers.cause := (t.isInterrupt.asUInt << 63) | t.cause
+  io.registers.tval  := Mux(t.isInterrupt, 0.U, t.trapValue)
 }

@@ -9,16 +9,10 @@ import org.scalatest.matchers.should.Matchers
 import ansercore.backend.Bundles._
 import ansercore.mem.AnsMemFeedbackAction
 
-/** MemScheduler 的 Dispatch -> IQ 入队路径及 LSU 专用接口测试。
-  *
-  * 覆盖：
-  *   - LSU load 唤醒延迟一拍，并在输入 / 输出拍过滤 redirect；
-  *   - early / late feedback 按 EXU 路由，只重发或释放对应 IQ 的尝试；
-  *   - STA 不等待 store data（slot1 在 Scheduler 入口被清空）；
-  *   - STD 从原始 Dispatch slot1 复制 store data 到 slot0；
-  *   - Dispatch ready 是 STA/STD 两个 IQ ready 的与。
-  *
-  * Scheduler 电路较大，测试走 Verilator 后端；Treadle 每拍开销过高。
+/** MemScheduler Dispatch-to-IQ and LSU interface tests. Cover registered load wakeups with input/output redirect
+  * filtering, EXU-routed early/late feedback, address-only STA readiness, STD data copied from Dispatch slot1 to slot0,
+  * and Dispatch ready as the AND of STA/STD readiness. Use Verilator because interpreted simulation of Scheduler is
+  * expensive.
   */
 class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private val params = BundleParams(renameWidth = 4)
@@ -105,7 +99,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     }
   }
 
-  /** store 指令：slot0 = 地址 rs1，slot1 = store data rs2。 */
+  /** Store instruction: slot0 is address rs1 and slot1 is store data rs2. */
   private def storeUop(uop: AnsScheduleRequest, addrReady: Boolean, dataReady: Boolean): Unit = {
     clearDynInst(uop)
     uop.fuType.poke(FuType.stu.U)
@@ -129,7 +123,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     dut.io.fromDispatch(port).valid.poke(false.B)
   }
 
-  /** 模拟 DataPath：data0 通过时静默；把上一拍观察到的 deq 在 data1 回 success。 */
+  /** Model DataPath: data0 is silent on success; report data1 success for the preceding cycle's dequeue. */
   private def answerDeq(dut: AnsSchedulerMem, pending: Array[Boolean]): Unit = {
     val ports = Seq(staDeq -> "STA0", stdDeq -> "STD0")
     ports.zipWithIndex.foreach { case ((_, exuName), idx) =>
@@ -143,7 +137,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     }
   }
 
-  /** 在 cycles 拍内等待某个出队口发射，返回 (psrc(0), srcType(0))。 */
+  /** Wait up to cycles cycles for a dequeue port to issue, returning (psrc(0), srcType(0)). */
   private def firstIssue(
     dut:    AnsSchedulerMem,
     port:   Int,
@@ -192,7 +186,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       }
       for (exu <- AnsIssueParams.allExus if !exu.isLoad) dut.io.wakeupOut(exu.exuIdx).valid.expect(false.B)
 
-      // 输出拍 redirect 只撤销较年轻的 lane，不能撤销更老的有效唤醒。
+      // Output-cycle redirects cancel only younger lanes and must preserve older valid wakeups.
       dut.io.flush.valid.poke(true.B)
       dut.io.flush.bits.robIdx.poke(11.U)
       dut.io.flush.bits.flushItself.poke(true.B)
@@ -203,7 +197,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       IssueTestUtils.zero(dut.io.flush)
       for (exu <- AnsIssueParams.loadExus) dut.io.wakeupOut(exu.exuIdx).valid.expect(false.B)
 
-      // 输入拍已被撤销的通知不能在下一拍或 redirect 撤销后重新出现。
+      // A notification canceled at input must not reappear next cycle or after redirect deasserts.
       for ((_, lane) <- AnsIssueParams.loadExus.zipWithIndex) {
         dut.io.loadWakeup(lane).valid.poke(true.B)
         dut.io.loadWakeup(lane).bits.robIdx.poke((10 + lane).U)
@@ -275,7 +269,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       issued.toSeq shouldBe Seq.fill(loads.size)(1)
       for (exu <- loads) dut.io.IQValidNumVec(exu.exuIdx).expect(1.U)
 
-      // 错误 lane 上的反馈即便携带正确身份，也不能释放另一个 IQ 的 entry。
+      // Feedback on the wrong lane cannot release another IQ's entry even with matching identity.
       feedback(portLane = 1, instructionLane = 0, release = true, late = false)
       tick()
       IssueTestUtils.zero(dut.io.memFeedback)
@@ -308,11 +302,11 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
 
       enqueueStore(dut, staEnq, addrReady = true, dataReady = false)
 
-      // STA 只跟踪地址源：store data 还未就绪也可以发射。
+      // STA tracks only the address source and can issue while store data is unavailable.
       firstIssue(dut, staDeq) shouldBe Some((addrPreg, SrcType.integer))
       firstIssue(dut, stdDeq, cycles = 4) shouldBe None
 
-      // 唤醒 store data 后，STD 的 slot0（由 slot1 复制而来）变为就绪。
+      // Waking store data makes STD slot0, copied from original slot1, ready.
       dut.io.writeBackWakeup(0).valid.poke(true.B)
       dut.io.writeBackWakeup(0).bits.intWen.poke(true.B)
       dut.io.writeBackWakeup(0).bits.pdest.poke(dataPreg.U)
@@ -327,7 +321,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
     test(new AnsSchedulerMem(params, schd)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       idle(dut)
 
-      // 两个源都 waiting，队列会填满而不会发射。
+      // With both sources waiting, queues fill without issuing.
       dut.io.fromDispatch(staEnq).valid.poke(true.B)
       storeUop(dut.io.fromDispatch(staEnq).bits, addrReady = false, dataReady = false)
 
@@ -342,7 +336,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       enqueued should be > 0
       dut.io.fromDispatch(staEnq).ready.expect(false.B, "both queues are full")
 
-      // 只唤醒地址：STA 排空，STD 仍满，Dispatch 必须继续被反压。
+      // Wake only addresses: STA drains but STD remains full, keeping Dispatch backpressured.
       dut.io.writeBackWakeup(0).valid.poke(true.B)
       dut.io.writeBackWakeup(0).bits.intWen.poke(true.B)
       dut.io.writeBackWakeup(0).bits.pdest.poke(addrPreg.U)
@@ -354,7 +348,7 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.writeBackWakeup(0).valid.poke(false.B)
       dut.io.fromDispatch(staEnq).ready.expect(false.B, "STD still full")
 
-      // 再唤醒 store data：STD 也排空，反压解除。
+      // Wake store data next: STD drains and backpressure clears.
       dut.io.writeBackWakeup(0).valid.poke(true.B)
       dut.io.writeBackWakeup(0).bits.intWen.poke(true.B)
       dut.io.writeBackWakeup(0).bits.pdest.poke(dataPreg.U)

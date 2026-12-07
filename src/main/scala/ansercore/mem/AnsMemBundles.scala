@@ -8,7 +8,9 @@ object AnsMemFeedbackAction extends ChiselEnum {
   val retryIq, releaseIq = Value
 }
 
-/** 一次 IQ 尝试的终结反馈。releaseIq 是责任转移，不是结果就绪或 ROB 完成。 */
+/** Terminal feedback for one IQ attempt. releaseIq transfers ownership; it does not mean result readiness or ROB
+  * completion.
+  */
 class AnsMemIssueFeedback(val params: BundleParams) extends Bundle {
   val robIdx    = UInt(params.robIndexWidth.W)
   val robUopIdx = UInt(params.uop.uopIndexWidth.W)
@@ -17,21 +19,21 @@ class AnsMemIssueFeedback(val params: BundleParams) extends Bundle {
   val action    = AnsMemFeedbackAction()
 }
 
-/** 两个产生阶段可同时结束不同请求；同一尝试只能结束一次。 */
+/** The two producing stages may finish different requests together; each attempt terminates only once. */
 class AnsMemFeedbackPorts(val params: BundleParams) extends Bundle {
   val early                                      = Valid(new AnsMemIssueFeedback(params))
   val late                                       = Valid(new AnsMemIssueFeedback(params))
   def responses: Seq[Valid[AnsMemIssueFeedback]] = Seq(early, late)
 }
 
-/** C0 通知，C1 广播，C3 必须供数或 second 取消。浮点 load 只走实际 WB。 */
+/** Notify in C0, broadcast in C1, and supply data or second cancellation in C3. FP loads use actual writeback only. */
 class AnsLoadWakeup(val params: BundleParams) extends Bundle {
   val robIdx    = UInt(params.robIndexWidth.W)
   val robUopIdx = UInt(params.uop.uopIndexWidth.W)
   val pdest     = UInt(params.physicalRegWidth.W)
 }
 
-/** LSU 最终结果的接口 payload；写回由 Backend 的 WbDataPath 消费。 */
+/** Final LSU result payload consumed by Backend WbDataPath. */
 class AnsLsuResult(val params: BundleParams = BundleParams()) extends Bundle {
   val robUopIdx       = UInt(params.uop.uopIndexWidth.W)
   val mmio            = Bool()

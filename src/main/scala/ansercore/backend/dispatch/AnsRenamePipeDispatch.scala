@@ -1,7 +1,6 @@
-/* Rename -> Dispatch 管道（设计文档 §4.2.1，对应香山 PipeGroupConnect）。
- *
- * 整组寄存：只有 Dispatch 全部通道完成握手（outAllFire）或管道为空时才能接收新组；
- * redirect 优先冲刷。组内 valid 独立推进，但由 Rename 的整组 canOut 语义保证同进同出。
+/* Rename-to-Dispatch group pipeline (design section 4.2.1), corresponding to XiangShan PipeGroupConnect. Accept a
+ * new group only when empty or all output lanes have completed handshakes. Redirect has flush priority. Lane valid
+ * bits advance independently under Rename's whole-group canOut contract.
  */
 package ansercore.backend.dispatch
 

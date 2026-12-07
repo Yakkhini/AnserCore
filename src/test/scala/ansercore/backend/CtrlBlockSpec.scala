@@ -86,7 +86,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       clearStatic(dut.io.in(lane).bits)
     }
 
-    // Dispatch 下游（IQ / ROB / LSQ / 唤醒）默认空闲。
+    // Dispatch downstream IQ/ROB/LSQ/wakeup interfaces default to idle.
     for (port <- 0 until AnsDispatchParams.IQEnqSum) {
       dut.io.toIssueQueues(port).ready.poke(true.B)
     }
@@ -212,7 +212,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       resetBackend(dut)
       val addi = iType(1, 0, 0, 1, 0x13)
 
-      // 先填满 renamePipe，使 Dispatch 反压传递到 T1。
+      // Fill renamePipe so Dispatch backpressure reaches T1.
       dut.io.enqRob.canAcceptForDispatch.poke(false.B)
       drive(dut, 0, addi)
       dut.clock.step()
@@ -282,7 +282,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       resetBackend(dut)
       dut.io.enqRob.canAcceptForDispatch.poke(false.B)
 
-      // 第一组进入 renamePipe 后阻塞第二组的 Rename。
+      // After the first group enters renamePipe, block Rename of the second group.
       drive(dut, 0, iType(1, 0, 0, 1, 0x13))
       dut.clock.step()
       drive(dut, 0, iType(3, 4, 0, 2, 0x13))

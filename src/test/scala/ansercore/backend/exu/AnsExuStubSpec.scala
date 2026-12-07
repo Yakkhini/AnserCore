@@ -28,7 +28,7 @@ class AnsExuStubSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.outReady.foreach(_.poke(true.B))
 
       val mul0 = AnsIssueParams.exuIdxOf("MUL0")
-      // MUL0 的 DIV 进入 uncertain 槽并保持。
+      // MUL0 DIV enters and holds its uncertain slot.
       dut.io.outReady(mul0).poke(false.B)
       dut.io.uncertainIn(0).valid.poke(true.B)
       dut.io.uncertainIn(0).bits.wen.get.poke(true.B)
@@ -40,7 +40,7 @@ class AnsExuStubSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.uncertainBusy(mul0).expect(FuType.div.U)
       dut.io.uncertainOut.valid.expect(true.B)
 
-      // redirect 命中该结果自身；即使输出被占用，也必须清槽，不能复活。
+      // A redirect flushing this result must clear the slot even under output backpressure, preventing resurrection.
       dut.io.flush.valid.poke(true.B)
       dut.io.flush.bits.robIdx.poke(2.U)
       dut.io.flush.bits.flushItself.poke(true.B)

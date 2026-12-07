@@ -1,12 +1,7 @@
-/* EXU 占位实现（仅用于 bring-up）。
- *
- * 真正的 ExuBlock 按 EXU_FU 文档单独实现；这里只提供：
- *   - 固定延迟流水占位：0 拍组合输出，N 拍移位输出；
- *   - 不确定延迟操作使用独立的保持槽，结果保持到 outReady；
- *   - MUL0 的固定 MUL/BKU 与 DIV/CSR/FENCE 可以同时在途；
- *   - FEX0/FEX2 的比较/分类及 F2I 整数结果按固定时刻输出，不进入保持槽。
- *
- * 写回仲裁已迁到 `ansercore.backend.datapath.AnsWbDataPath`。
+/* Bring-up EXU stubs; the full ExuBlock follows the EXU_FU design. Fixed latency uses a combinational zero-cycle
+ * result or N-stage delay. Uncertain operations own independent holding slots until outReady. MUL0 fixed MUL/BKU
+ * and DIV/CSR/FENCE can be in flight together. FEX0/FEX2 compare/classify/F2I integer results use fixed slots.
+ * AnsWbDataPath owns writeback arbitration.
  */
 package ansercore.backend.exu
 
@@ -50,7 +45,7 @@ class AnsExuBlockStubIO(val params: BundleParams = BundleParams()) extends Bundl
     MixedVec(AnsExecKind.ports.map(k => Flipped(Decoupled(new AnsExecRequest(params, k)))))
   val out   = MixedVec(AnsExecResult.ports.map(k => Valid(new AnsExecResult(params, k))))
 
-  /** WbDataPath 是否接收本拍结果；不确定结果在 outReady=0 时保持。 */
+  /** WbDataPath acceptance; uncertain results hold while outReady is low. */
   val outReady = Vec(AnsIssueParams.nExu, Input(Bool()))
 
   val control       = Decoupled(new AnsExecRequest(params, AnsExecKind.control))
@@ -154,7 +149,7 @@ class AnsExuBlockStub(val params: BundleParams = BundleParams(), val externalCon
 
   for (e <- 0 until AnsIssueParams.nExu) {
     val exu                            = AnsIssueParams.exuByIndex(e)
-    // ---- 固定延迟流水 ----
+    // Fixed-latency pipeline.
     val fixedLatencyMap: Map[Int, Int] = exu.fuConfigs.flatMap { cfg =>
       cfg.latency.value.map(lat => cfg.fuType -> lat)
     }.toMap
@@ -198,7 +193,7 @@ class AnsExuBlockStub(val params: BundleParams = BundleParams(), val externalCon
       io.uncertainBusy(e) := Mux(busy, exu.uncertainFuMask.U(FuType.width.W), 0.U)
     }
 
-    // 固定结果必须按固定槽当拍接收；FEX 的整数结果也不再走保持槽。
+    // Fixed results must be accepted in their scheduled slot, including FEX integer results.
     when(fixedValid) {
       assert(io.outReady(e), s"exu $e fixed result not accepted")
     }

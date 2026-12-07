@@ -1,9 +1,6 @@
-/* FU / WB 固定延迟忙表。
- *
- * 只跟踪确定延迟 FU：表项 k 表示"k 拍后该 FU（或该写回口）仍被占用"。
- * 每个出队口 / 写回口按端口自动裁剪：
- *   - FU 端口有多种固定延迟时才生成本地忙表；
- *   - WB 端口只要有固定延迟写回就输出预约向量，供中央忙表处理跨 EXU 冲突。
+/* Fixed-latency FU/writeback busy tables. Entry k records occupancy k cycles ahead. Generate a local FU table only
+ * for ports with multiple fixed latencies. Every port with fixed-latency writeback emits reservations for the
+ * central table to resolve cross-EXU conflicts.
  */
 package ansercore.backend.issue
 
@@ -12,7 +9,7 @@ import chisel3.util._
 
 import ansercore.backend.Bundles._
 
-/** 写侧：出队时预约延迟槽，data0/data1 block 时释放。 */
+/** Write side: reserve latency slots at dequeue and release on data0/data1 block. */
 class AnsFuBusyTableWrite(
   val fuLatencyMap: Map[Int, Int],
   val tableSize:    Int,
@@ -55,7 +52,7 @@ class AnsFuBusyTableWrite(
   io.busyTable := table
 }
 
-/** 读侧：把忙表翻译成"哪些条目不能发射"的掩码。 */
+/** Read side: convert occupancy into a mask of entries that cannot issue. */
 class AnsFuBusyTableRead(
   val fuLatencyMap: Map[Int, Int],
   val numEntries:   Int,

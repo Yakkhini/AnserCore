@@ -1,8 +1,5 @@
-/* data0 同拍写回口冲突检查。
- *
- * 多个 EXU 可能共享同一个 PRF 写口。本模块对每个写口的候选做固定优先级仲裁：
- * 编号最小的 EXU 获胜，其余候选在 data0 被 block。它不是跨周期预约（那是
- * AnsWbFuBusyTable 的职责），只解决同拍多个出队候选抢同一写口的问题。
+/* Same-cycle data0 writeback-port conflict checking. For each shared PRF write port, fixed priority selects the
+ * lowest EXU index and blocks other candidates. Cross-cycle reservations belong to AnsWbFuBusyTable.
  */
 package ansercore.backend.datapath
 
@@ -47,15 +44,15 @@ class AnsWBCollideChecker(
     grant:    Vec[Bool],
     conflict: Vec[Bool],
   ): Unit = {
-    // 只对固定延迟写回做 data0 同拍检查。FEX 的 F2I 现在是固定写回，也参与对应
-    // int 写口检查；DIV/CSR/FENCE/FDIV/load 等保持结果仍在实际 WB 端口仲裁。
-    val requests = VecInit(members.map { e =>
+    // Only fixed-latency results participate in data0 conflict checks, including FEX F2I on its integer port.
+    // Held DIV/CSR/FENCE/FDIV/load results arbitrate at the actual writeback port.
+    val requests    = VecInit(members.map { e =>
       io.valid(e.exuIdx) && enable(e.exuIdx) && e.isFixedFu(io.fuType(e.exuIdx))
     })
-    val winnerOH = PriorityEncoderOH(requests.asUInt)
+    val winnerOH    = PriorityEncoderOH(requests.asUInt)
     val anyConflict = PopCount(requests) > 1.U
     members.zipWithIndex.foreach { case (exu, i) =>
-      grant(exu.exuIdx) := !requests(i) || winnerOH(i)
+      grant(exu.exuIdx)    := !requests(i) || winnerOH(i)
       conflict(exu.exuIdx) := anyConflict
     }
   }

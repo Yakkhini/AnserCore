@@ -5,7 +5,7 @@ import chisel3.util._
 import ansercore.backend.Bundles._
 
 /** Hart-local implementation; platform interrupt controllers remain outside the core. */
-final case class AnsCsrParams(misa: BigInt = (BigInt(2) << 62) | 0x140104) {
+final case class AnsCsrParams(misa: BigInt = AnsCsrField.Misa.Default) {
   require(misa >= 0 && misa.bitLength <= 64)
 }
 class AnsCsrPlatformIO                          extends Bundle {
@@ -36,35 +36,61 @@ class AnsCsrWrite                               extends Bundle {
   val addr = UInt(12.W)
   val data = UInt(64.W)
 }
-class AnsCsrState                               extends Bundle {
-  val privilege     = UInt(2.W)
+
+/** CSR state reduced to predicates consumed by Decode. */
+class AnsCsrDecodeState extends Bundle {
+  val fsOff                = Bool()
+  val frmIllegal           = Bool()
+  val wfiIllegal           = Bool()
+  val wrsNtoIllegal        = Bool()
+  val sretIllegal          = Bool()
+  val mretIllegal          = Bool()
+  val sfenceVmaIllegal     = Bool()
+  val cboZeroIllegal       = Bool()
+  val cboCleanFlushIllegal = Bool()
+  val cboInvalIllegal      = Bool()
+}
+
+/** Writable/readable M-mode architectural state. CSR aliases are deliberately not duplicated here. */
+class AnsMachineCsrState extends Bundle {
   val mstatus       = UInt(64.W)
   val medeleg       = UInt(64.W)
   val mideleg       = UInt(64.W)
   val mie           = UInt(64.W)
-  val mip           = UInt(64.W) // software-owned bits only
+  val mip           = UInt(64.W) // only software-owned pending bits are stored
   val mtvec         = UInt(64.W)
   val mscratch      = UInt(64.W)
   val mepc          = UInt(64.W)
   val mcause        = UInt(64.W)
   val mtval         = UInt(64.W)
-  val stvec         = UInt(64.W)
-  val sscratch      = UInt(64.W)
-  val sepc          = UInt(64.W)
-  val scause        = UInt(64.W)
-  val stval         = UInt(64.W)
   val mcounteren    = UInt(64.W)
-  val scounteren    = UInt(64.W)
   val mcountinhibit = UInt(64.W)
   val menvcfg       = UInt(64.W)
-  val stimecmp      = UInt(64.W)
   val mcycle        = UInt(64.W)
   val minstret      = UInt(64.W)
-  val fcsr          = UInt(8.W)
 }
-class AnsCsrTrapEvent                           extends Bundle {
-  val privilege = UInt(2.W)
-  val epc       = UInt(64.W)
-  val cause     = UInt(64.W)
-  val tval      = UInt(64.W)
+
+/** S-mode storage only; sstatus/sie/sip are projections of M-mode state, not extra registers. */
+class AnsSupervisorCsrState extends Bundle {
+  val stvec      = UInt(64.W)
+  val sscratch   = UInt(64.W)
+  val sepc       = UInt(64.W)
+  val scause     = UInt(64.W)
+  val stval      = UInt(64.W)
+  val scounteren = UInt(64.W)
+  val stimecmp   = UInt(64.W)
+}
+
+/** Unprivileged floating-point CSRs; fflags and frm are views into fcsr. */
+class AnsUnprivilegedCsrState extends Bundle {
+  val fcsr = UInt(8.W)
+}
+
+/** Architectural state snapshot, grouped by the CSR bank that owns each stored value. */
+class AnsCsrState extends Bundle {
+  val privilege    = UInt(2.W)
+  val machine      = new AnsMachineCsrState
+  val supervisor   = new AnsSupervisorCsrState
+  val unprivileged = new AnsUnprivilegedCsrState
+  // cycle/instret/time and sstatus/sie/sip are read-only or filtered CSR views, not storage.
 }

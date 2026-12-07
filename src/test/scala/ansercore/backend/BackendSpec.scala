@@ -11,10 +11,9 @@ import ansercore.backend.Bundles._
 import ansercore.backend.decode.AnsDecodeExceptionBits
 import ansercore.backend.dispatch.AnsDispatchParams
 
-/** Backend 对外接口测试。
-  *
-  * Backend 暴露前端、平台、访存接口和 debug 镜像；ROB/CSR/IQ 的连接在内部。需要直接驱动控制总线的用例放在 CtrlBlockSpec。完整后端包含全部 IQ，使用 Verilator 避免 Treadle
-  * 的逐拍解释开销。
+/** Backend external-interface tests. Frontend, platform, memory and debug are visible; ROB/CSR/IQ wiring stays
+  * internal. CtrlBlockSpec covers direct control-bus driving. The full backend uses Verilator to avoid per-cycle
+  * interpreted simulation overhead across all IQs.
   */
 class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers with BeforeAndAfterEach {
   private val params                              = BundleParams(renameWidth = 4)
@@ -178,10 +177,10 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers w
         dut.io.debug.renameIn(0).fetchFaultSecondHalf.expect(second.B)
 
         front(dut).step(45)
-        dut.io.debug.csr.mepc.expect(0xffe.U)
-        dut.io.debug.csr.mtval.expect((0xffe + (if (second) 2 else 0)).U)
-        dut.io.debug.csr.mcause.expect(cause.U)
-        dut.io.debug.csr.minstret.expect(0.U)
+        dut.io.debug.csr.machine.mepc.expect(0xffe.U)
+        dut.io.debug.csr.machine.mtval.expect((0xffe + (if (second) 2 else 0)).U)
+        dut.io.debug.csr.machine.mcause.expect(cause.U)
+        dut.io.debug.csr.machine.minstret.expect(0.U)
         dut.io.debug.rob.recovering.expect(false.B)
       }
     }
@@ -247,7 +246,7 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers w
       d.io.frontendRedirect.bits.isBranch.expect(true.B)
       d.io.frontendRedirect.bits.target.expect(0x100c.U)
       d.io.debug.robCommits.commitValid.foreach(_.expect(false.B))
-      d.io.debug.csr.minstret.expect(0.U)
+      d.io.debug.csr.machine.minstret.expect(0.U)
       front(d).step(3)
     }
   }
@@ -266,7 +265,7 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers w
         front(d).step()
       }
       retired shouldBe 1
-      d.io.debug.csr.minstret.expect(1.U)
+      d.io.debug.csr.machine.minstret.expect(1.U)
     }
   }
 
@@ -282,8 +281,8 @@ class BackendSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers w
       in.bits.fetchFaultSecondHalf.poke(false.B);
       in.valid.poke(true.B); front(d).step(); in.valid.poke(false.B)
       front(d).step(45)
-      d.io.debug.csr.mepc.expect(bad.U); d.io.debug.csr.mtval.expect(bad.U)
-      d.io.debug.csr.mcause.expect(1.U); d.io.debug.csr.minstret.expect(0.U)
+      d.io.debug.csr.machine.mepc.expect(bad.U); d.io.debug.csr.machine.mtval.expect(bad.U)
+      d.io.debug.csr.machine.mcause.expect(1.U); d.io.debug.csr.machine.minstret.expect(0.U)
     }
   }
 

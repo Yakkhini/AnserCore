@@ -36,7 +36,7 @@ class AnsRegCacheTagTableSpec extends AnyFlatSpec with ChiselScalatestTester wit
       dut.reset.poke(false.B)
       dut.clock.step(2)
 
-      // 先写入 tag=5。
+      // Write tag 5 first.
       dut.io.write(0).wen.poke(true.B)
       dut.io.write(0).addr.poke(0.U)
       dut.io.write(0).tag.poke(5.U)
@@ -46,7 +46,7 @@ class AnsRegCacheTagTableSpec extends AnyFlatSpec with ChiselScalatestTester wit
       dut.io.read(0).tag.poke(5.U)
       dut.io.read(0).valid.expect(true.B)
 
-      // 取消只过滤当拍 0-lat 写入，不撤销此前已完成的 tag。
+      // Cancellation filters only current zero-latency writes, preserving previously completed tags.
       dut.io.write(0).is0Lat.poke(true.B)
       dut.io.write(0).wen.poke(true.B)
       dut.io.write(0).addr.poke(0.U)
@@ -58,7 +58,7 @@ class AnsRegCacheTagTableSpec extends AnyFlatSpec with ChiselScalatestTester wit
       dut.io.cancel(0).intWen.poke(false.B)
       dut.io.read(0).valid.expect(true.B)
 
-      // 目标槽原本没有该 tag 时，也要按 cancel pdest 过滤新的 wakeup write。
+      // Filter a new wakeup write by canceled pdest even when the destination slot did not previously contain the tag.
       dut.io.read(0).tag.poke(6.U)
       dut.io.write(0).wen.poke(true.B)
       dut.io.write(0).addr.poke(1.U)

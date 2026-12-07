@@ -1,11 +1,7 @@
-/* 雁栖湖 rename 的通用快照缓冲区。
- *
- * 语义与昆明湖 Snapshot.scala 一致：一个 renameSnapshotNum 槽的环形缓冲，支持
- *   - 正常入队/出队(redirect 周期冻结)；
- *   - flushVec 批量作废指定槽，并把 enqPtr 回退到第一个可写槽。
- *
- * 与昆明湖的差异：用公共 CircularQueuePtr 的 AnsSnapshotPtr 子类，
- * 并把「回退 enqPtr」的候选扫描写成普通 for 循环，便于对照 RTL 阅读。
+/* Rename snapshot ring with renameSnapshotNum slots, following Kunminghu Snapshot semantics. Normal
+ * enqueue/dequeue freezes during redirects. flushVec invalidates selected slots and rolls enqPtr back to the first
+ * writable slot. Uses AnsSnapshotPtr derived from CircularQueuePtr and an explicit candidate scan for readable RTL
+ * correspondence.
  */
 package ansercore.backend.rename
 
@@ -26,7 +22,7 @@ class AnsSnapshotGeneratorIO[T <: Data](dataType: T) extends Bundle {
   val flushVec  = Input(Vec(AnsRenameParams.renameSnapshotNum, Bool()))
   val snapshots = Output(Vec(AnsRenameParams.renameSnapshotNum, dataType.cloneType))
 
-  // 队列状态，供断言与调试使用。
+  // Queue status for assertions and debug.
   val full     = Output(Bool())
   val empty    = Output(Bool())
   val enqIndex = Output(UInt(AnsRenameParams.snapshotSelectWidth.W))

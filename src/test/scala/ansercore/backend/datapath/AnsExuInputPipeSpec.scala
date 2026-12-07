@@ -37,7 +37,7 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   behavior of "AnsExuInputPipe"
 
   it should "not accept a second uncertain operation while the pipe is draining" in {
-    // MUL0 同时有固定 MUL 和 uncertain DIV。
+    // MUL0 supports fixed MUL and uncertain DIV concurrently.
     test(new AnsExuInputPipeFixture(BundleParams(), AnsIssueParams.exuByIndex(AnsIssueParams.exuIdxOf("MUL0")))) {
       dut =>
         dut.io.frm.poke(0.U)
@@ -51,7 +51,7 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
         dut.clock.step(2)
 
         dut.io.uncertainOut(0).ready.poke(true.B)
-        // 第一条 DIV 进入 pipe。
+        // The first DIV enters the pipe.
         dut.io.in.valid.poke(true.B)
         dut.io.in.bits.fuType.poke(FuType.div.U)
         dut.io.in.ready.expect(true.B)
@@ -59,12 +59,12 @@ class AnsExuInputPipeSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
         dut.io.in.valid.poke(false.B)
         dut.io.uncertainOut(0).valid.expect(true.B)
 
-        // pipe 正在排空 DIV 时，第二条 DIV 不能被接收。
+        // Reject a second DIV while the pipe drains the first DIV.
         dut.io.in.valid.poke(true.B)
         dut.io.in.bits.fuType.poke(FuType.div.U)
         dut.io.in.ready.expect(false.B)
 
-        // 固定 MUL 仍可通过正在排空的 pipe。
+        // Fixed MUL can still pass through the draining pipe.
         dut.io.in.bits.fuType.poke(FuType.mul.U)
         dut.io.in.ready.expect(true.B)
         dut.clock.step()

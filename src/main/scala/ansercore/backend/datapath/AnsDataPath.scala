@@ -1,11 +1,8 @@
-/* DataPath：IssueQueue 之后、BypassNetwork 之前的 data0/data1 两级。
- *
- * data0：PRF 读口仲裁、同拍 WB 端口冲突检查、PC/target 查询；
- * data1：锁存控制信息与 PRF/RegCache 读数据，产生 data0/data1 响应与 cancel。
- * 操作数的最终选择（forward/bypass/imm/zero 等）在 AnsBypassNetwork 完成。
- *
- * PRF、RegCache 与中央 WbFuBusyTable 由本模块持有；PC 通过 ROB 生命周期管理的 FTQ 服务读取；issue 包不再
- * 包含这些结构。PRF 采用 AnsRegFile 的地址 bank × 数据 split（默认 4×4）。
+/* DataPath owns data0/data1 between IssueQueue and BypassNetwork. data0 arbitrates PRF reads, checks same-cycle
+ * writeback conflicts and queries PC/targets; data1 registers control and PRF/RegCache data and produces
+ * responses/cancellation. BypassNetwork selects final operands. PRF, RegCache and the central WbFuBusyTable live
+ * here; the FTQ service manages PC storage over ROB lifetimes. PRF uses address banks and data splits, 4x4 by
+ * default.
  */
 package ansercore.backend.datapath
 
@@ -27,7 +24,7 @@ class AnsDataPath(
   val numSrc = params.numSrc
 
   // ------------------------------------------------------------------
-  // PRF（地址 bank × 数据 split，默认 4×4）
+  // PRF address banks and data splits, 4x4 by default.
   // ------------------------------------------------------------------
   val intRf = Module(
     new AnsRegFile(
@@ -70,7 +67,7 @@ class AnsDataPath(
   }
 
   // ------------------------------------------------------------------
-  // PRF 读口仲裁
+  // PRF read-port arbitration.
   // ------------------------------------------------------------------
   val intArb = Module(
     new AnsRFReadArbiter(
@@ -120,7 +117,7 @@ class AnsDataPath(
   val fpRfRdata  = RegNext(VecInit((0 until AnsIssueParams.nFpRd).map(p => fpRf.io.read(p).data)))
 
   // ------------------------------------------------------------------
-  // 同拍写口冲突
+  // Same-cycle writeback-port conflicts.
   // ------------------------------------------------------------------
   val wbCollide = Module(new AnsWBCollideChecker(nExu, AnsIssueParams.nIntWb, AnsIssueParams.nFpWb))
   for (e <- 0 until nExu) {
@@ -131,10 +128,10 @@ class AnsDataPath(
   }
 
   // ------------------------------------------------------------------
-  // RegCache 仅在配置启用时例化；IQ 携带缓存源标记和索引，最终在 BypassNetwork 选数。
+  // Instantiate RegCache only when enabled; IQ supplies source tags/indices and BypassNetwork selects data.
   // ------------------------------------------------------------------
   private val rcReadPorts = nExu * numSrc
-  private val regCache =
+  private val regCache    =
     if (params.enableRegCache) Some(Module(new AnsRegCache(params, rcReadPorts, AnsIssueParams.nIntWb))) else None
   if (params.enableRegCache) {
     val rc = regCache.get
@@ -152,7 +149,7 @@ class AnsDataPath(
       rc.io.write(k).data := io.intWriteBack(k).data
     }
   }
-  private val rcRdata =
+  private val rcRdata     =
     if (params.enableRegCache) regCache.get.io.read.map(_.data) else Seq.fill(rcReadPorts)(0.U(params.xlen.W))
 
   // ------------------------------------------------------------------
@@ -186,7 +183,7 @@ class AnsDataPath(
   val data1Valid = RegInit(VecInit(Seq.fill(nExu)(false.B)))
   val data1Data  = Reg(MixedVec(io.fromIQ.map(_.bits.cloneType)))
 
-  // 只传播前一拍固定 latency0 的 data0 失败；不可按 EXU 身份撤销更早的结果。
+  // Propagate only the previous cycle's fixed latency0 data0 failure; EXU identity must not cancel older results.
   val blocked0Lat   = Wire(Vec(nExu, Bool()))
   val blocked0LatD1 = RegNext(blocked0Lat, 0.U.asTypeOf(blocked0Lat))
 
@@ -206,7 +203,7 @@ class AnsDataPath(
           SrcType.isInteger(data0.bits.srcType(s)) && DataSource.readReg(data0.bits.common.dataSources(s))
         val fpRead              = fpSlot.B &&
           SrcType.isFloating(data0.bits.srcType(s)) && DataSource.readReg(data0.bits.common.dataSources(s))
-        // 0-lat 取消沿每拍选择的依赖链逐拍传播。
+        // Zero-latency cancellation advances along the dependency chain selected each cycle.
         val forwardFromCanceled = DataSource.readForward(data0.bits.common.dataSources(s)) &&
           VecInit((0 until nExu).map { p =>
             data0.bits.common.exuSources(s) === (p + 1).U &&
@@ -231,7 +228,7 @@ class AnsDataPath(
     val data1OutFlush   = AnsIssueUtils.needFlush(data1Data(e).common.robIdx, io.flush) ||
       AnsIssueUtils.needFlush(data1Data(e).common.robIdx, prevFlush)
 
-    // data0 只在失败时发 block；通过时静默（valid=0），条目据此把 timer 推进到 data1。
+    // data0 sends block only on failure; a pass leaves valid low and the entry advances its timer to data1.
     val data0Blocked = data0.valid && !notBlock
     val isFixed0     = exu.fuLatencyMap
       .filter(_._2 == 0)
@@ -248,7 +245,7 @@ class AnsDataPath(
     io.data0CancelToDispatch(e).fpWen  := data0Blocked && data0.bits.common.fpWen
     io.data0CancelToDispatch(e).pdest  := data0.bits.common.pdest
 
-    // 接收即消费本次尝试；失败由响应通知 IQ 重试，不在 data0/data1 保持等待。
+    // Acceptance consumes this attempt; responses request retries instead of holding work in data0/data1.
     data0.ready := true.B
 
     data1Valid(e) := data0.fire && notBlock && !data1EntryFlush
@@ -258,9 +255,9 @@ class AnsDataPath(
     }
 
     val data1LoadCancel = LoadShouldCancel(data1Data(e).common.loadDependency, io.ldCancel)
-    // 固定 FU 的 data1 必须按拍接收；data1 失败只可能来自 load cancel，
-    // 已由 wakeup 的 loadDependency、WakeupQueue 的 data1Fail 和 IQ 的 cancelBypass 覆盖。
-    // 因此这里不再向 IQ 广播 data1Cancel。
+    // Fixed-latency FUs must accept data1 on schedule; only load cancellation can invalidate data1.
+    // Waking loadDependency, WakeupQueue data1Fail and IQ cancelBypass already cover that cancellation.
+    // No additional data1Cancel broadcast to IQ is needed.
     when(data1Valid(e) && !data1OutFlush && !data1LoadCancel && exu.isFixedFu(data1Data(e).common.fuType)) {
       assert(io.toBypassNetwork(e).ready, "fixed data1 must be accepted after data0")
     }
@@ -278,12 +275,12 @@ class AnsDataPath(
 
     io.toIq.data1Resp(e).valid := data1Valid(e)
     io.toIq.data1Resp(e).bits  := data1Resp
-    // load cancel 返回 block，确保 IQ 保留条目；redirect 由 IQ 自身清理。
+    // Load cancellation returns block to retain the IQ entry; IQ handles redirects itself.
     io.toIq.rcDest.foreach { dests =>
       dests(e) := (if (exu.intWbPort >= 0) regCache.get.io.replaceIdx(exu.intWbPort) else 0.U)
     }
 
-    // ---- data1：填 PRF 数据与控制信息；数据源选择交给 BypassNetwork ----
+    // data1 fills PRF data and control; BypassNetwork selects the final operands.
     val exuIn = data1Data(e).full
 
     for (s <- 0 until numSrc) {
@@ -316,7 +313,7 @@ class AnsDataPath(
   }
 
   // ------------------------------------------------------------------
-  // 只读性能计数器
+  // Read-only performance counters.
   // ------------------------------------------------------------------
   for (p <- 0 until AnsIssueParams.nIntRd) {
     val conflict = AnsDataPathParams.intRdGroups

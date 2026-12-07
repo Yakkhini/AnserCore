@@ -1,12 +1,9 @@
-/* AnserCore backend top level，对应设计文档 §4.1 的 Backend 子图。
- *
- * Backend 是后端的组合根：CtrlBlock（Decode -> T1 -> Rename -> Dispatch）、
- * CSR / ROB / IQ / Scheduler / DataPath 在内部连接，LSU 经 mem 接口对接。对外提供
- * 前端指令与重定向、平台中断/time/bootPc、访存协议；ROB 提交和调度反馈属于内部总线，
- * CSR 与流水状态仅通过 debug 镜像供测试观察。
- *
- * CSR 指令与精确 trap 使用真实 AnsCsr；ROB 退休后边界统一产生 redirect。
- * LSU 与维护操作经 mem 接口授权和确认，普通算术 EXU 仍为 bring-up stub。
+/* AnserCore backend composition root (design section 4.1). CtrlBlock contains Decode, the T1 holding stage, Rename
+ * and Dispatch; CSR, ROB, IQ, Scheduler and DataPath connect internally, while the LSU uses the mem interface.
+ * External ports carry frontend instructions and redirects, platform interrupts, time, boot PC and memory
+ * protocols. Commit and scheduling feedback stay internal; debug views expose state for tests. AnsCsr handles real
+ * CSR instructions and precise traps, and ROB retirement boundaries produce redirects. Memory and maintenance
+ * operations use mem permission/completion handshakes; ordinary arithmetic EXUs remain bring-up stubs.
  */
 package ansercore.backend
 
@@ -23,16 +20,16 @@ import ansercore.backend.issue._
 import ansercore.backend.rename._
 import ansercore.backend.rob.{AnsRob, AnsRobCommitIO, AnsRobDebugIO, AnsRobFlushInfo, AnsRobParams}
 
-/** Backend 调试镜像；只用于 bring-up，不参与功能握手。 */
+/** Backend debug view for bring-up; excluded from functional handshakes. */
 class AnsBackendDebugIO(override val params: BundleParams = BundleParams()) extends AnsCtrlBlockDebugIO(params) {
 
   /** Internal CSR trap bus; mirrored for bring-up. */
   val trapInstInfo = Output(Valid(new TrapInstInfo(params)))
 
-  /** Dispatch -> IQ 的调试镜像；真实 IQ 实现后由 IQ 消费 ready。 */
+  /** Dispatch-to-IQ debug view; the actual IQ consumes ready. */
   val iqEnq = Output(Vec(AnsDispatchParams.IQEnqSum, Valid(new ansercore.backend.issue.AnsScheduleRequest(params))))
 
-  /** DataPath 只读性能计数器。 */
+  /** Read-only DataPath performance counters. */
   val datapathPerf = Output(new AnsDataPathPerf(params))
   val csr          = Output(new AnsCsrState)
   val rob          = Output(new AnsRobDebugIO(params, AnsRobParams.from(params)))
@@ -44,7 +41,7 @@ class FtqCommitInfo(val params: BundleParams) extends Bundle {
   val ftqOffset = UInt(params.ftqOffsetWidth.W)
 }
 
-/** Backend 对外端口：前端与正式 LSU 协议边界；测试桩由外部 harness 接入。 */
+/** Backend frontend and LSU protocol ports; external harnesses supply test stubs. */
 class AnsBackendIO(val params: BundleParams = BundleParams()) extends Bundle {
   // Frontend -> backend.
   val in = Vec(params.renameWidth, Flipped(Decoupled(new StaticInst(params))))
@@ -169,10 +166,10 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   maintenance.io.result.ready            := exuBlock.io.controlResult.ready && !csr.io.result.valid
   assert(!(csr.io.result.valid && maintenance.io.result.valid))
 
-  rob.io.writeback             := wbDp.io.toRob
+  rob.io.writeback                := wbDp.io.toRob
   ctrlBlock.io.branchRedirects(0) := wbDp.io.redirect
   wbDp.io.branchAccepted          := ctrlBlock.io.branchAccepted(0)
-  wbDp.io.fromLsuCompletion    := io.mem.completion
+  wbDp.io.fromLsuCompletion       := io.mem.completion
 
   require(params.loadPipelineWidth == AnsIssueParams.loadExus.size)
   wbDp.io.fromLsu        := io.mem.loadResult
@@ -186,7 +183,7 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   )
 
   val issueFlush = ctrlBlock.io.redirectOut
-  // first/second 是依赖年龄位置；当前契约在 second 撤销预测供数。
+  // first/second encode dependency age; the current contract cancels speculative data at second.
   val loadCancel = io.mem.loadCancel
   io.mem.flush := issueFlush
   val loadResults = Module(new AnsLoadResultBridge(params))
@@ -216,7 +213,7 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   }
   require(dpPort == AnsDispatchParams.IQEnqSum, "dispatch port accounting mismatch")
 
-  // ---- 各出队口有效条目数（按全局 exuIdx） ----
+  // Valid entry counts per dequeue port, indexed by global exuIdx.
   ctrlBlock.io.IQValidNumVec := 0.U.asTypeOf(ctrlBlock.io.IQValidNumVec)
   private var iqExuPort = 0
   for {
@@ -229,8 +226,8 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   }
   require(iqExuPort == AnsIssueParams.nExu, "IQ valid-count exu accounting mismatch")
 
-  // ---- IQ 唤醒总线 ----
-  // WakeupQueue 已完成唯一的广播寄存；此处按 EXU owner 组合分发。
+  // IQ wakeup bus.
+  // WakeupQueue owns the single broadcast register stage; distribute combinationally by EXU owner here.
   val wakeupOwner = schedulerPorts.flatMap { case (schedulerIO, sp) =>
     sp.exus.map(_.exuIdx -> schedulerIO)
   }.toMap
@@ -251,7 +248,7 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
     schedulerIO.wakeupIn := wakeupBus
   }
 
-  // ---- 唤醒 / 写回 -> Dispatch ----
+  // Wakeup and writeback to Dispatch.
   val dispatchWakeup = Wire(new AnsIQWakeUpVec(params))
   dispatchWakeup         := 0.U.asTypeOf(dispatchWakeup)
   for ((exuIdx, k) <- AnsIssueParams.intWakeUpExuIdx.zipWithIndex) {
@@ -289,17 +286,17 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
 
   for ((schedulerIO, _) <- schedulerPorts) {
     for (k <- 0 until AnsIssueParams.nIntWb) {
-      schedulerIO.writeBackWakeup(k).valid           := wbDp.io.toIntRf(k).wen
-      schedulerIO.writeBackWakeup(k).bits.intWen     := true.B
-      schedulerIO.writeBackWakeup(k).bits.fpWen      := false.B
-      schedulerIO.writeBackWakeup(k).bits.pdest      := wbDp.io.toIntRf(k).addr
+      schedulerIO.writeBackWakeup(k).valid       := wbDp.io.toIntRf(k).wen
+      schedulerIO.writeBackWakeup(k).bits.intWen := true.B
+      schedulerIO.writeBackWakeup(k).bits.fpWen  := false.B
+      schedulerIO.writeBackWakeup(k).bits.pdest  := wbDp.io.toIntRf(k).addr
     }
     for (k <- 0 until AnsIssueParams.nFpWb) {
       val port = AnsIssueParams.nIntWb + k
-      schedulerIO.writeBackWakeup(port).valid        := wbDp.io.toFpRf(k).wen
-      schedulerIO.writeBackWakeup(port).bits.intWen  := false.B
-      schedulerIO.writeBackWakeup(port).bits.fpWen   := true.B
-      schedulerIO.writeBackWakeup(port).bits.pdest   := wbDp.io.toFpRf(k).addr
+      schedulerIO.writeBackWakeup(port).valid       := wbDp.io.toFpRf(k).wen
+      schedulerIO.writeBackWakeup(port).bits.intWen := false.B
+      schedulerIO.writeBackWakeup(port).bits.fpWen  := true.B
+      schedulerIO.writeBackWakeup(port).bits.pdest  := wbDp.io.toFpRf(k).addr
     }
   }
 
@@ -331,7 +328,10 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   // ---- DataPath -> BypassNetwork -> bypassNetwork2Exu -> EXU ----
   val exuPipe =
     Seq.tabulate(AnsIssueParams.nExu)(e => Module(new AnsExuInputPipe(params, AnsIssueParams.exuByIndex(e))))
-  bypass.io.frm                                                := csr.io.state.fcsr(7, 5)
+  bypass.io.frm                                                := csr.io.state.unprivileged.fcsr(
+    AnsCsrField.Fcsr.FrmHi,
+    AnsCsrField.Fcsr.FrmLo,
+  )
   exuPipe(AnsIssueParams.uncertainOwner.exuIdx).io.uncertainIn <> bypass.io.uncertainToExu
   for (e <- 0 until AnsIssueParams.nExu) {
     bypass.io.fromDataPath(e).valid      := dataPath.io.toBypassNetwork(e).valid
@@ -360,7 +360,7 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   }
   exuBlock.io.uncertainIn                                      <> exuPipe(AnsIssueParams.uncertainOwner.exuIdx).io.uncertainOut
   wbDp.io.fromUncertain                                        <> exuBlock.io.uncertainOut
-  if (params.enableRegCache) bypass.io.rcData.get := dataPath.io.rcData.get
+  if (params.enableRegCache) bypass.io.rcData.get              := dataPath.io.rcData.get
   for (e <- 0 until AnsIssueParams.nExu) {
     bypass.io.fromExu(e).valid := exuBlock.io.out(e).valid
     bypass.io.fromExu(e).bits  := exuBlock.io.out(e).bits.data(0)
@@ -378,7 +378,7 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   pcService.io.read <> dataPath.io.pcRead
   pcService.io.bju  <> dataPath.io.bjuPcRead
 
-  // Dispatch 的 shadow LSQ 分配器拥有索引；访存端只返回提交/取消释放计数。
+  // Dispatch's shadow LSQ allocator owns indices; memory returns only commit/cancel release counts.
   ctrlBlock.io.fromMem := io.mem.release
   io.mem.lsqEnq.req    := ctrlBlock.io.lsqEnq.req
 

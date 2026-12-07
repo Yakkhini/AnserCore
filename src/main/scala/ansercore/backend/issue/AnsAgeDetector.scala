@@ -1,11 +1,7 @@
-/* 年龄矩阵：选择最旧的可发射条目。
- *
- * 与香山 AgeDetector 等价，去掉 XSModule/Parameters 依赖：
- *   - 只保存矩阵上三角，对角恒为真；
- *   - 入队时该行清 0（最新最年轻），该列置 1（比所有已存在条目年轻）；
- *   - 同拍多口入队时端口靠前更老。
- *
- * 雁栖湖只区分 EnqEntry 池和 ComplexEntry 池，两池各用一个矩阵。
+/* Age matrix selecting the oldest eligible entry, following XiangShan AgeDetector without XSModule/Parameters.
+ * Store only the upper triangle; the diagonal is true. Enqueue clears the row and sets the column to make the new
+ * entry youngest. Lower enqueue ports are older on simultaneous allocation. EnqEntry and ComplexEntry pools each
+ * own one matrix.
  */
 package ansercore.backend.issue
 
@@ -21,7 +17,7 @@ class AnsAgeDetector(numEntries: Int, numEnq: Int, numDeq: Int) extends Module {
     val out      = Vec(numDeq, Output(UInt(numEntries.W)))
   })
 
-  // age(i)(j): 条目 i 比条目 j 老
+  // age(i)(j) means entry i is older than entry j.
   val age     = Seq.fill(numEntries)(Seq.fill(numEntries)(RegInit(false.B)))
   val nextAge = Seq.fill(numEntries)(Seq.fill(numEntries)(Wire(Bool())))
 

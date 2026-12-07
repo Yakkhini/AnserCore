@@ -1,15 +1,7 @@
-/* Self-contained scalar RVB23 decoder for AnserCore.
- *
- * 这是一个“精简自包含”的标量 RVB23 译码器。它参考香山
- * (XiangShan) backend/decode 的列式译码表组织方式，但只保留标量 RVB23 所需的扩展，去掉了
- * 向量、多微操作拆分(DecodeUnitComp)、虚拟化与调试译码。
- *
- * 设计原则：
- *   1. 只依赖 chisel3 与 ansercore.backend.Bundles（不引入 rocket-chip 等外部依赖）。
- *   2. 译码表使用“列式 List[BitPat]”风格：每条 AnsDecode 生成一行，所有行拼成 decodeTable。
- *   3. 整数/浮点之间的转换(原香山 i2v/i2f/f2v/fcvt)统一收敛到 Bundles 已有的标量 FuType。
- *
- * 该实现直接属于 backend.decode 包，作为 Decode 的唯一标量译码基线。
+/* Self-contained scalar RVB23 decoder. Follows XiangShan's column-based decode tables while excluding vector,
+ * multi-uop decode splitting, virtualization and debug decoding. Uses Chisel and local backend bundles without
+ * Rocket dependencies. Each AnsDecode contributes a List[BitPat] row to decodeTable; integer/FP conversions map to
+ * existing scalar FuTypes. This is the backend.decode scalar decoding baseline.
  */
 package ansercore.backend.decode
 
@@ -30,11 +22,8 @@ import ansercore.backend.Bundles.{
 }
 import ansercore.backend.exu.csr.AnsCsrDecodeState
 
-/* 位模式构造小工具。
- *
- * 香山通过 rocket-chip 的隐式 `uintToBitPat` / `Boolean.B` 生成列值；这里用最朴素的方式实现同样的
- * 效果，从而不依赖 rocket-chip。生成的 BitPat 都是“无通配”的定值模式（mask 全 1），因此可以
- * 直接用 `.value` 取出常量、用 `.mask.bitLength` 取出位宽。
+/* Bit-pattern helpers replacing Rocket's implicit conversions. Patterns contain no wildcards (all-one mask), so
+ * value yields the constant and mask.bitLength gives the width.
  */
 object AnsBits {
   def constPat(value: Int, width: Int): BitPat = {
@@ -48,10 +37,9 @@ object AnsBits {
   def boolPat(value: Boolean): BitPat = if (value) BitPat("b1") else BitPat("b0")
 }
 
-/* 统一异常位图（DecodedInst/DynInst.exceptionBits）中的位号。
- *
- * 前端只在 `StaticInst.exceptionBits` 中携带自己的取指异常，译码器按 `fetchBits` 映射到这里的
- * 位置，从而让下游直接按位号区分 cause。
+/* Unified exception bitmap positions for DecodedInst/DynInst. Frontend fetch exceptions arrive in
+ * StaticInst.exceptionBits and are mapped through fetchBits so downstream consumers identify causes by bit
+ * position.
  */
 object AnsDecodeExceptionBits {
   val illegalInstruction = ExceptionBits.illegalInstruction
@@ -59,7 +47,7 @@ object AnsDecodeExceptionBits {
   val fetchAccessFault   = ExceptionBits.fetchAccessFault
   val fetchPageFault     = ExceptionBits.fetchPageFault
 
-  /** 前端取指异常位 -> 统一异常位图位. */
+  /** Map frontend fetch-exception bits into the unified exception bitmap. */
   val fetchBits = Seq(
     FetchExceptionBits.misaligned  -> fetchMisaligned,
     FetchExceptionBits.accessFault -> fetchAccessFault,
@@ -67,33 +55,30 @@ object AnsDecodeExceptionBits {
   )
 }
 
-/* Zfa 的 D 精度 op 与 Zicbop prefetch 已并入 Bundles 的 FALUOpType / LSUOpType。 */
+/* Zfa double-precision operations and Zicbop prefetch use Bundles FALUOpType/LSUOpType. */
 
-/* 译码列式表的公共常量与默认行。 */
+/* Shared decode-column constants and default row. */
 trait AnsDecodeConstants {
-  // 只用于“模式”里表示通配/常量；列值仍需用 AnsBits.constPat / boolPat 生成定值。
+  // Wildcards/constants here describe instruction patterns; use AnsBits.constPat/boolPat for fixed column values.
   def X = BitPat("b?")
   def N = BitPat("b0")
   def Y = BitPat("b1")
   def T = true
   def F = false
 
-  /* 未命中任何模式时的默认行。
-   *
-   * 与香山用 selImm = INVALID_INSTR 表示非法不同，这里直接把默认行的 isIllegal 置为 true：
-   * 查表未命中即非法指令，等价且更简单。列值由 AnsDecodeColumns 统一派生。
+  /* Default row for unmatched instructions. Set isIllegal directly instead of XiangShan's INVALID_INSTR selImm
+   * convention. AnsDecodeColumns derives all column values.
    */
   def decodeDefault: List[BitPat] = AnsDecodeColumns.defaults.toList
 }
 
-/* 一条标量译码表项。`generate()` 产出一行列值，顺序必须与 decodeDefault 完全一致。 */
+/* One scalar decode entry; generate() must produce columns in exactly the same order as decodeDefault. */
 abstract class AnsDecodeBase {
   def generate(): List[BitPat]
 }
 
-/* 标量译码行：三个源类型槽 + FU/微操作 + 各类控制位 + 立即数类型。
- *
- * 列值由 AnsDecodeColumns 统一派生，增删列时不再需要手工同步 generate/default/widths。
+/* Scalar decode row: three source kinds, FU/opcode, control bits and immediate kind. AnsDecodeColumns derives
+ * values so generate/default/widths stay synchronized when columns change.
  */
 final case class AnsDecode(
   sources:           Seq[Int] = Seq(SrcType.none, SrcType.none, SrcType.none),
@@ -146,7 +131,7 @@ object AnsDecode {
   )
 }
 
-/* 一列译码结果。`encode` 在 elaboration 阶段把行数据变成该列的 BitPat。 */
+/* One decode column; encode converts row data into a BitPat at elaboration. */
 sealed trait AnsColumn {
   def name:                   String
   def width:                  Int
@@ -185,7 +170,7 @@ object AnsColumn {
   }
 }
 
-/* 译码表的列契约：generate/default/columnWidths/字段抽取都由这一份定义派生。 */
+/* Single decode-column contract for generate, default, columnWidths and field extraction. */
 object AnsDecodeColumns {
   import AnsColumn._
 
@@ -214,7 +199,7 @@ object AnsDecodeColumns {
   require(widths.forall(_ > 0), "decode column width must be positive")
 }
 
-/* 常见源类型组合，供各扩展译码表复用。 */
+/* Common source-kind combinations shared by extension decode tables. */
 trait AnsDecodeSources {
   val noSources        = Seq(SrcType.none, SrcType.none, SrcType.none)
   val integerUnary     = Seq(SrcType.integer, SrcType.none, SrcType.none)
@@ -224,7 +209,7 @@ trait AnsDecodeSources {
   val floatingBinary   = Seq(SrcType.floating, SrcType.floating, SrcType.none)
   val floatingTernary  = Seq(SrcType.floating, SrcType.floating, SrcType.floating)
 
-  /* 便捷构造：一行 (模式 -> 译码结果)。 */
+  /* Convenience constructor for one instruction-pattern-to-decoded-row entry. */
   def entry(
     pattern:           BitPat,
     sources:           Seq[Int],
@@ -254,10 +239,7 @@ trait AnsDecodeSources {
   )
 }
 
-/* RVB23 标量指令的 32 位编码（压缩指令由 AnsRvcExpander 展开后再进入此表）。
- *
- * 这些模式与现有 decode/bundles.scala 中的 RiscvInstructions 保持一致，便于新旧实现对照。
- */
+/* 32-bit scalar RVB23 instruction patterns; AnsRvcExpander expands compressed instructions before lookup. */
 object AnsRiscv {
   def wildcards(count: Int): String                                                 = "?" * count
   def pattern(bits:    String): BitPat                                              = BitPat("b" + bits)
@@ -288,7 +270,7 @@ object AnsRiscv {
   def atomicType(funct5: String, funct3: String, rs2: String = "?????"): BitPat     =
     pattern(s"$funct5??$rs2${wildcards(5)}$funct3${wildcards(5)}0101111")
 
-  // RV64I 与标量控制流。
+  // RV64I and scalar control flow.
   val LB    = loadType("000")
   val LH    = loadType("001")
   val LW    = loadType("010")
@@ -341,7 +323,7 @@ object AnsRiscv {
   val SRLW  = rTypeW("0000000", "101")
   val SRAW  = rTypeW("0100000", "101")
 
-  // M 扩展。
+  // M extension.
   val MUL    = rType("0000001", "000")
   val MULH   = rType("0000001", "001")
   val MULHSU = rType("0000001", "010")
@@ -356,7 +338,7 @@ object AnsRiscv {
   val REMW   = rTypeW("0000001", "110")
   val REMUW  = rTypeW("0000001", "111")
 
-  // A 扩展（省略需要额外多字执行约定的比较并交换指令）。
+  // A extension, excluding compare-and-swap instructions that require an additional multiword execution contract.
   val LR_W      = atomicType("00010", "010", "00000")
   val SC_W      = atomicType("00011", "010")
   val AMOSWAP_W = atomicType("00001", "010")
@@ -380,7 +362,7 @@ object AnsRiscv {
   val AMOMINU_D = atomicType("11000", "011")
   val AMOMAXU_D = atomicType("11100", "011")
 
-  // Zba / Zbb / Zbs / Zicond（RVB23 的 B 集合 + Zicond）。
+  // Zba/Zbb/Zbs/Zicond: the RVB23 B subset plus Zicond.
   val ADD_UW    = rType("0000100", "000", "0111011")
   val SH1ADD    = rType("0010000", "010")
   val SH1ADD_UW = rType("0010000", "010", "0111011")
@@ -513,7 +495,7 @@ object AnsRiscv {
   val FROUNDNX_D  = pattern("010000100101?????????????1010011")
   val FCVTMOD_W_D = pattern("110000101000?????001?????1010011")
 
-  // 特权、排序与缓存管理。
+  // Privilege, ordering and cache management.
   val CSRRW      = iType("001", "1110011")
   val CSRRS      = iType("010", "1110011")
   val CSRRC      = iType("011", "1110011")
@@ -548,13 +530,13 @@ object AnsRiscv {
   val MOP_RR     = pattern("1?00??1??????????100?????1110011")
 }
 
-/* 整数、乘除、控制流、原子与访存。 */
+/* Integer, multiply/divide, control-flow, atomic and memory operations. */
 object AnsIntDecode extends AnsDecodeConstants with AnsDecodeSources {
   import AnsRiscv._
   import FuType.{alu, brh, div, jmp, ldu, mou, mul, stu}
 
   val decodeArray: Array[(BitPat, AnsDecodeBase)] = Array(
-    // RV64I 访存。
+    // RV64I memory operations.
     entry(LB, integerImmediate, ldu, LSUOpType.lb, ImmType.i, intWen                                         = true),
     entry(LH, integerImmediate, ldu, LSUOpType.lh, ImmType.i, intWen                                         = true),
     entry(LW, integerImmediate, ldu, LSUOpType.lw, ImmType.i, intWen                                         = true),
@@ -568,7 +550,7 @@ object AnsIntDecode extends AnsDecodeConstants with AnsDecodeSources {
     entry(SD, integerBinary, stu, LSUOpType.sd, ImmType.s),
     entry(LUI, Seq(SrcType.none, SrcType.immediate, SrcType.none), alu, ALUOpType.lui, ImmType.u, intWen     = true),
     entry(AUIPC, Seq(SrcType.none, SrcType.immediate, SrcType.none), alu, ALUOpType.auipc, ImmType.u, intWen = true),
-    // RV64I 运算。
+    // RV64I arithmetic operations.
     entry(ADDI, integerImmediate, alu, ALUOpType.add, ImmType.i, intWen                                      = true, canRobCompress = true),
     entry(SLTI, integerImmediate, alu, ALUOpType.slt, ImmType.i, intWen                                      = true, canRobCompress = true),
     entry(SLTIU, integerImmediate, alu, ALUOpType.sltu, ImmType.i, intWen                                    = true, canRobCompress = true),
@@ -597,7 +579,7 @@ object AnsIntDecode extends AnsDecodeConstants with AnsDecodeSources {
     entry(SLLW, integerBinary, alu, ALUOpType.sllw, intWen                                                   = true, canRobCompress = true),
     entry(SRLW, integerBinary, alu, ALUOpType.srlw, intWen                                                   = true, canRobCompress = true),
     entry(SRAW, integerBinary, alu, ALUOpType.sraw, intWen                                                   = true, canRobCompress = true),
-    // M 扩展。
+    // M extension.
     entry(MUL, integerBinary, mul, MULOpType.mul, intWen                                                     = true, canRobCompress = true),
     entry(MULH, integerBinary, mul, MULOpType.mulh, intWen                                                   = true, canRobCompress = true),
     entry(MULHSU, integerBinary, mul, MULOpType.mulhsu, intWen                                               = true, canRobCompress = true),
@@ -611,7 +593,7 @@ object AnsIntDecode extends AnsDecodeConstants with AnsDecodeSources {
     entry(DIVUW, integerBinary, div, DIVOpType.divuw, intWen                                                 = true, canRobCompress = true),
     entry(REMW, integerBinary, div, DIVOpType.remw, intWen                                                   = true, canRobCompress = true),
     entry(REMUW, integerBinary, div, DIVOpType.remuw, intWen                                                 = true, canRobCompress = true),
-    // 跳转与条件分支。
+    // Jumps and conditional branches.
     entry(JAL, Seq(SrcType.none, SrcType.immediate, SrcType.none), jmp, JumpOpType.jal, ImmType.j, intWen    = true),
     entry(JALR, integerImmediate, jmp, JumpOpType.jalr, ImmType.i, intWen                                    = true),
     entry(BEQ, integerBinary, brh, BRUOpType.beq, ImmType.b),
@@ -620,7 +602,7 @@ object AnsIntDecode extends AnsDecodeConstants with AnsDecodeSources {
     entry(BGE, integerBinary, brh, BRUOpType.bge, ImmType.b),
     entry(BLTU, integerBinary, brh, BRUOpType.bltu, ImmType.b),
     entry(BGEU, integerBinary, brh, BRUOpType.bgeu, ImmType.b),
-    // A 扩展。
+    // A extension.
     entry(LR_W, integerUnary, mou, LSUOpType.lrW, intWen                                                     = true, waitForward    = true, blockBackward = true),
     entry(SC_W, integerBinary, mou, LSUOpType.scW, intWen                                                    = true, waitForward    = true, blockBackward = true),
     entry(AMOSWAP_W, integerBinary, mou, LSUOpType.amoswapW, intWen                                          = true, waitForward    = true, blockBackward = true),
@@ -646,7 +628,7 @@ object AnsIntDecode extends AnsDecodeConstants with AnsDecodeSources {
   )
 }
 
-/* RVB23 必选的 B 子集（Zba/Zbb/Zbs）与 Zicond。 */
+/* Mandatory RVB23 B subsets (Zba/Zbb/Zbs) and Zicond. */
 object AnsBitmanipDecode extends AnsDecodeConstants with AnsDecodeSources {
   import AnsRiscv._
   import FuType.bku
@@ -704,11 +686,9 @@ object AnsBitmanipDecode extends AnsDecodeConstants with AnsDecodeSources {
   )
 }
 
-/* F/D scalar decode. Optional Zfhmin encodings remain in AnsRiscv as reference
- * constants but are deliberately not inserted into decodeArray.
- *
- * 关键点：香山把标量的 int↔fp、fp 立即数等放在向量管道里（FuType.i2v/i2f/f2v），这里一律映射回
- * Bundles 已有的标量 FuType：fcvt（转换/搬运）、falu / fmac / fdiv（算术）。
+/* Scalar F/D decode. Optional Zfhmin encodings remain reference constants in AnsRiscv but are excluded from
+ * decodeArray. Operations placed in XiangShan's vector pipelines, such as int/FP conversions and FP immediates,
+ * map here to scalar fcvt, falu, fmac and fdiv.
  */
 object AnsFpDecode extends AnsDecodeConstants with AnsDecodeSources {
   import AnsRiscv._
@@ -757,7 +737,7 @@ object AnsFpDecode extends AnsDecodeConstants with AnsDecodeSources {
     entry(pattern, floatingUnary, fcvt, op, intWen = true, canRobCompress = true, needsRoundingMode = true)
   def toFp(pattern: BitPat, op: UInt): (BitPat, AnsDecodeBase)                       =
     entry(pattern, integerUnary, fcvt, op, fpWen = true, canRobCompress = true, needsRoundingMode = true)
-  // 位搬运：int→fp 或 fp→int，不涉及算术，改用 fcvt。
+  // Bit moves between integer and FP registers use fcvt without arithmetic.
   def move(pattern: BitPat, op: UInt, fromInteger: Boolean): (BitPat, AnsDecodeBase) =
     entry(
       pattern,
@@ -775,7 +755,7 @@ object AnsFpDecode extends AnsDecodeConstants with AnsDecodeSources {
     entry(FLD, fpLoadSource, ldu, LSUOpType.fld, ImmType.i, fpWen = true),
     entry(FSW, fpStoreSource, stu, LSUOpType.fsw, ImmType.s),
     entry(FSD, fpStoreSource, stu, LSUOpType.fsd, ImmType.s),
-    // S 精度算术/比较。
+    // Single-precision arithmetic and comparisons.
     fpBin(FADD_S, FALUOpType.faddS, needsRm                       = true),
     fpBin(FSUB_S, FALUOpType.fsubS, needsRm                       = true),
     fpBin(FMUL_S, FMACOpType.fmulS, fu                            = fmac, needsRm = true),
@@ -790,7 +770,7 @@ object AnsFpDecode extends AnsDecodeConstants with AnsDecodeSources {
     fpBin(FLE_S, FALUOpType.fleS, intWen                          = true),
     fpBin(FLT_S, FALUOpType.fltS, intWen                          = true),
     fpUn(FCLASS_S, FALUOpType.fclassS, intWen                     = true),
-    // D 精度算术/比较。
+    // Double-precision arithmetic and comparisons.
     fpBin(FADD_D, FALUOpType.faddD, needsRm                       = true),
     fpBin(FSUB_D, FALUOpType.fsubD, needsRm                       = true),
     fpBin(FMUL_D, FMACOpType.fmulD, fu                            = fmac, needsRm = true),
@@ -814,12 +794,12 @@ object AnsFpDecode extends AnsDecodeConstants with AnsDecodeSources {
     fpFmaEntry(FMSUB_D, FMACOpType.fmsubD),
     fpFmaEntry(FNMSUB_D, FMACOpType.fnmsubD),
     fpFmaEntry(FNMADD_D, FMACOpType.fnmaddD),
-    // 寄存器搬运：int↔fp。
+    // Register moves between integer and FP registers.
     move(FMV_X_W, FCVTOpType.fmvXW, fromInteger                   = false),
     move(FMV_W_X, FCVTOpType.fmvWX, fromInteger                   = true),
     move(FMV_X_D, FCVTOpType.fmvXD, fromInteger                   = false),
     move(FMV_D_X, FCVTOpType.fmvDX, fromInteger                   = true),
-    // int↔fp 转换。
+    // Integer/FP conversions.
     toInt(FCVT_W_S, FCVTOpType.fcvtWS),
     toInt(FCVT_WU_S, FCVTOpType.fcvtWuS),
     toInt(FCVT_L_S, FCVTOpType.fcvtLS),
@@ -836,7 +816,7 @@ object AnsFpDecode extends AnsDecodeConstants with AnsDecodeSources {
     toFp(FCVT_D_WU, FCVTOpType.fcvtDWu),
     toFp(FCVT_D_L, FCVTOpType.fcvtDL),
     toFp(FCVT_D_LU, FCVTOpType.fcvtDLu),
-    // fp→fp 转换（S/D）。
+    // FP format conversions between S and D.
     fpUn(FCVT_S_D, FCVTOpType.fcvtSD, fu                          = fcvt, needsRm = true),
     fpUn(FCVT_D_S, FCVTOpType.fcvtDS, fu                          = fcvt, needsRm = true),
   )
@@ -898,13 +878,13 @@ object AnsZfaDecode extends AnsDecodeConstants with AnsDecodeSources {
   )
 }
 
-/* 系统、排序、缓存管理、Svinval/Zawrs/Zicbop/Zimop。 */
+/* System, ordering, cache-management, Svinval, Zawrs, Zicbop and Zimop operations. */
 object AnsSystemDecode extends AnsDecodeConstants with AnsDecodeSources {
   import AnsRiscv._
   import FuType.{alu, csr, fence, stu}
 
   val decodeArray: Array[(BitPat, AnsDecodeBase)] = Array(
-    // Zicsr：Z immediate 保存 CSR 地址；原始 instr 随请求传至 CSR，保留 rs1/zimm 和 rd。
+    // Zicsr: the Z immediate stores the CSR address; raw instr preserves rs1/zimm and rd for CSR execution.
     entry(
       CSRRW,
       Seq(SrcType.integer, SrcType.immediate, SrcType.none),
@@ -972,7 +952,7 @@ object AnsSystemDecode extends AnsDecodeConstants with AnsDecodeSources {
     entry(WFI, noSources, csr, CSROpType.wfi, waitForward                            = true, blockBackward   = true),
     entry(WRS_NTO, noSources, csr, CSROpType.wrsNto, blockBackward                   = true),
     entry(WRS_STO, noSources, csr, CSROpType.wrsSto, blockBackward                   = true),
-    // 排序与缓存管理。
+    // Ordering and cache management.
     entry(PAUSE, noSources, fence, FenceOpType.pause, blockBackward                  = true, commitSelfFlush = true),
     // PAUSE has the FENCE opcode shape; keep it before the generic FENCE row.
     entry(FENCE, noSources, fence, FenceOpType.fence, blockBackward                  = true, commitSelfFlush = true),
@@ -998,10 +978,8 @@ object AnsSystemDecode extends AnsDecodeConstants with AnsDecodeSources {
   )
 }
 
-/* 标量译码表注册表与一致性检查。
- *
- * 顺序即优先级：Zicbop 的 ORI 外形、Zihintntl 的 ADD 别名都要求 System 先于 Int。
- * 新增一套标量扩展时，只需在这里注册它的 decodeArray。
+/* Scalar decode table registry and consistency checks. Order defines priority: System must precede Int for Zicbop
+ * ORI-shaped encodings and Zihintntl ADD aliases. Register new scalar extensions through their decodeArray here.
  */
 object AnsDecodeTables {
   val scalar: Seq[Array[(BitPat, AnsDecodeBase)]] = Seq(
@@ -1037,10 +1015,9 @@ object AnsDecodeTables {
     }
 }
 
-/* 压缩指令展开器：16 位 RV64C 指令 -> 等价的 32 位指令。
- *
- * 真实流水线里展开属于前端（需要据此推进 PC），这里放在同一文件中以便自包含演示：AnsDecodeUnit
- * 内部先展开再查表。RVB23U64 必选的 Zcb/Zcmop 也在这里展开；C.JAL 是 RV32 专用，因此不实现。
+/* Expand 16-bit RV64C instructions into equivalent 32-bit instructions. Expansion normally belongs in the frontend
+ * for PC advancement; this self-contained decoder expands within AnsDecodeUnit before lookup. Also handles
+ * mandatory RVB23U64 Zcb/Zcmop; RV32-only C.JAL is excluded.
  */
 class AnsRvcExpander extends Module {
   val io = IO(new Bundle {
@@ -1078,9 +1055,9 @@ class AnsRvcExpander extends Module {
   def jType(rdv: UInt, imm: UInt): UInt                                                      =
     Cat(imm(20), imm(10, 1), imm(11), imm(19, 12), rdv(4, 0), "b1101111".U(7.W))
 
-  def se6to12(x: UInt): UInt = Cat(Fill(6, x(5)), x) // 6 位符号扩展成 12 位
+  def se6to12(x: UInt): UInt = Cat(Fill(6, x(5)), x) // Sign-extend six bits to twelve bits.
 
-  val imm6I  = Cat(Fill(6, c(12)), c(12, 7)) // C.ADDI/C.LI 等的 6 位有符号立即数
+  val imm6I  = Cat(Fill(6, c(12)), c(12, 7)) // Six-bit signed immediate for C.ADDI, C.LI and related instructions.
   val shamt6 = c(12, 7)
 
   def matches16(value: Int, mask: Int): Bool = (c & mask.U(16.W)) === value.U(16.W)
@@ -1220,8 +1197,8 @@ class AnsRvcExpander extends Module {
     )
   }
 
-  // 保留/Zcb 编码：Q0 funct3=100；Q1 中 C.ADDIW rd=0 / C.LUI rd=0；Q2 中 C.LWSP/LDSP rd=0、C.JR rs1=0。
-  // Q0 funct3=000 为 C.ADDI4SPN，nzuimm 全 0 是保留编码。
+  // Reserved/Zcb encodings: Q0 funct3=100; Q1 C.ADDIW/C.LUI rd=0; Q2 C.LWSP/C.LDSP rd=0 and C.JR rs1=0.
+  // Q0 funct3=000 is C.ADDI4SPN; an all-zero nzuimm is reserved.
   val q0ImmZero       = (c(12, 11) === 0.U) && (c(10, 7) === 0.U) && (c(6) === 0.U) && (c(5) === 0.U)
   val addi16spImmZero = (rd === 2.U) && (c(12) === 0.U) && (c(6, 2) === 0.U)
   val illegalQ1       = isQ1 && (
@@ -1243,9 +1220,9 @@ class AnsRvcExpander extends Module {
   io.illegal := !(isQ0 || isQ1 || isQ2) || correctedIllegalQ0 || illegalQ1 || illegalQ2
 }
 
-/* 译码单元 IO。 */
+/* Decode unit IO. */
 class AnsDecodeUnitEnqIO(val params: BundleParams = BundleParams()) extends Bundle {
-  // 前端给出的是可能尚未展开的取指指令：低 16 位在压缩时即有效指令。
+  // Frontend instructions may still be compressed; the low 16 bits then contain the instruction.
   val ctrlFlow = Input(new StaticInst(params))
   // CSR supplies stable state predicates; address/privilege checks stay in CSR execution.
   val fromCsr  = Input(new AnsCsrDecodeState)
@@ -1260,9 +1237,8 @@ class AnsDecodeUnitIO(val params: BundleParams = BundleParams()) extends Bundle 
   val deq = new AnsDecodeUnitDeqIO(params)
 }
 
-/* 精简标量 RVB23 译码单元。
- *
- * 结构与香山 DecodeUnit 对应：拼表 -> 查表 -> 派生控制位；但去掉了向量、多微操作、虚拟化与调试。
+/* Scalar RVB23 decode unit: table assembly, lookup and derived controls, following XiangShan DecodeUnit without
+ * vector, multi-uop, virtualization or debug support.
  */
 class AnsDecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   require(params.xlen == 64, "RVB23 is defined only for RV64")
@@ -1275,7 +1251,7 @@ class AnsDecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   val ctrlFlow     = io.enq.ctrlFlow
   val isCompressed = ctrlFlow.instr(1, 0) =/= "b11".U
 
-  // 压缩指令先展开；非压缩指令直接使用原始 32 位。
+  // Expand compressed instructions; use the raw 32-bit word otherwise.
   val rvc = Module(new AnsRvcExpander)
   rvc.io.in := ctrlFlow.instr(15, 0)
   val instruction = Mux(isCompressed, rvc.io.out, ctrlFlow.instr)
@@ -1289,7 +1265,7 @@ class AnsDecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   require(default.length == columnWidths.length, "decode default column count mismatch")
   require(table.forall(_._2.length == default.length), "decode table column count mismatch")
 
-  /* 列式查表：逐列做优先级 mux（rocket DecodeLogic 的等价语义，避免引入 rocket-chip 依赖）。 */
+  /* Column-wise priority mux lookup, equivalent to Rocket DecodeLogic without a Rocket dependency. */
   def decodeColumns(addr: UInt): List[UInt] = {
     val matches = table.map { case (pat, _) => pat === addr }
     columnWidths.zipWithIndex.map { case (width, col) =>
@@ -1317,14 +1293,14 @@ class AnsDecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   val needsRoundingMode = colBit("needsRoundingMode")
   val immType           = col("immType")
 
-  // 立即数只打包编码位段；符号/零扩展由执行端用 `ImmPacking.extend` 完成。
-  // CSR zimm 保留在 logicalSrc(0)/原始 instr 中，不增加重复的流水字段。
+  // Pack only encoded immediate bits; execution uses ImmPacking.extend for sign/zero extension.
+  // CSR zimm remains in logicalSrc(0) and raw instr; do not add duplicate pipeline fields.
   val imm = ImmPacking.pack(instruction, immType)
 
   val decoded = Wire(new DecodedInst(params))
   decoded := 0.U.asTypeOf(new DecodedInst(params))
 
-  // 身份信息即使非法也要透传。
+  // Preserve identity metadata even for illegal instructions.
   decoded.instr                := ctrlFlow.instr
   decoded.fetchFaultSecondHalf := ctrlFlow.fetchFaultSecondHalf
   decoded.lastIsRvc            := isCompressed
@@ -1347,7 +1323,7 @@ class AnsDecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   decoded.immType         := immType
   decoded.imm             := imm
 
-  // commitType 由 fuType 派生（不占表列）。
+  // Derive commitType from fuType without a table column.
   decoded.commitType := MuxCase(
     CommitType.normal.U,
     Seq(
@@ -1360,7 +1336,7 @@ class AnsDecodeUnit(val params: BundleParams = BundleParams()) extends Module {
     ),
   )
 
-  // 逻辑寄存器号来自展开后的 32 位指令。
+  // Logical register indices come from the expanded 32-bit instruction.
   decoded.logicalSrc(0) := instruction(19, 15)
   decoded.logicalSrc(1) := instruction(24, 20)
   decoded.logicalSrc(2) := instruction(31, 27)
@@ -1393,7 +1369,7 @@ class AnsDecodeUnit(val params: BundleParams = BundleParams()) extends Module {
         io.enq.fromCsr.cboCleanFlushIllegal) ||
       ((AnsRiscv.CBO_INVAL === instruction) && io.enq.fromCsr.cboInvalIllegal)
 
-  // 非法来源：表格未命中、压缩展开失败，或 CSR/特权状态不允许执行。
+  // Illegal conditions: no table match, failed compressed expansion or disallowed CSR/privilege state.
   val illegal        = rowIllegal || (isCompressed && rvc.io.illegal) || csrStateIllegal
   val illegalMask    = (BigInt(1) << AnsDecodeExceptionBits.illegalInstruction).U(params.exceptionBits.W)
   val fetchException = VecInit((0 until params.exceptionBits).map { unifiedBit =>

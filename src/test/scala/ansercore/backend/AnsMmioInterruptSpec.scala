@@ -305,8 +305,8 @@ class AnsMmioInterruptSpec extends AnyFlatSpec with ChiselScalatestTester with M
           d.io.retiredMemory.expect(0.U); d.io.loadWrites.expect(0.U)
           run.until(run.traps == 1)
           run.until(!d.io.debug.rob.recovering.peek().litToBoolean && d.io.debug.rob.occupancy.peek().litValue == 0)
-          d.io.debug.csr.mepc.expect(faultPc.U)
-          d.io.debug.csr.mcause.expect((if (store) 7 else 5).U)
+          d.io.debug.csr.machine.mepc.expect(faultPc.U)
+          d.io.debug.csr.machine.mcause.expect((if (store) 7 else 5).U)
           run.commits shouldBe beforeCommits
           run.redirects.drop(beforeRedirects) shouldBe Vector((BigInt(handler), false))
 
@@ -358,7 +358,7 @@ class AnsMmioInterruptSpec extends AnyFlatSpec with ChiselScalatestTester with M
               run.until(run.traps == 1); d.io.mtip.poke(false.B)
               run.until(!d.io.debug.rob.recovering.peek().litToBoolean && d.io.debug.rob.occupancy.peek().litValue == 0)
               run.expectNoMemory(); run.commits shouldBe beforeCommits + 1
-              d.io.debug.csr.mepc.expect(nextPc.U)
+              d.io.debug.csr.machine.mepc.expect(nextPc.U)
               run.redirects.drop(beforeRedirects) shouldBe Vector((BigInt(handler), true))
               // Clear software pending too, then prove the target can execute after returning.
               run.execute(addi(1, 0), handler); run.execute(csrw(0x344), handler + 4)
@@ -393,7 +393,7 @@ class AnsMmioInterruptSpec extends AnyFlatSpec with ChiselScalatestTester with M
         run.until(run.traps == 1)
         d.io.mtip.poke(false.B)
         run.until(!d.io.debug.rob.recovering.peek().litToBoolean && d.io.debug.rob.occupancy.peek().litValue == 0)
-        run.expectNoMemory(); d.io.debug.csr.mepc.expect(target.U)
+        run.expectNoMemory(); d.io.debug.csr.machine.mepc.expect(target.U)
         run.trapPcs shouldBe Vector(BigInt(target))
         run.redirects.last shouldBe ((BigInt(handler), true))
         // Positive control: after the handler returns with IRQ cleared, the same target really executes.
@@ -426,7 +426,7 @@ class AnsMmioInterruptSpec extends AnyFlatSpec with ChiselScalatestTester with M
           d.io.trap.bits.pc.expect((target + 4).U)
           run.expectOneMemory(store) // Retirement must already precede trap.valid.
           run.until(run.traps == 1); d.io.mtip.poke(false.B)
-          d.io.debug.csr.mepc.expect((target + 4).U)
+          d.io.debug.csr.machine.mepc.expect((target + 4).U)
           run.until(!d.io.debug.rob.recovering.peek().litToBoolean && d.io.debug.rob.occupancy.peek().litValue == 0)
           run.step(20); run.expectOneMemory(store)
           run.traps shouldBe 1; run.trapPcs shouldBe Vector(BigInt(target + 4))

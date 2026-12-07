@@ -1,8 +1,6 @@
-/* BusyTable：物理寄存器就绪状态跟踪（设计文档 §5.1）。
- *
- * 分配置忙，实际 WB 清依赖，IQ 唤醒保存下一拍年龄的依赖。
- * data0Cancel 只过滤同拍 0-lat 唤醒；load cancel 撤回已有 ready。
- * 复位全 ready；整数零寄存器恒 ready 且无依赖。
+/* Physical-register readiness tracking (design section 5.1). Allocation marks busy; actual WB clears dependencies;
+ * IQ wakeup stores dependencies aged for the next cycle. data0Cancel filters same-cycle zero-latency wakeups; load
+ * cancellation revokes readiness. Reset marks all registers ready; integer zero stays ready without dependencies.
  */
 package ansercore.backend.dispatch
 

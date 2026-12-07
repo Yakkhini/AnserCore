@@ -1,10 +1,7 @@
-/* 通用唤醒管线、IQ / load 包装与多延迟推测唤醒队列。
- *
- * 指令从 IQ 出队时按固定延迟进入对应深度的移位管线，延迟到达后广播给
- * 其它 IQ。遇到 redirect / load cancel / data0-data1 block 时删除对应唤醒。
- *
- * 各 latency 管线合流后仅有一个输出寄存级；Backend 组合广播。
- * latency0 与生产者 data0 同拍，由接收方过滤 data0Cancel。
+/* Generic wakeup pipelines, IQ/load wrappers and multi-latency speculative queues. Issued instructions enter shift
+ * pipelines of their fixed latency and broadcast on arrival. Redirect, load cancellation and data0/data1 block
+ * remove wakeups. Merged latency paths share one output register; Backend broadcasts combinationally. latency0
+ * aligns with producer data0, where receivers filter data0Cancel.
  */
 package ansercore.backend.issue
 
@@ -169,7 +166,7 @@ class AnsMultiWakeupQueue(
   val merged   = Mux1H(pipeValid, pipeBits)
   val outValid = RegInit(false.B)
   val outBits  = Reg(new AnsIqWakeUp(params))
-  // latency0 的依赖已在 Entry 发射时为 data0 移位，不再次移动。
+  // Entry has already aged latency0 dependencies for data0; do not shift again.
   outValid     := pipeValid.asUInt.orR && !AnsIssueUtils.needFlush(merged.robIdx, io.flush.redirect)
   when(pipeValid.asUInt.orR)(outBits := merged)
   io.deq.valid := outValid && !AnsIssueUtils.needFlush(outBits.robIdx, io.flush.redirect)

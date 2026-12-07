@@ -27,7 +27,7 @@ class AnsBypassNetworkSpec extends AnyFlatSpec with ChiselScalatestTester with M
       in.bits.src(0).poke(11.U)
       in.bits.imm.poke(5.U)
       in.bits.immType.poke(ImmType.z.U)
-      in.bits.exuSources(0).poke(2.U) // 生产者 exuIdx = 1
+      in.bits.exuSources(0).poke(2.U) // Producer exuIdx is 1.
       dut.io.rcData.get(0)(0).poke(22.U)
 
       dut.io.fromExu.foreach { exu =>
@@ -50,13 +50,13 @@ class AnsBypassNetworkSpec extends AnyFlatSpec with ChiselScalatestTester with M
       in.bits.dataSources(0).poke(DataSource.zero.U)
       out.bits.src.get(0).expect(0.U)
 
-      // forward：同拍读取生产者组合输出。
+      // forward reads the producer's combinational output in the same cycle.
       dut.io.fromExu(1).valid.poke(true.B)
       dut.io.fromExu(1).bits.poke(33.U)
       in.bits.dataSources(0).poke(DataSource.forward.U)
       out.bits.src.get(0).expect(33.U)
 
-      // bypass：把 33 打进一拍寄存器。
+      // bypass registers 33 for one cycle.
       in.bits.dataSources(0).poke(DataSource.registerFile.U)
       dut.clock.step()
       dut.io.fromExu(1).valid.poke(false.B)

@@ -1,9 +1,5 @@
-/* Entries：EnqEntry 池 + ComplexEntry 池。
- *
- * 不实现 SimpleEntry：
- *   - EnqEntry 直接接收 Dispatch 指令，可被发射；
- *   - 未被发射的 EnqEntry 以"全转或全不转"的方式迁移到 ComplexEntry；
- *   - ComplexEntry 是最终条目，不可迁移。
+/* EnqEntry and ComplexEntry pools, without SimpleEntry. EnqEntry accepts Dispatch instructions and can issue
+ * directly. Unissued EnqEntries transfer together or not at all into ComplexEntry, the final non-migrating pool.
  */
 package ansercore.backend.issue
 
@@ -25,7 +21,7 @@ class AnsEntries(
   val othersEntries = Seq.fill(numOthers)(Module(new AnsEntry(params, iq, isEnq = false)))
   val allEntries    = enqEntries ++ othersEntries
 
-  // ---- 广播输入 ----
+  // Broadcast inputs.
   def broadcastIn(): Unit = {
     allEntries.zipWithIndex.foreach { case (entry, idx) =>
       entry.io.transSel        := false.B
@@ -52,7 +48,7 @@ class AnsEntries(
   }
   broadcastIn()
 
-  // ---- 转移：EnqEntry -> ComplexEntry，全转或全不转 ----
+  // All-or-none transfer from EnqEntry to ComplexEntry.
   val enqValidForTrans = VecInit(enqEntries.map(_.io.transEntry.valid))
   val othersFree       = VecInit(othersEntries.map(e => !e.io.valid))
   val enqCanTrans      = PopCount(enqValidForTrans) <= PopCount(othersFree)
@@ -87,7 +83,7 @@ class AnsEntries(
     othersEntries(j).io.enq.bits  := bits
   }
 
-  // ---- 发射选择 ----
+  // Issue selection.
   val deqSelVec  = Wire(Vec(numEnq + numOthers, Bool()))
   val deqPortIdx = Wire(Vec(numEnq + numOthers, UInt(math.max(1, log2Ceil(iq.numDeq)).W)))
   for (e <- 0 until numEnq + numOthers) {
@@ -105,7 +101,7 @@ class AnsEntries(
     candidate.robIdx         := entry.io.entry.bits.status.robIdx
     candidate.fuType         := entry.io.entry.bits.status.fuType
     candidate.payload        := entry.io.entry.bits.payload
-    candidate.imm             := entry.io.entry.bits.imm
+    candidate.imm            := entry.io.entry.bits.imm
     candidate.srcType        := VecInit(entry.io.entry.bits.status.srcStatus.map(_.srcType))
     candidate.psrc           := VecInit(entry.io.entry.bits.status.srcStatus.map(_.psrc))
     candidate.regCacheIdx.foreach(_ := VecInit(entry.io.entry.bits.status.srcStatus.map(_.regCacheIdx.get)))
@@ -128,7 +124,7 @@ class AnsEntries(
     )
   }
 
-  // ---- 汇总状态 ----
+  // Aggregate status.
   io.valid    := VecInit(allEntries.map(_.io.valid)).asUInt
   io.issued   := VecInit(allEntries.map(_.io.issued)).asUInt
   io.canIssue := VecInit(allEntries.map(_.io.canIssue)).asUInt

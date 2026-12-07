@@ -1,8 +1,6 @@
-/* PRF 读口仲裁。
- *
- * 同一物理读口可能被多个 EXU 的源槽共享；本模块按组成员顺序（exuIdx、srcIdx）
- * 做优先级仲裁。读地址和 grant 使用同一个 winnerOH，避免出现“获胜者地址被
- * 按位或”的问题。未请求的源槽不阻塞，未获授权的请求由 DataPath 产生 data0 block。
+/* PRF read-port arbitration. Sources sharing a physical port use (exuIdx, srcIdx) priority. Address and grant use
+ * the same winnerOH so winner addresses cannot be ORed together. Inactive sources do not block; DataPath returns
+ * data0 block for requests that lose arbitration.
  */
 package ansercore.backend.datapath
 
@@ -10,9 +8,9 @@ import chisel3._
 import chisel3.util._
 
 class AnsRFReadArbiterIO(
-  val nPorts:   Int,
-  val nExu:     Int,
-  val numSrc:   Int,
+  val nPorts:    Int,
+  val nExu:      Int,
+  val numSrc:    Int,
   val addrWidth: Int,
 ) extends Bundle {
   val reqValid = Input(Vec(nExu, Vec(numSrc, Bool())))
@@ -31,15 +29,18 @@ class AnsRFReadArbiter(
 ) extends Module {
   val io = IO(new AnsRFReadArbiterIO(nPorts, nExu, numSrc, addrWidth))
 
-  for (e <- 0 until nExu; s <- 0 until numSrc) {
+  for {
+    e <- 0 until nExu
+    s <- 0 until numSrc
+  } {
     io.grant(e)(s) := true.B
   }
   io.portAddr.foreach(_ := 0.U)
 
   for ((port, members) <- groups.toSeq.sortBy(_._1)) {
     require(port >= 0 && port < nPorts, s"read port $port out of range")
-    val requests = VecInit(members.map(m => io.reqValid(m.exuIdx)(m.srcIdx)))
-    val winnerOH = PriorityEncoderOH(requests.asUInt)
+    val requests  = VecInit(members.map(m => io.reqValid(m.exuIdx)(m.srcIdx)))
+    val winnerOH  = PriorityEncoderOH(requests.asUInt)
     val addresses = VecInit(members.map(m => io.reqAddr(m.exuIdx)(m.srcIdx)))
 
     io.portAddr(port) := Mux1H(winnerOH, addresses)

@@ -1,7 +1,5 @@
-/* Issue 域的接口 bundle。
- *
- * 全部 bundle 只依赖 chisel 与 backend/Bundles.scala，Scheduler/DataPath 的
- * 形状由 AnsIssueParams 在 elaboration 阶段决定。
+/* Issue-domain interface bundles depend on Chisel and backend/Bundles.scala. AnsIssueParams determines
+ * Scheduler/DataPath dimensions at elaboration.
  */
 package ansercore.backend.issue
 
@@ -13,14 +11,14 @@ import ansercore.mem._
 import ansercore.backend.datapath.AnsDataPathToIqIO
 import ansercore.backend.rename.AnsRenameRedirect
 
-/** 写回唤醒：来自某个 PRF 写端口。 */
+/** Writeback wakeup from a PRF write port. */
 class AnsWbWakeUp(val params: BundleParams = BundleParams()) extends Bundle {
   val intWen = Bool()
   val fpWen  = Bool()
   val pdest  = UInt(params.physicalRegWidth.W)
 }
 
-/** IQ 推测唤醒 / 跨 IQ 唤醒。 */
+/** Speculative IQ wakeup, including wakeup across IQs. */
 class AnsIqWakeUp(val params: BundleParams = BundleParams()) extends Bundle {
   val robIdx         = UInt(params.robIndexWidth.W)
   val intWen         = Bool()
@@ -31,7 +29,7 @@ class AnsIqWakeUp(val params: BundleParams = BundleParams()) extends Bundle {
   val rcDest         = Option.when(params.enableRegCache)(UInt(params.regCacheIndexWidth.W))
 }
 
-/** 单个源的跟踪状态。 */
+/** Tracking state for one source. */
 class AnsSrcStatus(val params: BundleParams = BundleParams()) extends Bundle {
   val psrc              = UInt(params.physicalRegWidth.W)
   val srcType           = SrcType()
@@ -39,14 +37,14 @@ class AnsSrcStatus(val params: BundleParams = BundleParams()) extends Bundle {
   val dataSources       = DataSource()
   val srcLoadDependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
 
-  /** 生产者 ExeUnit 编号 + 1；0 表示已就绪但非 IQ 唤醒。 */
+  /** Producer ExeUnit index plus one; zero means ready without an IQ wakeup source. */
   val exuSources  = UInt(log2Ceil(params.maxExuCount + 1).W)
   val regCacheIdx = Option.when(params.enableRegCache)(UInt(params.regCacheIndexWidth.W))
 }
 
-/** 发射后的 2 位饱和计数器；data0/data1 按出口选响应，之后 Mem-IQ 按请求身份匹配反馈。
-  *
-  * 计数经过 afterDataPath（等待 LSU 终结反馈），到 saturated 停止；未发射时也使用 saturated。
+/** Two-bit saturating post-issue counter. data0/data1 select responses by dequeue port; afterward Mem-IQ matches
+  * feedback by request identity. The count passes afterDataPath while awaiting terminal LSU feedback and stops at
+  * saturated, also used when not issued.
   */
 object AnsIssueTimer {
   final val width         = 2
@@ -56,7 +54,7 @@ object AnsIssueTimer {
   final val saturated     = 3
 }
 
-/** 条目状态。 */
+/** Entry state. */
 class AnsEntryStatus(
   val params: BundleParams = BundleParams(),
   val iq:     AnsIssueQueueParams,
@@ -66,7 +64,7 @@ class AnsEntryStatus(
   val srcStatus = Vec(params.numSrc, new AnsSrcStatus(params))
   val issued    = Bool()
 
-  /** 曾经发射过；重试时仍为 true，与当前 issued 状态不同。 */
+  /** Entry has issued at least once; remains true during retries, unlike current issued state. */
   val hasIssued  = Bool()
   val issueTimer = UInt(AnsIssueTimer.width.W)
   val deqPortIdx = UInt(math.max(1, log2Ceil(iq.numDeq)).W)
@@ -98,22 +96,22 @@ class AnsScheduleRequest(val params: BundleParams) extends Bundle {
   val useRegCache                = Option.when(params.enableRegCache)(Vec(params.numSrc, Bool()))
   val regCacheIdx                = Option.when(params.enableRegCache)(Vec(params.numSrc, UInt(params.regCacheIndexWidth.W)))
   def fromDyn(in: DynInst): Unit = {
-    this := 0.U.asTypeOf(this)
-    instr             := in.instr
-    fuOpType          := in.fuOpType
-    immType            := in.immType
-    imm                := in.imm
-    pdest              := in.pdest
-    intWen             := in.intWen
-    fpWen              := in.fpWen
-    commitSelfFlush    := in.commitSelfFlush
-    ftqPtr             := in.ftqPtr
-    ftqOffset          := in.ftqOffset
-    robUopIdx          := in.robUopIdx
-    robIdx             := in.robIdx
-    fuType             := in.fuType
-    psrc               := in.psrc
-    srcType            := in.srcType
+    this            := 0.U.asTypeOf(this)
+    instr           := in.instr
+    fuOpType        := in.fuOpType
+    immType         := in.immType
+    imm             := in.imm
+    pdest           := in.pdest
+    intWen          := in.intWen
+    fpWen           := in.fpWen
+    commitSelfFlush := in.commitSelfFlush
+    ftqPtr          := in.ftqPtr
+    ftqOffset       := in.ftqOffset
+    robUopIdx       := in.robUopIdx
+    robIdx          := in.robIdx
+    fuType          := in.fuType
+    psrc            := in.psrc
+    srcType         := in.srcType
   }
 }
 
@@ -172,20 +170,19 @@ class AnsEntryBundle(
   val payload = new AnsIssuePayload(params, iq)
 }
 
-/** 一次发射选择的完整结果；条目与操作数元数据必须经过同一个选择器。
-  *
-  * 发射元数据包含当拍 IQ 命中，dependency 已为 data0 移位一次；迁移使用独立下一状态。
+/** Complete issue selection result. Entry and operand metadata must use the same selector. Issue metadata includes
+  * current IQ hits and dependencies aged once for data0; migration uses a separate next state.
   */
 class AnsSelectedEntry(val params: BundleParams, val iq: AnsIssueQueueParams) extends Bundle {
-  val robIdx       = UInt(params.robIndexWidth.W)
-  val fuType       = FuType()
-  val payload      = new AnsIssuePayload(params, iq)
-  val imm          = UInt(ImmPacking.width.W)
-  val srcType      = Vec(params.numSrc, SrcType())
-  val psrc         = Vec(params.numSrc, UInt(params.physicalRegWidth.W))
-  val regCacheIdx  = Option.when(params.enableRegCache)(Vec(params.numSrc, UInt(params.regCacheIndexWidth.W)))
-  val dataSources  = Vec(params.numSrc, DataSource())
-  val exuSources   = Vec(params.numSrc, UInt(log2Ceil(params.maxExuCount + 1).W))
+  val robIdx         = UInt(params.robIndexWidth.W)
+  val fuType         = FuType()
+  val payload        = new AnsIssuePayload(params, iq)
+  val imm            = UInt(ImmPacking.width.W)
+  val srcType        = Vec(params.numSrc, SrcType())
+  val psrc           = Vec(params.numSrc, UInt(params.physicalRegWidth.W))
+  val regCacheIdx    = Option.when(params.enableRegCache)(Vec(params.numSrc, UInt(params.regCacheIndexWidth.W)))
+  val dataSources    = Vec(params.numSrc, DataSource())
+  val exuSources     = Vec(params.numSrc, UInt(log2Ceil(params.maxExuCount + 1).W))
   val loadDependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
   val isFirstIssue   = Bool()
   val cancel         = Bool()
@@ -195,7 +192,7 @@ class AnsIssueQueueStatus extends Bundle {
   val validCnt = UInt(AnsIssueParams.iqValidNumWidth.W)
 }
 
-/** Entries 与 IssueQueue 控制逻辑之间的接口。 */
+/** Interface between Entries and IssueQueue control. */
 class AnsEntriesIO(
   val params: BundleParams = BundleParams(),
   val iq:     AnsIssueQueueParams,
@@ -233,7 +230,7 @@ class AnsEntriesIO(
   val othersEntryEnqSelVec = Vec(iq.numEnq, Output(UInt(iq.numOthers.W)))
 }
 
-/** IssueQueue 对外接口。 */
+/** IssueQueue external interface. */
 class AnsIssueQueueIO(
   val params: BundleParams = BundleParams(),
   val iq:     AnsIssueQueueParams,
@@ -253,7 +250,7 @@ class AnsIssueQueueIO(
   val wbBusyTableRead  = Vec(iq.numDeq, Input(new WbFuBusyTableReadBundle(AnsIssueParams.wbBusyTableWidth)))
   val wbBusyTableWrite = Vec(iq.numDeq, Output(new WbFuBusyTableWriteBundle(AnsIssueParams.wbBusyTableWidth)))
 
-  /** 该出队口对应 EXU 的不确定延迟槽是否已占用；只屏蔽同 FU 的候选。 */
+  /** Occupancy of this dequeue EXU's uncertain-latency slot; masks only candidates of the same FU. */
   val exuBusy = Vec(iq.numDeq, Input(UInt(FuType.width.W)))
 
   val status         = Output(new AnsIssueQueueStatus)
@@ -261,7 +258,9 @@ class AnsIssueQueueIO(
 
   val wakeupToIQ = Vec(iq.numDeq, Output(Valid(new AnsIqWakeUp(params))))
 
-  /** DataPath 必须逐拍接收；读口冲突/EXU 拒绝通过 data0/data1Resp 通知 IQ 重试，不在此停顿保持。 */
+  /** DataPath accepts every cycle; read conflicts and EXU rejection request retries through data0/data1Resp rather than
+    * stalling here.
+    */
   val deq = MixedVec(
     iq.exus.map(e =>
       Decoupled(
@@ -276,7 +275,9 @@ class AnsIssueQueueIO(
   )
 }
 
-/** Scheduler 公共接口。所有 exu 维度都按全局 exuIdx 展平；访存专用输入由子类扩展。 */
+/** Common Scheduler interface, with all EXU dimensions flattened by global exuIdx. Subclasses add memory-specific
+  * inputs.
+  */
 class AnsSchedulerIO(
   val params: BundleParams = BundleParams(),
   val schd:   AnsSchedulerParams,
@@ -287,7 +288,7 @@ class AnsSchedulerIO(
 
   val writeBackWakeup = Vec(AnsIssueParams.nIntWb + AnsIssueParams.nFpWb, Flipped(Valid(new AnsWbWakeUp(params))))
 
-  /** 全局 IQ 唤醒总线（已打一拍），按 exuIdx 索引。 */
+  /** Registered global IQ wakeup bus, indexed by exuIdx. */
   val wakeupIn  = Vec(AnsIssueParams.nExu, Flipped(Valid(new AnsIqWakeUp(params))))
   val wakeupOut = Vec(AnsIssueParams.nExu, Valid(new AnsIqWakeUp(params)))
 
@@ -295,7 +296,7 @@ class AnsSchedulerIO(
   val wbBusyTableRead  = Vec(AnsIssueParams.nExu, Input(new WbFuBusyTableReadBundle(AnsIssueParams.wbBusyTableWidth)))
   val wbBusyTableWrite = Vec(AnsIssueParams.nExu, Output(new WbFuBusyTableWriteBundle(AnsIssueParams.wbBusyTableWidth)))
 
-  /** 来自 ExuBlock 的不确定延迟槽 busy，按全局 exuIdx 索引。 */
+  /** Uncertain-latency slot occupancy from ExuBlock, indexed by global exuIdx. */
   val exuBusy = Input(Vec(AnsIssueParams.nExu, UInt(FuType.width.W)))
 
   val ldCancel = Vec(params.loadPipelineWidth, Flipped(new LoadCancel))
@@ -317,7 +318,7 @@ class AnsSchedulerIO(
 
 }
 
-/** MemScheduler 专用接口：LSU 终结反馈与 load 提前唤醒。 */
+/** MemScheduler extension for terminal LSU feedback and early load wakeup. */
 class AnsSchedulerMemIO(
   params: BundleParams,
   schd:   AnsSchedulerParams,
@@ -328,4 +329,4 @@ class AnsSchedulerMemIO(
   val loadWakeup  = Input(Vec(params.loadPipelineWidth, Valid(new AnsLoadWakeup(params))))
 }
 
-/* DataPath 的 IO/bundle 已迁移到 `ansercore.backend.datapath.AnsDataPathBundles`。 */
+/* DataPath interfaces are defined in ansercore.backend.datapath.AnsDataPathBundles. */

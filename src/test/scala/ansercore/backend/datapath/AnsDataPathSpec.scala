@@ -27,14 +27,14 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
         in.valid.poke(false.B)
         zero(in.bits)
       }
-      // BypassNetwork 只在 data1 之后接收；本测试只检查 data0/data1 与 PRF 数据。
+      // BypassNetwork receives data after data1; this test checks only data0/data1 and PRF data.
       dut.io.toBypassNetwork.foreach(_.ready.poke(true.B))
       dut.reset.poke(true.B)
       dut.clock.step(2)
       dut.reset.poke(false.B)
       dut.clock.step(2)
 
-      // 地址 1/2 的按位或为 3；给地址 3 写入不同数据以捕获原始请求 Mux1H 错误。
+      // Addresses 1 OR 2 equal 3; give address 3 distinct data to catch incorrect Mux1H on raw requests.
       for ((address, data) <- Seq(1 -> 11, 2 -> 22, 3 -> 99)) {
         for (wb <- Seq(dut.io.intWriteBack(0), dut.io.fpWriteBack(0))) {
           wb.wen.poke(true.B)
@@ -46,7 +46,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
       zero(dut.io.intWriteBack)
       zero(dut.io.fpWriteBack)
 
-      // 8R：ALU0(idx0) 与 MUL1(idx3) 共享 IntRD0/1；FEX0(idx6) 与 FEX2(idx8) 共享 FpRD0/1/2。
+      // 8R: ALU0(idx0)/MUL1(idx3) share IntRD0/1; FEX0(idx6)/FEX2(idx8) share FpRD0/1/2.
       for ((first, second, floating) <- Seq((4, 1, false), (6, 8, true))) {
         for ((exu, address) <- Seq(first -> 1, second -> 2)) {
           val in = dut.io.fromIQ(exu)
@@ -62,7 +62,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
         }
         dut.io.fromIQ(first).ready.expect(true.B)
         dut.io.fromIQ(second).ready.expect(true.B)
-        // data0 通过时静默（valid=0），失败时才发 block。
+        // data0 is silent (valid=0) on success and sends block only on failure.
         dut.io.toIq.data0Resp(first).valid.expect(false.B)
         dut.io.toIq.data0Resp(second).valid.expect(true.B)
         dut.io.toIq.data0Resp(second).bits.resp.expect(IssueRespType.block.U)
@@ -80,7 +80,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
         dut.io.toBypassNetwork(second).valid.expect(false.B)
         dut.clock.step()
 
-        // 失去读口的一方重新尝试，此时必须读到自己的地址。
+        // The read-port loser retries and must read its own address.
         dut.io.fromIQ(second).valid.poke(true.B)
         dut.io.toIq.data0Resp(second).valid.expect(false.B)
         dut.io.toIq.data0Cancel(second).expect(false.B)
@@ -89,7 +89,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
         dut.io.toBypassNetwork(second).valid.expect(true.B)
         dut.io.toBypassNetwork(second).bits.src(0).expect(22.U)
 
-        // 只有不确定操作允许普通 data1 反压；固定操作必须按拍接收。
+        // Only uncertain operations allow ordinary data1 backpressure; fixed operations must be accepted on schedule.
         if (!floating) {
           dut.io.toBypassNetwork(second).ready.poke(false.B)
           dut.io.toIq.data1Resp(second).valid.expect(true.B)
@@ -205,7 +205,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
       // An integer WB writes both PRF and RegCache slot 0, then advances its replacement pointer.
       dut.io.intWriteBack(0).wen.poke(true.B)
       dut.io.intWriteBack(0).addr.poke(7.U)
-      dut.io.intWriteBack(0).data.poke(0xCAFE.U)
+      dut.io.intWriteBack(0).data.poke(0xcafe.U)
       dut.clock.step()
       dut.io.intWriteBack(0).wen.poke(false.B)
       dut.io.toIq.rcDest.get(0).expect(1.U)
@@ -218,7 +218,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
       in.bits.common.fuType.poke(FuType.alu.U)
       in.bits.common.dataSources(0).poke(DataSource.regCache.U)
       dut.clock.step()
-      dut.io.rcData.get(0)(0).expect(0xCAFE.U)
+      dut.io.rcData.get(0)(0).expect(0xcafe.U)
       in.valid.poke(false.B)
     }
   }

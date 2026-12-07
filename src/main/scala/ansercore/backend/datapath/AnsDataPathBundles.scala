@@ -1,7 +1,5 @@
-/* DataPath 域的接口 bundle 与静态端口映射。
- *
- * DataPath 从 issue 包独立出来后，只通过本文件的 bundle 与 Scheduler / EXU /
- * WbDataPath 交互。端口分组全部由 `AnsIssueParams` 的 exu 配置派生，不新增硬件。
+/* DataPath interface bundles and static port mappings. Scheduler, EXU and WbDataPath communicate with DataPath
+ * through these bundles. Port groups derive from AnsIssueParams EXU configuration without adding hardware state.
  */
 package ansercore.backend.datapath
 
@@ -12,12 +10,12 @@ import ansercore.backend.Bundles._
 import ansercore.backend.issue.{AnsExuParams, AnsIssueParams}
 import ansercore.backend.rename.AnsRenameRedirect
 
-/** 一个 EXU 的某个源槽使用哪个物理 PRF 读口，以及该源在该口上的优先级。 */
+/** Physical PRF read port and priority assigned to one source slot of an EXU. */
 final case class AnsReadPortMember(exuIdx: Int, srcIdx: Int, portIdx: Int, priority: Int)
 
 object AnsDataPathParams {
 
-  /** 按 port 分组的读口成员；组内顺序为 (priority, exuIdx, srcIdx)。 */
+  /** Read-port members grouped by port and ordered by (priority, exuIdx, srcIdx). */
   def readPortGroups(
     portsOf:    AnsExuParams => Seq[Int],
     priorityOf: AnsExuParams => Seq[Int],
@@ -37,7 +35,7 @@ object AnsDataPathParams {
   val intRdGroups: Map[Int, Seq[AnsReadPortMember]] = readPortGroups(_.intRdPorts, _.intRdPriority)
   val fpRdGroups: Map[Int, Seq[AnsReadPortMember]]  = readPortGroups(_.fpRdPorts, _.fpRdPriority)
 
-  /** 按物理写回口分组的 EXU；组内按 (priority, exuIdx) 固定优先级。 */
+  /** EXUs grouped by physical writeback port, with fixed (priority, exuIdx) ordering. */
   def wbGroups(
     portOf:     AnsExuParams => Int,
     priorityOf: AnsExuParams => Int,
@@ -58,7 +56,7 @@ object AnsDataPathParams {
   val nFpWb: Int  = AnsIssueParams.nFpWb
 }
 
-/** DataPath 的只读性能计数器；仅用于 bring-up/调参，不参与功能握手。 */
+/** Read-only DataPath performance counters for bring-up and tuning, excluded from functional handshakes. */
 class AnsDataPathPerf(val params: BundleParams = BundleParams()) extends Bundle {
   val intRdConflict  = Vec(AnsIssueParams.nIntRd, UInt(32.W))
   val fpRdConflict   = Vec(AnsIssueParams.nFpRd, UInt(32.W))
@@ -68,7 +66,7 @@ class AnsDataPathPerf(val params: BundleParams = BundleParams()) extends Bundle 
   val fpWbConflict   = Vec(AnsIssueParams.nFpWb, UInt(32.W))
 }
 
-/** DataPath 回送 Scheduler 的响应、取消与 RegCache 索引。 */
+/** Responses, cancellations and RegCache indices returned to Scheduler. */
 class AnsDataPathToIqIO(val params: BundleParams = BundleParams()) extends Bundle {
   val data0Resp   = Vec(AnsIssueParams.nExu, Valid(new IssueEntryResponse(params)))
   val data1Resp   = Vec(AnsIssueParams.nExu, Valid(new IssueEntryResponse(params)))
@@ -107,15 +105,16 @@ class AnsDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
 
   val toIq = new AnsDataPathToIqIO(params)
 
-  /** 携带目的寄存器信息，经 Backend / CtrlBlock 送往 Dispatch，过滤同拍 0-lat 唤醒。 */
+  /** Destination metadata forwarded through Backend/CtrlBlock to Dispatch to filter same-cycle zero-latency wakeups. */
   val data0CancelToDispatch = Output(Vec(AnsIssueParams.nExu, new CancelSignal(params)))
 
-  /** data1 输出：只填 PRF 数据与控制信息，数据源选择由 BypassNetwork 完成。 */
+  /** data1 output carries PRF data and control; BypassNetwork selects the data source. */
   val toBypassNetwork =
     Vec(AnsIssueParams.nExu, Decoupled(new ExuInput(params, ExecutionUnitParams(numRegSrc = params.numSrc))))
 
-  /** RegCache 读数据：仅在 enableRegCache 配置下生成。 */
-  val rcData = Option.when(params.enableRegCache)(Output(Vec(AnsIssueParams.nExu, Vec(params.numSrc, UInt(params.xlen.W)))))
+  /** RegCache read data, present only when enableRegCache is set. */
+  val rcData =
+    Option.when(params.enableRegCache)(Output(Vec(AnsIssueParams.nExu, Vec(params.numSrc, UInt(params.xlen.W)))))
 
   val perf = Output(new AnsDataPathPerf(params))
 }
