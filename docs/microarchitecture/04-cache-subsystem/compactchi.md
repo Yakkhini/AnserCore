@@ -41,6 +41,8 @@ NodeID 字段宽度仍由 `CompactCHIParams` 参数决定。上述数值是系�
 
 TagAlias 由具体 VIPT 请求方根据自身索引结构生成，协议环境不规定它对应哪些虚拟地址位。`tagAliasBits` 必须由 DCache 或其他上游 Cache 的参数显式传入，不能在协议包中假定固定值。REQ 和 SNP 使用同一 `tagAliasBits` 配置；配置为 0 表示系统不启用硬件别名维护。
 
+`CompactCHIParams` 还保存 AnserL2 的 MMIO 策略开关 `explicitMmioMemAttr`。它在生成 RTL 时确定，不是 Flit 字段，不改变 REQ 的 4 位 `MemAttr`。对 NoSnp 请求，默认 `false` 时忽略上游 `MemAttr`，下游按 Device=1、EWA=0 发送；为 `true` 时，Device 取 `MemAttr[1]`，EWA（Early Write Acknowledgment，提前写确认）取 `MemAttr[0]`。两种配置下，下游 Allocate 和 Cacheable 均为 0。
+
 `Resp` 编码由 `CompactCHIResp` 提供：
 
 | 常量 | 编码 |

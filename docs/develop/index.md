@@ -74,4 +74,4 @@ val lotsOfRegs = RegInit(VecInit(10, UInt(32.W)))
 
 函数、方法、参数和普通变量（含数据成员）使用 `snake_case`。`const` 和 `constexpr` 常量使用 `UPPER_SNAKE_CASE`，枚举值按常量命名。内部类型使用 `PascalCase`，类型名中的首字母缩写保留全大写，例如 `SoftMMU` 中的 `MMU` 和 `DPIModule` 中的 `DPI`。DPI 导出符号和第三方接口沿用调用方约定的拼写。
 
-顶层子项目名可以使用连字符，例如 `rtl-sim`。子项目内部的 C++ 源码按功能划分目录。源码目录名和文件主名使用 `lower_snake_case`，缩写也用小写，例如 `soft_mmu/` 和 `page_table.h`。实现文件使用 `.cpp`，头文件使用 `.h`。同一组件的头文件和实现文件使用相同的主名，例如 `page_table.h` 和 `page_table.cpp`。
+C++ 源码按功能划分目录。源码目录名和文件主名使用 `lower_snake_case`，缩写也用小写，例如 `soft_mmu/` 和 `page_table.h`。实现文件使用 `.cpp`，头文件使用 `.h`。同一组件的头文件和实现文件使用相同的主名，例如 `page_table.h` 和 `page_table.cpp`。C/C++ 子项目顶层名称可以使用 `kebab-case`，例如 `rtl-sim`。
