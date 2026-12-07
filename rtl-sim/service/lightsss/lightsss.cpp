@@ -120,16 +120,16 @@ bool LightSSSService::spawn() {
     std::perror("LightSSS fork");
     return false;
   }
-  // 父进程，
+  // Parent process.
   if (pid > 0) {
     children.push_front(pid);
     flush_stdio();
     return true;
   }
-  // 子进程
+  // Child process.
   is_child = true;
   children.clear();
-  // 检查是否苏醒
+  // Wait until the child is resumed.
   while (share->flag.load(std::memory_order_acquire) == 0) {
     usleep(1000);
   }

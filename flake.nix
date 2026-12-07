@@ -123,6 +123,14 @@
                 entry = "Use .cpp for C++ implementation files under rtl-sim.";
               };
 
+              no-chinese-comments = {
+                enable = true;
+                name = "check C++ and Scala comments for Chinese text";
+                language = "system";
+                entry = "${pkgs.python3}/bin/python3 scripts/check_no_chinese_comments.py";
+                files = ".*[.](cc|cpp|cxx|h|hh|hpp|hxx|scala|sc|mill)$";
+              };
+
               reuse = {
                 enable = true;
                 excludes = ["flake.lock"];
