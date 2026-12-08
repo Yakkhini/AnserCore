@@ -123,19 +123,23 @@
                 entry = "Use .cpp for C++ implementation files under rtl-sim.";
               };
 
-              no-chinese-comments = let
-                treeSitterPython = pkgs.python3.withPackages (ps:
-                  with ps; [
-                    tree-sitter
-                    tree-sitter-grammars.tree-sitter-cpp
-                    tree-sitter-grammars.tree-sitter-scala
-                  ]);
-              in {
+              # pygrep matches raw UTF-8 bytes, so CJK Unicode blocks are encoded as UTF-8 byte ranges.
+              no-cjk-code-check = {
                 enable = true;
-                name = "check C++ and Scala comments for Chinese text";
-                language = "system";
-                entry = "${treeSitterPython}/bin/python3 scripts/check_no_chinese_comments.py";
-                files = ".*[.](cc|cpp|cxx|h|hh|hpp|hxx|scala|sc|mill)$";
+                name = "no-cjk-code-check";
+                language = "pygrep";
+                types = ["text"];
+                excludes = ["^LICENSE$" "^LICENSES/" "[.](md|rst)$"];
+                entry = builtins.concatStringsSep "|" [
+                  ''\xe3\x80[\x80-\xbf]'' # U+3000-U+303F: CJK Symbols and Punctuation
+                  ''\xe3[\x81-\x83][\x80-\xbf]'' # U+3040-U+30FF: Hiragana and Katakana
+                  ''\xe3[\x90-\xbf][\x80-\xbf]|\xe4[\x80-\xb6][\x80-\xbf]'' # U+3400-U+4DBF: CJK Unified Ideographs Extension A
+                  ''\xe4[\xb8-\xbf][\x80-\xbf]|[\xe5-\xe9][\x80-\xbf]{2}'' # U+4E00-U+9FFF: CJK Unified Ideographs
+                  ''\xea[\xb0-\xbf][\x80-\xbf]|[\xeb-\xec][\x80-\xbf]{2}|\xed[\x80-\x9f][\x80-\xbf]'' # U+AC00-U+D7FF: Hangul Syllables and Jamo Extended-B
+                  ''\xef[\xa4-\xab][\x80-\xbf]'' # U+F900-U+FAFF: CJK Compatibility Ideographs
+                  ''\xef[\xbc-\xbe][\x80-\xbf]|\xef\xbf[\x80-\xaf]'' # U+FF00-U+FFEF: Halfwidth and Fullwidth Forms
+                  ''\xf0[\xa0-\xb2][\x80-\xbf]{2}'' # U+20000-U+32FFF: CJK Extensions B-I and Compatibility Supplement
+                ];
               };
 
               reuse = {
