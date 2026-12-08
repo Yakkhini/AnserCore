@@ -123,6 +123,15 @@
                 entry = "Use .cpp for C++ implementation files under rtl-sim.";
               };
 
+              clang-tidy-check = {
+                enable = true;
+                name = "clang-tidy-check";
+                language = "system";
+                files = "^rtl-sim/.*[.](cpp|h)$";
+                excludes = ["^rtl-sim/platform/verilator/verilator[.]cpp$"]; # Needs generated VTop.h.
+                entry = ''sh -c 'exec ${pkgs.clang-tools}/bin/clang-tidy --quiet "$@" -- -x c++ -Irtl-sim' --'';
+              };
+
               # prek runs `uv python find --python-preference managed` for pygrep hooks; provide uv, python3, and UV_LIBC=gnu
               # via a setup-hook so uv skips ELF libc probing in the Nix sandbox.
               #
@@ -163,12 +172,6 @@
           programs.alejandra.enable = true;
           programs.autocorrect.enable = true;
           programs.clang-format.enable = true;
-          programs.clang-tidy = {
-            enable = true;
-            includes = ["rtl-sim/*.c" "rtl-sim/*.cpp"];
-            excludes = ["rtl-sim/platform/verilator/verilator.cpp"]; # Needs generated VTop.h.
-          };
-          settings.formatter.clang-tidy.options = ["--extra-arg=-Irtl-sim"];
           programs.mdformat.enable = true;
           programs.scalafmt = {
             enable = true;
