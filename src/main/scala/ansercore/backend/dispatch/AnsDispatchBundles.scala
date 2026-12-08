@@ -126,7 +126,6 @@ class AnsIQWakeUpBundle(val params: BundleParams = BundleParams()) extends Bundl
   val rfWen          = Bool()
   val fpWen          = Bool()
   val pdest          = UInt(params.physicalRegWidth.W)
-  val rcDest         = Option.when(params.enableRegCache)(UInt(params.regCacheIndexWidth.W))
   val is0Lat         = Bool()
   val loadDependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
 }

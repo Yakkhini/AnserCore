@@ -1,4 +1,4 @@
-/* PRF read-port arbitration. Sources sharing a physical port use (exuIdx, srcIdx) priority. Address and grant use
+/* PRF read-port arbitration. Sources sharing a physical port use configured priority, then EXU/source order. Address and grant use
  * the same winnerOH so winner addresses cannot be ORed together. Inactive sources do not block; DataPath returns
  * data0 block for requests that lose arbitration.
  */
@@ -13,8 +13,9 @@ class AnsRFReadArbiterIO(
   val numSrc:    Int,
   val addrWidth: Int,
 ) extends Bundle {
-  val reqValid = Input(Vec(nExu, Vec(numSrc, Bool())))
-  val reqAddr  = Input(Vec(nExu, Vec(numSrc, UInt(addrWidth.W))))
+  val boostExuOH = Input(UInt(nExu.W))
+  val reqValid   = Input(Vec(nExu, Vec(numSrc, Bool())))
+  val reqAddr    = Input(Vec(nExu, Vec(numSrc, UInt(addrWidth.W))))
 
   val portAddr = Output(Vec(nPorts, UInt(addrWidth.W)))
   val grant    = Output(Vec(nExu, Vec(numSrc, Bool())))
@@ -40,7 +41,8 @@ class AnsRFReadArbiter(
   for ((port, members) <- groups.toSeq.sortBy(_._1)) {
     require(port >= 0 && port < nPorts, s"read port $port out of range")
     val requests  = VecInit(members.map(m => io.reqValid(m.exuIdx)(m.srcIdx)))
-    val winnerOH  = PriorityEncoderOH(requests.asUInt)
+    val boosted   = VecInit(members.zipWithIndex.map { case (m, i) => requests(i) && io.boostExuOH(m.exuIdx) }).asUInt
+    val winnerOH  = PriorityEncoderOH(Mux(boosted.orR, boosted, requests.asUInt))
     val addresses = VecInit(members.map(m => io.reqAddr(m.exuIdx)(m.srcIdx)))
 
     io.portAddr(port) := Mux1H(winnerOH, addresses)

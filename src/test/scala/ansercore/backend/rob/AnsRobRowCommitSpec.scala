@@ -14,10 +14,10 @@ class AnsRobRowCommitSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
     zero(d.io.enq.needAlloc); zero(d.io.enq.req); zero(d.io.writeback)
     zero(d.io.pcResponse)
     zero(d.io.redirectIn); zero(d.io.snapshotRestore); zero(d.io.bootPc)
-    zero(d.io.csr.interrupt); zero(d.io.csr.target.bits)
+    zero(d.io.csr.interrupt); zero(d.io.csr.trapResponse.bits)
     d.io.restoreDone.poke(true.B); d.io.walkApplied.poke(true.B)
     d.io.flushAccepted.poke(true.B); d.io.nonSpecBusy.poke(false.B)
-    d.io.csr.target.valid.poke(false.B); d.io.csr.trap.ready.poke(false.B)
+    d.io.csr.trapResponse.valid.poke(false.B); d.io.csr.trapRequest.ready.poke(false.B)
     d.io.csr.wfiEvent.poke(false.B); d.io.csr.criticalErrorState.poke(false.B)
     d.io.lsq.mmioBusy.poke(false.B)
   }

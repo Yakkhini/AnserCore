@@ -14,11 +14,11 @@ class AnsCsrTrapState extends Bundle {
 /** Select destination and vector; ROB already selected the synchronous cause and tval. */
 class AnsCsrTrapHandle(params: BundleParams) extends Module {
   val io     = IO(new Bundle {
-    val request   = Input(new AnsTrapRequest(params))
-    val state     = Input(new AnsCsrTrapState)
-    val toS       = Output(Bool())
-    val registers = Output(new AnsCsrTrapRegisters)
-    val target    = Output(UInt(params.pcWidth.W))
+    val request = Input(new AnsTrapRequest(params))
+    val state   = Input(new AnsCsrTrapState)
+    val toS     = Output(Bool())
+    val payload = Output(new AnsCsrTrapPayload)
+    val target  = Output(UInt(params.pcWidth.W))
   })
   import AnsCsrField.TrapVector
   val t      = io.request
@@ -33,9 +33,9 @@ class AnsCsrTrapHandle(params: BundleParams) extends Module {
     t.cause << TrapVector.BaseLo,
     0.U,
   )
-  io.toS             := toS
-  io.target          := (tvec & TrapVector.BaseMask.U(64.W)) + offset
-  io.registers.epc   := t.pc
-  io.registers.cause := (t.isInterrupt.asUInt << 63) | t.cause
-  io.registers.tval  := Mux(t.isInterrupt, 0.U, t.trapValue)
+  io.toS           := toS
+  io.target        := (tvec & TrapVector.BaseMask.U(64.W)) + offset
+  io.payload.epc   := t.pc
+  io.payload.cause := (t.isInterrupt.asUInt << 63) | t.cause
+  io.payload.tval  := Mux(t.isInterrupt, 0.U, t.trapValue)
 }

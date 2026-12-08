@@ -11,6 +11,14 @@ import ansercore.backend.Bundles._
 import ansercore.mem._
 import ansercore.backend.rename.AnsRenameRedirect
 
+/** Registered enqueue-boundary events, present only on enqueue entries. */
+class AnsEnqWakeupHistory(val params: BundleParams, val iq: AnsIssueQueueParams) extends Bundle {
+  val wb          = Vec(iq.wbWakeUpCount, Valid(new AnsWbWakeUp(params)))
+  val iqWakeup    = Vec(iq.wakeupSourceExuIdx.size, Valid(new AnsIqWakeUp(params)))
+  val loadCancel  = Vec(params.loadPipelineWidth, new LoadCancel)
+  val data0Cancel = Vec(AnsIssueParams.nExu, Bool())
+}
+
 class AnsEntryIO(
   val params: BundleParams = BundleParams(),
   val iq:     AnsIssueQueueParams,
@@ -26,11 +34,7 @@ class AnsEntryIO(
   val data0Cancel  = Input(Vec(AnsIssueParams.nExu, Bool()))
   val ldCancel     = Vec(params.loadPipelineWidth, Flipped(new LoadCancel))
 
-  // First-cycle enqueue recheck uses wakeup and cancellation from the preceding cycle.
-  val enqWakeUpWB1    = Vec(iq.wbWakeUpCount, Flipped(Valid(new AnsWbWakeUp(params))))
-  val enqWakeUpIQ1    = Vec(iq.wakeupSourceExuIdx.size, Flipped(Valid(new AnsIqWakeUp(params))))
-  val enqLdCancel1    = Input(Vec(params.loadPipelineWidth, new LoadCancel))
-  val enqData0Cancel1 = Input(Vec(AnsIssueParams.nExu, Bool()))
+  val history = Option.when(isEnq)(Input(new AnsEnqWakeupHistory(params, iq)))
 
   val data0Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
   val data1Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
@@ -44,8 +48,8 @@ class AnsEntryIO(
   val canIssue       = Output(Bool())
   val fuType         = Output(FuType())
   val robIdx         = Output(UInt(params.robIndexWidth.W))
-  val dataSources    = Vec(params.numSrc, Output(DataSource()))
-  val exuSources     = Vec(params.numSrc, Output(UInt(log2Ceil(params.maxExuCount + 1).W)))
+  val dataSources    = Vec(iq.numSrc, Output(DataSource()))
+  val exuSources     = Vec(iq.numSrc, Output(UInt(log2Ceil(params.maxExuCount + 1).W)))
   val loadDependency = Vec(params.loadPipelineWidth, Output(UInt(params.loadDependencyWidth.W)))
 
   val entry        = Valid(new AnsEntryBundle(params, iq))
@@ -87,6 +91,7 @@ class AnsEntry(
       ((SrcType.isInteger(src.srcType) && intWen) || (SrcType.isFloating(src.srcType) && fpWen))
 
   def wakeupInfo(
+    slot:   Int,
     src:    AnsSrcStatus,
     ws:     Vec[Valid[AnsIqWakeUp]],
     wb:     Vec[Valid[AnsWbWakeUp]],
@@ -94,7 +99,10 @@ class AnsEntry(
     ld:     Vec[LoadCancel],
   ): AnsSrcWakeupInfo = {
     val result = WireInit(0.U.asTypeOf(new AnsSrcWakeupInfo(params)))
-    val raw    = ws.map(w => w.valid && srcMatch(src, w.bits.pdest, w.bits.intWen, w.bits.fpWen))
+    val raw    = ws.zip(iq.wakeupSourceExuIdx).map { case (w, e) =>
+      if (iq.sourceCanWakeFrom(slot, e)) w.valid && srcMatch(src, w.bits.pdest, w.bits.intWen, w.bits.fpWen)
+      else false.B
+    }
     if (raw.nonEmpty) {
       val effective = raw.zip(ws).zip(iq.wakeupSourceExuIdx).map { case ((hit, w), e) =>
         hit && !(cancel(e) && w.bits.is0Lat) && !LoadShouldCancel(w.bits.loadDependency, ld)
@@ -119,11 +127,14 @@ class AnsEntry(
 
   // Apply historical rechecks to form current state only in the first cycle after enqueue.
   val currentStatus = WireInit(status)
-  for (s <- 0 until params.numSrc) {
+  for {
+    history <- io.history
+    s       <- 0 until iq.numSrc
+  } {
     val src     = status.srcStatus(s)
-    val hist    = wakeupInfo(src, io.enqWakeUpIQ1, io.enqWakeUpWB1, io.enqData0Cancel1, io.enqLdCancel1)
+    val hist    = wakeupInfo(s, src, history.iqWakeup, history.wb, history.data0Cancel, history.loadCancel)
     val histDep = hist.nextDependency
-    when(isEnq.B && firstCycle) {
+    when(firstCycle) {
       when(hist.wb) {
         currentStatus.srcStatus(s).srcState          := SourceState.ready.U
         currentStatus.srcStatus(s).dataSources       := DataSource.registerFile.U
@@ -176,14 +187,14 @@ class AnsEntry(
   val respBlock    = selResp.valid && IssueRespType.isBlocked(selResp.bits.resp)
   val entryUpdate  = WireInit(entryReg)
   val issueStatus  = WireInit(currentStatus)
-  val sourceReady  = Wire(Vec(params.numSrc, Bool()))
-  val cancelSource = Wire(Vec(params.numSrc, Bool()))
+  val sourceReady  = Wire(Vec(iq.numSrc, Bool()))
+  val cancelSource = Wire(Vec(iq.numSrc, Bool()))
 
-  for (s <- 0 until params.numSrc) {
+  for (s <- 0 until iq.numSrc) {
     val src           = currentStatus.srcStatus(s)
     val next          = entryUpdate.status.srcStatus(s)
     val out           = issueStatus.srcStatus(s)
-    val wake          = wakeupInfo(src, io.wakeUpFromIQ, io.wakeUpFromWB, io.data0Cancel, io.ldCancel)
+    val wake          = wakeupInfo(s, src, io.wakeUpFromIQ, io.wakeUpFromWB, io.data0Cancel, io.ldCancel)
     val inherentReady = !SrcType.isRegister(src.srcType) || zeroSource(src)
     val oldLoadCancel = LoadShouldCancel(src.srcLoadDependency, io.ldCancel)
     val issueDep      = Mux(wake.iqRaw, wake.dependency, src.srcLoadDependency)

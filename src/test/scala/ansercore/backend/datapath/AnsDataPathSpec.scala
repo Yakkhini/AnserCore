@@ -15,6 +15,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
 
   it should "read the granted address and retry losing integer and FP read requests" in {
     test(new AnsDataPath()).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+      dut.io.rcAlloc.foreach(zero)
       zero(dut.io.flush)
       zero(dut.io.ldCancel)
       dut.io.pcRead.foreach(_.pc.poke(0.U))
@@ -189,6 +190,7 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
   it should "read integer RegCache data only when the feature is elaborated on" in {
     val params = BundleParams(enableRegCache = true)
     test(new AnsDataPath(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+      dut.io.rcAlloc.foreach(zero)
       zero(dut.io.flush)
       zero(dut.io.ldCancel)
       zero(dut.io.intWriteBack)
@@ -208,7 +210,6 @@ class AnsDataPathSpec extends AnyFlatSpec with ChiselScalatestTester with Matche
       dut.io.intWriteBack(0).data.poke(0xcafe.U)
       dut.clock.step()
       dut.io.intWriteBack(0).wen.poke(false.B)
-      dut.io.toIq.rcDest.get(0).expect(1.U)
 
       val in = dut.io.fromIQ(0)
       in.valid.poke(true.B)

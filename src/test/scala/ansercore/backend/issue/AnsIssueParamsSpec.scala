@@ -36,10 +36,12 @@ class AnsIssueParamsSpec extends AnyFlatSpec with Matchers {
   }
 
   it should "reject source, port, latency and encoding shapes that cannot fit the datapath" in {
-    intercept[IllegalArgumentException](exu.copy(intRdPorts = Seq(-2, 1, -1)))
-    intercept[IllegalArgumentException](exu.copy(intRdPorts = Seq(AnsIssueParams.nIntRd, 1, -1)).validate(params))
-    intercept[IllegalArgumentException](exu.copy(intWbPort = AnsIssueParams.nIntWb).validate(params))
-    intercept[IllegalArgumentException](exu.copy(fpWbPort = AnsIssueParams.nFpWb).validate(params))
+    intercept[IllegalArgumentException](exu.copy(intReads = Seq(Some(AnsReadPort(-2)), Some(AnsReadPort(1)), None)))
+    intercept[IllegalArgumentException](
+      exu.copy(intReads = Seq(Some(AnsReadPort(AnsIssueParams.nIntRd)), Some(AnsReadPort(1)), None)).validate(params)
+    )
+    intercept[IllegalArgumentException](exu.copy(intWrite = Some(AnsWritePort(AnsIssueParams.nIntWb))).validate(params))
+    intercept[IllegalArgumentException](exu.copy(fpWrite = Some(AnsWritePort(AnsIssueParams.nFpWb))).validate(params))
     intercept[IllegalArgumentException] {
       exu
         .copy(fuConfigs = Seq(exu.fuConfigs.head.copy(latency = AnsCertainLatency(params.maxLatency + 1))))
@@ -113,12 +115,14 @@ class AnsIssueParamsSpec extends AnyFlatSpec with Matchers {
     for (port <- Seq(0, 1, 2, 4, 5, AnsIssueParams.nIntWb)) {
       intercept[IllegalArgumentException] {
         AnsIssueParams.validateCompletionTopology(
-          exus.map(e => if (e == owner) e.copy(uncertainIntWbPort = port) else e)
+          exus.map(e => if (e == owner) e.copy(uncertainIntWrite = Some(AnsWritePort(port))) else e)
         )
       }
     }
     intercept[IllegalArgumentException] {
-      AnsIssueParams.validateCompletionTopology(exus.updated(0, exus.head.copy(intWbPort = owner.uncertainIntWbPort)))
+      AnsIssueParams.validateCompletionTopology(
+        exus.updated(0, exus.head.copy(intWrite = Some(AnsWritePort(owner.uncertainIntWbPort))))
+      )
     }
     intercept[IllegalArgumentException](AnsIssueParams.validateCompletionTopology(exus.filterNot(_ == owner)))
     intercept[IllegalArgumentException](AnsIssueParams.validateCompletionTopology(exus :+ owner.copy(name = "second")))
@@ -134,4 +138,35 @@ class AnsIssueParamsSpec extends AnyFlatSpec with Matchers {
     }
     intercept[IllegalArgumentException](iq.copy(numEntries = AnsIssueParams.maxEntries + 1).validate(params))
   }
+  it should "preserve physical ports while trimming only unused IQ sources and wakeup domains" in {
+    AnsIssueParams.allIQs.map(_.numSrc) shouldBe Seq(2, 2, 2, 3, 3, 1, 1, 1, 1)
+    AnsIssueParams.pcReadExus.map(_.exuIdx) shouldBe Seq(0, 2, 4)
+    AnsIssueParams.bjuExu.exuIdx shouldBe 5
+    AnsIssueParams.allExus.map(_.intRdPorts) shouldBe Seq(
+      Seq(0, 1, -1),
+      Seq(4, 5, -1),
+      Seq(2, 3, -1),
+      Seq(0, 1, -1),
+      Seq(4, 5, -1),
+      Seq(2, 3, -1),
+      Seq(0, -1, -1),
+      Seq(-1, -1, -1),
+      Seq(-1, -1, -1),
+      Seq(6, -1, -1),
+      Seq(7, -1, -1),
+      Seq(3, -1, -1),
+      Seq(5, -1, -1),
+    )
+    AnsIssueParams.allExus.map(_.intWbPort) shouldBe Seq(0, 1, 1, 2, 2, 0, 1, -1, 2, -1, -1, -1, -1)
+    AnsIssueParams.allIQs.map(_.wbWakeUpCount) shouldBe Seq(6, 6, 6, 11, 5, 6, 6, 6, 11)
+    for {
+      q    <- AnsIssueParams.allIQs
+      e    <- q.exus
+      slot <- 0 until e.sourceCount
+    } {
+      if (e.intRdPorts(slot) >= 0) q.sourceReadsInt(slot) shouldBe true
+      if (e.fpRdPorts(slot) >= 0) q.sourceReadsFp(slot) shouldBe true
+    }
+  }
+
 }

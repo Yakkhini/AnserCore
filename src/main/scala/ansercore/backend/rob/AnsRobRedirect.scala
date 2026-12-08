@@ -8,15 +8,15 @@ import ansercore.backend.rename.AnsRenameRedirect
 /** One registered control broadcast, shared by all backend consumers and the frontend. */
 class AnsRobRedirect(val params: BundleParams, val config: AnsRobParams, val branchPorts: Int) extends Module {
   val io                 = IO(new Bundle {
-    val precisePending = Input(Bool())
-    val robAccepted    = Output(Bool())
-    val branchAccepted = Output(Vec(branchPorts, Bool()))
-    val rob            = Input(Valid(new AnsRobFlushInfo(params)))
-    val branches       = Input(Vec(branchPorts, Valid(new AnsBranchRedirect(params))))
-    val head           = Input(new AnsRobPtr(config))
-    val tail           = Input(new AnsRobPtr(config))
-    val out            = Output(Valid(new AnsRobFlushInfo(params)))
-    val control        = Output(Valid(new AnsRenameRedirect(params)))
+    val preciseBoundaryPending = Input(Bool())
+    val robAccepted            = Output(Bool())
+    val branchAccepted         = Output(Vec(branchPorts, Bool()))
+    val rob                    = Input(Valid(new AnsRobFlushInfo(params)))
+    val branches               = Input(Vec(branchPorts, Valid(new AnsBranchRedirect(params))))
+    val head                   = Input(new AnsRobPtr(config))
+    val tail                   = Input(new AnsRobPtr(config))
+    val out                    = Output(Valid(new AnsRobFlushInfo(params)))
+    val control                = Output(Valid(new AnsRenameRedirect(params)))
   })
   val broadcast          = RegInit(0.U.asTypeOf(io.out))
   val candidates         = io.branches.map { branch =>
@@ -34,8 +34,8 @@ class AnsRobRedirect(val params: BundleParams, val config: AnsRobParams, val bra
     val superseded = broadcast.valid && AnsRobPtr
       .fromUInt(branch.bits.robIdx, config)
       .needFlush(AnsRobPtr.fromUInt(broadcast.bits.robIdx, config), true.B)
-    candidate.valid := !io.precisePending && branch.valid && distance < occupancy && !superseded
-    when(io.precisePending && io.rob.valid && branch.valid && distance < occupancy && !superseded) {
+    candidate.valid := !io.preciseBoundaryPending && branch.valid && distance < occupancy && !superseded
+    when(io.preciseBoundaryPending && io.rob.valid && branch.valid && distance < occupancy && !superseded) {
       assert(
         AnsRobPtr
           .fromUInt(branch.bits.robIdx, config)
@@ -55,7 +55,7 @@ class AnsRobRedirect(val params: BundleParams, val config: AnsRobParams, val bra
       (Mux(take, candidate, old), Mux(take, (port + 1).U(sourceWidth.W), oldSource))
   }
   for (port <- candidates.indices) io.branchAccepted(port) := selected.valid && source === (port + 1).U
-  // A rejected live candidate must be covered by the selected older cut.
+  // A rejected live candidate must be covered by the selected older flush boundary.
   candidates.zip(io.branchAccepted).foreach { case (candidate, accepted) =>
     when(candidate.valid && !accepted) {
       assert(

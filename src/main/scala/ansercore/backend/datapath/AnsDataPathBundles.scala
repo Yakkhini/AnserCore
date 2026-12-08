@@ -58,21 +58,24 @@ object AnsDataPathParams {
 
 /** Read-only DataPath performance counters for bring-up and tuning, excluded from functional handshakes. */
 class AnsDataPathPerf(val params: BundleParams = BundleParams()) extends Bundle {
-  val intRdConflict  = Vec(AnsIssueParams.nIntRd, UInt(32.W))
-  val fpRdConflict   = Vec(AnsIssueParams.nFpRd, UInt(32.W))
-  val data0BlockRead = UInt(32.W)
-  val data0BlockWb   = UInt(32.W)
-  val intWbConflict  = Vec(AnsIssueParams.nIntWb, UInt(32.W))
-  val fpWbConflict   = Vec(AnsIssueParams.nFpWb, UInt(32.W))
+  val intRdConflict        = Vec(AnsIssueParams.nIntRd, UInt(32.W))
+  val fpRdConflict         = Vec(AnsIssueParams.nFpRd, UInt(32.W))
+  val data0BlockForward    = UInt(32.W)
+  val data0BlockLoad       = UInt(32.W)
+  val data0BlockTotal      = UInt(32.W)
+  val readPriorityAttempts = UInt(32.W)
+  val regCacheMiss         = UInt(32.W)
+  val data0BlockRead       = UInt(32.W)
+  val data0BlockWb         = UInt(32.W)
+  val intWbConflict        = Vec(AnsIssueParams.nIntWb, UInt(32.W))
+  val fpWbConflict         = Vec(AnsIssueParams.nFpWb, UInt(32.W))
 }
 
-/** Responses, cancellations and RegCache indices returned to Scheduler. */
+/** Responses and cancellations returned to Scheduler. Cache fills bypass this interface. */
 class AnsDataPathToIqIO(val params: BundleParams = BundleParams()) extends Bundle {
   val data0Resp   = Vec(AnsIssueParams.nExu, Valid(new IssueEntryResponse(params)))
   val data1Resp   = Vec(AnsIssueParams.nExu, Valid(new IssueEntryResponse(params)))
   val data0Cancel = Vec(AnsIssueParams.nExu, Bool())
-
-  val rcDest = Option.when(params.enableRegCache)(Vec(AnsIssueParams.nExu, UInt(params.regCacheIndexWidth.W)))
 }
 
 class AnsDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
@@ -115,6 +118,11 @@ class AnsDataPathIO(val params: BundleParams = BundleParams()) extends Bundle {
   /** RegCache read data, present only when enableRegCache is set. */
   val rcData =
     Option.when(params.enableRegCache)(Output(Vec(AnsIssueParams.nExu, Vec(params.numSrc, UInt(params.xlen.W)))))
+
+  val rcFill  =
+    Option.when(params.enableRegCache)(Output(Vec(AnsIssueParams.nIntWb, Valid(new AnsRegCacheFill(params)))))
+  val rcAlloc =
+    Option.when(params.enableRegCache)(Input(Vec(params.renameWidth, Valid(UInt(params.physicalRegWidth.W)))))
 
   val perf = Output(new AnsDataPathPerf(params))
 }

@@ -38,7 +38,7 @@ class AnsBypassNetwork(val params: BundleParams = BundleParams()) extends Module
 
   private val forwardData  = VecInit(io.fromExu.map(_.bits))
   private val forwardValid = VecInit(io.fromExu.map(_.valid))
-  private val bypass1Data  = RegNext(forwardData)
+  private val bypass1Data  = VecInit(io.fromExu.map(x => RegEnable(x.bits, x.valid)))
   private val bypass1Valid = RegNext(forwardValid, 0.U.asTypeOf(forwardValid))
 
   for (e <- 0 until nExu) {
@@ -55,7 +55,13 @@ class AnsBypassNetwork(val params: BundleParams = BundleParams()) extends Module
 
     for (s <- 0 until numSrc) {
       val dataSource = in.bits.dataSources(s)
-      val producerOH = VecInit((0 until nExu).map(p => in.bits.exuSources(s) === (p + 1).U))
+      val exu        = AnsIssueParams.exuByIndex(e)
+      val owner      = AnsIssueParams.allIQs.find(_.exus.contains(exu)).get
+      val producers  =
+        if (s < exu.sourceCount) owner.wakeupSourceExuIdx.filter(owner.sourceCanWakeFrom(s, _)) else Seq.empty
+      val producerOH = VecInit((0 until nExu).map { p =>
+        if (producers.contains(p)) in.bits.exuSources(s) === (p + 1).U else false.B
+      })
 
       def selectSource(data: Vec[UInt], valid: Vec[Bool]): UInt =
         Mux1H(producerOH, (0 until nExu).map(p => Mux(valid(p), data(p), 0.U(params.xlen.W))))

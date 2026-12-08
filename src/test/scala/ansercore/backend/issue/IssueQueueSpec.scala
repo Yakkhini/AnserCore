@@ -52,7 +52,6 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
       dut.io.wakeUpFromIQ(i).bits.loadDependency.foreach(_.poke(0.U))
       dut.io.wakeUpFromIQ(i).bits.is0Lat.poke(false.B)
       dut.io.wakeUpFromIQ(i).bits.robIdx.poke(0.U)
-      dut.io.wakeUpFromIQ(i).bits.rcDest.foreach(_.poke(0.U))
     }
     for (i <- 0 until iq.numDeq) {
       dut.io.exuBusy(i).poke(0.U)
@@ -115,6 +114,33 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   behavior of "AnsIssueQueue"
+
+  for (enabled <- Seq(false, true)) {
+    it should s"count occupancy and retried attempts only when statistics are enabled (enabled=$enabled)" in {
+      test(new AnsIssueQueue(params.copy(enableIssuePerf = enabled), iq))
+        .withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+          reset(dut)
+          val idleCycles  = dut.io.perf.occupancy(0).peek().litValue
+          dut.clock.step(3)
+          dut.io.perf.occupancy(0).expect((idleCycles + (if (enabled) 3 else 0)).U)
+          pushAlu(dut, pdest  = 3, robIdx = 1)
+          dut.clock.step()
+          dut.io.deq(0).valid.expect(true.B)
+          dut.io.perf.attempts.expect((if (enabled) 1 else 0).U)
+          dut.io.perf.retries.expect(0.U)
+          dut.io.data0Resp(0).valid.poke(true.B)
+          dut.io.data0Resp(0).bits.resp.poke(IssueRespType.block.U)
+          dut.clock.step()
+          dut.io.data0Resp(0).valid.poke(false.B)
+          dut.clock.step()
+          dut.io.deq(0).valid.expect(true.B)
+          dut.io.perf.attempts.expect((if (enabled) 2 else 0).U)
+          dut.io.perf.retries.expect((if (enabled) 1 else 0).U)
+          respond(dut, robIdx = 1)
+          dut.io.status.validCnt.expect(0.U)
+        }
+    }
+  }
 
   it should "select operand metadata from enqueue entry 1 when entry 0 is waiting" in {
     test(new AnsIssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
@@ -334,7 +360,6 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
         dut.io.wakeUpFromIQ(0).bits.is0Lat.poke(wIs0Lat.B)
         dut.io.wakeUpFromIQ(0).bits.robIdx.poke(0.U)
         dut.io.wakeUpFromIQ(0).bits.loadDependency.foreach(_.poke(0.U))
-        dut.io.wakeUpFromIQ(0).bits.rcDest.foreach(_.poke(0.U))
 
         if (dut.io.deq(0).valid.peek().litToBoolean) {
           val pdest = dut.io.deq(0).bits.common.pdest.peek().litValue.toInt

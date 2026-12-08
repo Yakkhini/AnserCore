@@ -1,7 +1,7 @@
 /* IssueQueue top level (design section 5.2). Entries contains EnqEntry and ComplexEntry pools with per-port
  * FU/writeback busy tables, per-pool age matrices and per-dequeue MultiWakeupQueues. No SimpleEntry is used.
- * Uncertain div/csr/fence/fdiv/ldu/stu/mou operations wake only through WB. Merged WakeupQueue outputs are
- * registered once to break IQ combinational loops.
+ * Uncertain arithmetic wakes through WB; LSU load wakes arrive through MemScheduler. Fixed WakeupQueue outputs
+ * are registered once to break IQ combinational loops.
  */
 package ansercore.backend.issue
 
@@ -27,7 +27,7 @@ class AnsIssueQueue(
   val entries = Module(new AnsEntries(params, iq))
 
   // ------------------------------------------------------------------
-  // Enqueue conversion from Dispatch DynInst to EntryBundle.
+  // Enqueue conversion from the scheduler request to EntryBundle.
   // ------------------------------------------------------------------
   def makeEntryBundle(uop: AnsScheduleRequest): AnsEntryBundle = {
     val entry = Wire(new AnsEntryBundle(params, iq))
@@ -40,14 +40,14 @@ class AnsIssueQueue(
     entry.status.hasIssued  := false.B
     entry.status.issueTimer := AnsIssueTimer.saturated.U(AnsIssueTimer.width.W)
     entry.status.deqPortIdx := 0.U
-    for (j <- 0 until params.numSrc) {
+    for (j <- 0 until iq.numSrc) {
       val srcType = uop.srcType(j)
       val isReg   = SrcType.isRegister(srcType)
       val useRc   = if (params.enableRegCache) uop.useRegCache.get(j) else false.B
       entry.status.srcStatus(j).psrc              := uop.psrc(j)
       entry.status.srcStatus(j).srcType           := srcType
       entry.status.srcStatus(j).srcState          := Mux(
-        !isReg || (SrcType.isInteger(srcType) && uop.psrc(j) === 0.U) || useRc,
+        !isReg || (SrcType.isInteger(srcType) && uop.psrc(j) === 0.U),
         SourceState.ready.U,
         Mux(LoadShouldCancel(uop.srcLoadDependency(j), io.ldCancel), SourceState.waiting.U, uop.srcState(j)),
       )
@@ -72,6 +72,11 @@ class AnsIssueQueue(
   val enqEntryBundles = Wire(Vec(numEnq, new AnsEntryBundle(params, iq)))
   for (i <- 0 until numEnq) {
     enqEntryBundles(i) := makeEntryBundle(io.enq(i).bits)
+    when(io.enq(i).valid) {
+      for (s <- iq.numSrc until params.numSrc) {
+        assert(!SrcType.isRegister(io.enq(i).bits.srcType(s)), "trimmed IQ source contains a register")
+      }
+    }
     io.enq(i).ready    := entries.io.enqEntryEnqReady(i) && enqNotFlush
   }
 
@@ -82,17 +87,17 @@ class AnsIssueQueue(
   val wakeUpIQD1    = RegNext(io.wakeUpFromIQ, 0.U.asTypeOf(io.wakeUpFromIQ))
   val data0CancelD1 = RegNext(io.data0Cancel, 0.U.asTypeOf(io.data0Cancel))
 
-  entries.io.flush           := io.flush
-  entries.io.wakeUpFromWB    := io.wakeUpFromWB
-  entries.io.wakeUpFromIQ    := io.wakeUpFromIQ
-  entries.io.data0Cancel     := io.data0Cancel
-  entries.io.ldCancel        := io.ldCancel
-  entries.io.enqWakeUpWB1    := wakeUpWBD1
-  entries.io.enqWakeUpIQ1    := wakeUpIQD1
-  entries.io.enqLdCancel1    := RegNext(io.ldCancel, 0.U.asTypeOf(io.ldCancel))
-  entries.io.enqData0Cancel1 := data0CancelD1
-  entries.io.data0Resp       := io.data0Resp
-  entries.io.data1Resp       := io.data1Resp
+  entries.io.flush               := io.flush
+  entries.io.wakeUpFromWB        := io.wakeUpFromWB
+  entries.io.wakeUpFromIQ        := io.wakeUpFromIQ
+  entries.io.data0Cancel         := io.data0Cancel
+  entries.io.ldCancel            := io.ldCancel
+  entries.io.history.wb          := wakeUpWBD1
+  entries.io.history.iqWakeup    := wakeUpIQD1
+  entries.io.history.loadCancel  := RegNext(io.ldCancel, 0.U.asTypeOf(io.ldCancel))
+  entries.io.history.data0Cancel := data0CancelD1
+  entries.io.data0Resp           := io.data0Resp
+  entries.io.data1Resp           := io.data1Resp
   entries.io.memFeedback.foreach(_ := io.memFeedback.get)
   for (i <- 0 until numEnq) {
     entries.io.enq(i).valid := io.enq(i).fire
@@ -264,9 +269,17 @@ class AnsIssueQueue(
 
     val payload = entry.bits.payload
 
-    deqBeforeDly(d).bits.srcType := entry.bits.srcType
-    deqBeforeDly(d).bits.psrc    := entry.bits.psrc
-    deqBeforeDly(d).bits.regCacheIdx.foreach(_ := entry.bits.regCacheIdx.get)
+    for (s <- 0 until params.numSrc) {
+      deqBeforeDly(d).bits.srcType(s)            := SrcType.none.U
+      deqBeforeDly(d).bits.common.dataSources(s) := DataSource.zero.U
+    }
+    for (s <- 0 until iq.numSrc) {
+      deqBeforeDly(d).bits.srcType(s)            := entry.bits.srcType(s)
+      deqBeforeDly(d).bits.psrc(s)               := entry.bits.psrc(s)
+      deqBeforeDly(d).bits.regCacheIdx.foreach(_(s) := entry.bits.regCacheIdx.get(s))
+      deqBeforeDly(d).bits.common.dataSources(s) := entry.bits.dataSources(s)
+      deqBeforeDly(d).bits.common.exuSources(s)  := entry.bits.exuSources(s)
+    }
     deqBeforeDly(d).bits.immType := payload.immType
 
     val common = deqBeforeDly(d).bits.common
@@ -287,8 +300,6 @@ class AnsIssueQueue(
     common.anchor.foreach { a => a.ftqPtr := payload.ftqPtr; a.ftqOffset := payload.ftqOffset }
     common.lqIndex.foreach(_ := payload.lqIdx)
     common.sqIndex.foreach(_ := payload.sqIdx)
-    common.dataSources     := entry.bits.dataSources
-    common.exuSources      := entry.bits.exuSources
     common.loadDependency  := entry.bits.loadDependency
 
     deqDlyValid(d) := deqBeforeDly(d).valid
@@ -334,7 +345,6 @@ class AnsIssueQueue(
       wq.io.enq.bits.uop.pdest          := deqBeforeDly(d).bits.common.pdest
       wq.io.enq.bits.uop.loadDependency := deqBeforeDly(d).bits.common.loadDependency
       wq.io.enq.bits.uop.is0Lat         := lat === 0.U
-      wq.io.enq.bits.uop.rcDest.foreach(_ := 0.U)
 
       io.wakeupToIQ(d).valid := wq.io.deq.valid
       io.wakeupToIQ(d).bits  := wq.io.deq.bits
@@ -347,12 +357,26 @@ class AnsIssueQueue(
   // ------------------------------------------------------------------
   // Status.
   // ------------------------------------------------------------------
-  val othersValidCnt = PopCount(validVec.drop(numEnq))
   io.status.validCnt := PopCount(validVec)
 
   for (d <- 0 until numDeq) {
     io.validCntDeqVec(d) := PopCount((0 until numEntries).map { e =>
       validVec(e) && iq.portAccepts(d, fuTypeVec(e))
     })
+  }
+  io.perf := 0.U.asTypeOf(io.perf)
+  if (params.enableIssuePerf) {
+    def countEvents(event: UInt): UInt = {
+      val count = RegInit(0.U(32.W))
+      when(event =/= 0.U)(count := count + event)
+      count
+    }
+    for (n <- 0 to numEntries) io.perf.occupancy(n) := countEvents((PopCount(validVec) === n.U).asUInt)
+    io.perf.readyCount := countEvents(PopCount(canIssueVec))
+    io.perf.attempts   := countEvents(PopCount(deqBeforeDly.map(_.valid)))
+    io.perf.retries    := countEvents(PopCount(deqBeforeDly.zipWithIndex.map { case (d, i) =>
+      d.valid && !entries.io.deqEntry(i).bits.isFirstIssue
+    }))
+
   }
 }

@@ -50,39 +50,52 @@ final case class AnsFuConfig(
   )
 }
 
-/** Static ExeUnit properties. intRdPorts/fpRdPorts map source slots to PRF read ports (-1 means unused).
-  * intWbPort/fpWbPort identify writeback ports, with -1 meaning no writeback.
+/** A physical port and its static arbitration priority. */
+final case class AnsReadPort(port: Int, priority: Int = 0)  {
+  require(port >= 0 && priority >= 0)
+}
+final case class AnsWritePort(port: Int, priority: Int = 0) {
+  require(port >= 0 && priority >= 0)
+}
+
+/** Static EXU properties. Optional ports carry arbitration priority together with their physical index. Derived integer
+  * accessors retain the legacy -1 convention at existing wiring boundaries.
   */
 final case class AnsExuParams(
-  name:               String,
-  exuIdx:             Int,
-  schdType:           AnsSchedulerType,
-  fuConfigs:          Seq[AnsFuConfig],
-  intRdPorts:         Seq[Int],
-  intRdPriority:      Seq[Int]           = Seq.fill(3)(0),
-  fpRdPorts:          Seq[Int],
-  fpRdPriority:       Seq[Int]           = Seq.fill(3)(0),
-  intWbPort:          Int                = -1,
-  intWbPriority:      Int                = 0,
-  uncertainIntWbPort: Int                = -1,
-  fpWbPort:           Int                = -1,
-  fpWbPriority:       Int                = 0,
-  numRegSrc:          Int                = 3,
-  memRole:            Option[AnsMemRole] = None,
-  hasRedirect:        Boolean            = false,
-  needPc:             Boolean            = false,
+  name:              String,
+  exuIdx:            Int,
+  schdType:          AnsSchedulerType,
+  fuConfigs:         Seq[AnsFuConfig],
+  intReads:          Seq[Option[AnsReadPort]] = Seq.fill(3)(None),
+  fpReads:           Seq[Option[AnsReadPort]] = Seq.fill(3)(None),
+  intWrite:          Option[AnsWritePort]     = None,
+  uncertainIntWrite: Option[AnsWritePort]     = None,
+  fpWrite:           Option[AnsWritePort]     = None,
+  numRegSrc:         Int                      = 3,
+  memRole:           Option[AnsMemRole]       = None,
+  hasRedirect:       Boolean                  = false,
+  needPc:            Boolean                  = false,
 ) {
+  def intRdPorts: Seq[Int]    = intReads.map(_.fold(-1)(_.port))
+  def fpRdPorts: Seq[Int]     = fpReads.map(_.fold(-1)(_.port))
+  def intRdPriority: Seq[Int] = intReads.map(_.fold(0)(_.priority))
+  def fpRdPriority: Seq[Int]  = fpReads.map(_.fold(0)(_.priority))
+  def intWbPort: Int          = intWrite.fold(-1)(_.port)
+  def fpWbPort: Int           = fpWrite.fold(-1)(_.port)
+  def uncertainIntWbPort: Int = uncertainIntWrite.fold(-1)(_.port)
+  def intWbPriority: Int      = intWrite.fold(0)(_.priority)
+  def fpWbPriority: Int       = fpWrite.fold(0)(_.priority)
+  def sourceCount: Int        = (intReads.zip(fpReads).lastIndexWhere { case (i, f) => i.nonEmpty || f.nonEmpty } + 1).max(1)
+  def hasAlu: Boolean         = fuTypes.contains(FuType.alu)
+  for (ports <- Seq(intRdPorts, fpRdPorts)) {
+    require(ports.filter(_ >= 0).distinct.size == ports.count(_ >= 0), s"$name sources share a physical read port")
+  }
+
   require(fuConfigs.nonEmpty, s"$name must contain at least one FU")
   require(exuIdx >= 0, s"$name EXU index must be non-negative")
   require(numRegSrc > 0, s"$name must have at least one source slot")
   require(fuConfigs.map(_.fuType).distinct.size == fuConfigs.size, s"$name FU types must be unique")
   require(intRdPorts.length == numRegSrc && fpRdPorts.length == numRegSrc, s"$name read-port count mismatch")
-  require(intRdPriority.length == numRegSrc && fpRdPriority.length == numRegSrc, s"$name read-priority count mismatch")
-  require((intRdPorts ++ fpRdPorts).forall(_ >= -1), s"$name read ports must be -1 or non-negative")
-  require((intRdPriority ++ fpRdPriority).forall(_ >= 0), s"$name read priorities must be non-negative")
-  require(uncertainIntWbPort >= -1, s"$name uncertain completion port must be -1 or non-negative")
-  require(intWbPort >= -1 && fpWbPort >= -1, s"$name writeback ports must be -1 or non-negative")
-  require(intWbPriority >= 0 && fpWbPriority >= 0, s"$name writeback priorities must be non-negative")
 
   if (splitUncertain) {
     val grouped = uncertainGroups.flatten
@@ -205,8 +218,6 @@ final case class AnsIssueQueueParams(
   numEntries:         Int,
   numEnq:             Int,
   wakeupSourceExuIdx: Seq[Int],
-  isFp:               Boolean,
-  isMem:              Boolean,
 ) {
   require(exus.nonEmpty, s"$name must have at least one dequeue port")
   require(numEntries > numEnq, s"$name needs at least one OthersEntry")
@@ -215,10 +226,6 @@ final case class AnsIssueQueueParams(
   require(iqIdx >= 0, s"$name IQ index must be non-negative")
   require(exus.map(_.exuIdx).distinct.size == exus.size, s"$name EXU indices must be unique")
   require(exus.forall(_.schdType == schdType), s"$name EXUs must belong to the same scheduler type")
-  require(
-    isFp == (schdType == AnsFpScheduler) && isMem == (schdType == AnsMemScheduler),
-    s"$name domain flags disagree with scheduler type",
-  )
   require(
     wakeupSourceExuIdx.distinct.size == wakeupSourceExuIdx.size && wakeupSourceExuIdx.forall(_ >= 0),
     s"$name wakeup source indices must be unique and non-negative",
@@ -242,6 +249,24 @@ final case class AnsIssueQueueParams(
     },
     s"$name dequeue ports must use disjoint PRF ports",
   )
+
+  def isFp: Boolean                                        = schdType == AnsFpScheduler
+  def isMem: Boolean                                       = schdType == AnsMemScheduler
+  def numSrc: Int                                          = exus.map(_.sourceCount).max
+  def readsInt: Boolean                                    = exus.exists(_.readIntRf)
+  def readsFp: Boolean                                     = exus.exists(_.readFpRf)
+  def sourceReadsInt(slot: Int): Boolean                   = exus.exists(_.intRdPorts(slot) >= 0)
+  def sourceReadsFp(slot:  Int): Boolean                   = exus.exists(_.fpRdPorts(slot) >= 0)
+  def sourceCanWakeFrom(slot: Int, producer: Int): Boolean = {
+    val exu      = AnsIssueParams.exuByIndex(producer)
+    // FEX integer results and FP loads wait for actual WB; integer loads use LSU wakeup.
+    val integer  = sourceReadsInt(slot) && ((exu.writesInt && !exu.isFpExeUnit) || exu.isLoad)
+    val floating = sourceReadsFp(slot) && exu.writesFp
+    integer || floating
+  }
+  def wbWakeUpIndices: Seq[Int]                            =
+    (if (readsInt) 0 until AnsIssueParams.nIntWb else Seq.empty) ++
+      (if (readsFp) (0 until AnsIssueParams.nFpWb).map(_ + AnsIssueParams.nIntWb) else Seq.empty)
 
   def needsMemFeedback: Boolean = exus.exists(_.needsMemFeedback)
 
@@ -270,8 +295,8 @@ final case class AnsIssueQueueParams(
   def issueBundleParams: IssueQueueParams =
     IssueQueueParams(numEntries = AnsIssueParams.maxEntries, wakeupSourceExuIdx = wakeupSourceExuIdx)
 
-  /** Each IQ observes all integer and FP writeback ports and filters domains by srcType. */
-  def wbWakeUpCount: Int = AnsIssueParams.nIntWb + AnsIssueParams.nFpWb
+  /** Only register domains read by this IQ are broadcast locally. */
+  def wbWakeUpCount: Int = wbWakeUpIndices.size
 
   /** Whether a dequeue port accepts a fuType. */
   def portAccepts(deqIdx: Int, fuType: UInt): Bool = {
@@ -348,40 +373,32 @@ object AnsIssueParams {
     AnsFuConfig(name, fuType, AnsUncertainLatency, writesIntRf = writesInt, writesFpRf = writesFp)
 
   private def exu(
-    name:                             String,
-    exuIdx:                           Int,
-    schdType:                         AnsSchedulerType,
-    fuConfigs:                        Seq[AnsFuConfig],
-    intRdPorts:                       Seq[Int]           = Seq(-1, -1, -1),
-    intRdPriority:                    Seq[Int]           = Seq(0, 0, 0),
-    fpRdPorts:                        Seq[Int]           = Seq(-1, -1, -1),
-    fpRdPriority:                     Seq[Int]           = Seq(0, 0, 0),
-    intWbPort:                        Int                = -1,
-    intWbPriority:                    Int                = 0,
-    uncertainIntWbPort:               Int                = -1,
-    fpWbPort:                         Int                = -1,
-    fpWbPriority:                     Int                = 0,
-    memRole:                          Option[AnsMemRole] = None,
-    hasRedirect:                      Boolean            = false,
-    needPc:                           Boolean            = false,
+    name:                           String,
+    exuIdx:                         Int,
+    schdType:                       AnsSchedulerType,
+    fuConfigs:                      Seq[AnsFuConfig],
+    intReads:                       Seq[Option[AnsReadPort]] = Seq.fill(3)(None),
+    fpReads:                        Seq[Option[AnsReadPort]] = Seq.fill(3)(None),
+    intWrite:                       Option[AnsWritePort]     = None,
+    uncertainIntWrite:              Option[AnsWritePort]     = None,
+    fpWrite:                        Option[AnsWritePort]     = None,
+    memRole:                        Option[AnsMemRole]       = None,
+    hasRedirect:                    Boolean                  = false,
+    needPc:                         Boolean                  = false,
   ): AnsExuParams =
     AnsExuParams(
-      name               = name,
-      exuIdx             = exuIdx,
-      schdType           = schdType,
-      fuConfigs          = fuConfigs,
-      intRdPorts         = intRdPorts,
-      intRdPriority      = intRdPriority,
-      fpRdPorts          = fpRdPorts,
-      fpRdPriority       = fpRdPriority,
-      intWbPort          = intWbPort,
-      intWbPriority      = intWbPriority,
-      uncertainIntWbPort = uncertainIntWbPort,
-      fpWbPort           = fpWbPort,
-      fpWbPriority       = fpWbPriority,
-      memRole            = memRole,
-      hasRedirect        = hasRedirect,
-      needPc             = needPc,
+      name              = name,
+      exuIdx            = exuIdx,
+      schdType          = schdType,
+      fuConfigs         = fuConfigs,
+      intReads          = intReads,
+      fpReads           = fpReads,
+      intWrite          = intWrite,
+      uncertainIntWrite = uncertainIntWrite,
+      fpWrite           = fpWrite,
+      memRole           = memRole,
+      hasRedirect       = hasRedirect,
+      needPc            = needPc,
     )
 
   // Global ExeUnit order follows the issue-port order below.  Keep it stable:
@@ -392,10 +409,8 @@ object AnsIssueParams {
       0,
       AnsIntScheduler,
       Seq(fixed(FuType.alu, 0, "alu")),
-      intRdPorts         = Seq(0, 1, -1),
-      intRdPriority      = Seq(0, 0, 0),
-      intWbPort          = 0,
-      intWbPriority      = 0,
+      intReads          = Seq(Some(AnsReadPort(0, 0)), Some(AnsReadPort(1, 0)), None),
+      intWrite          = Some(AnsWritePort(0, 0)),
     ),
     exu(
       "MUL0",
@@ -408,21 +423,17 @@ object AnsIssueParams {
         uncertain(FuType.csr, "csr"),
         uncertain(FuType.fence, "fence", writesInt = false),
       ),
-      intRdPorts         = Seq(4, 5, -1),
-      intRdPriority      = Seq(1, 1, 0),
-      intWbPort          = 1,
-      intWbPriority      = 1,
-      uncertainIntWbPort = 3,
+      intReads          = Seq(Some(AnsReadPort(4, 1)), Some(AnsReadPort(5, 1)), None),
+      intWrite          = Some(AnsWritePort(1, 1)),
+      uncertainIntWrite = Some(AnsWritePort(3)),
     ),
     exu(
       "ALU1",
       2,
       AnsIntScheduler,
       Seq(fixed(FuType.alu, 0, "alu")),
-      intRdPorts         = Seq(2, 3, -1),
-      intRdPriority      = Seq(0, 0, 0),
-      intWbPort          = 1,
-      intWbPriority      = 0,
+      intReads          = Seq(Some(AnsReadPort(2, 0)), Some(AnsReadPort(3, 0)), None),
+      intWrite          = Some(AnsWritePort(1, 0)),
     ),
     exu(
       "MUL1",
@@ -432,32 +443,26 @@ object AnsIssueParams {
         fixed(FuType.mul, 2, "mul"),
         fixed(FuType.bku, 2, "bku"),
       ),
-      intRdPorts         = Seq(0, 1, -1),
-      intRdPriority      = Seq(1, 1, 0),
-      intWbPort          = 2,
-      intWbPriority      = 1,
+      intReads          = Seq(Some(AnsReadPort(0, 1)), Some(AnsReadPort(1, 1)), None),
+      intWrite          = Some(AnsWritePort(2, 1)),
     ),
     exu(
       "ALU2",
       4,
       AnsIntScheduler,
       Seq(fixed(FuType.alu, 0, "alu")),
-      intRdPorts         = Seq(4, 5, -1),
-      intRdPriority      = Seq(0, 0, 0),
-      intWbPort          = 2,
-      intWbPriority      = 0,
+      intReads          = Seq(Some(AnsReadPort(4, 0)), Some(AnsReadPort(5, 0)), None),
+      intWrite          = Some(AnsWritePort(2, 0)),
     ),
     exu(
       "BJU0",
       5,
       AnsIntScheduler,
       Seq(fixed(FuType.brh, 0, "brh"), fixed(FuType.jmp, 0, "jmp")),
-      intRdPorts         = Seq(2, 3, -1),
-      intRdPriority      = Seq(1, 1, 0),
-      intWbPort          = 0,
-      intWbPriority      = 1,
-      hasRedirect        = true,
-      needPc             = true,
+      intReads          = Seq(Some(AnsReadPort(2, 1)), Some(AnsReadPort(3, 1)), None),
+      intWrite          = Some(AnsWritePort(0, 1)),
+      hasRedirect       = true,
+      needPc            = true,
     ),
   )
 
@@ -471,24 +476,18 @@ object AnsIssueParams {
         fixed(FuType.fmac, 3, "fmac", writesInt = false, writesFp = true),
         fixed(FuType.fcvt, 2, "fcvt", writesInt = true, writesFp  = true),
       ),
-      intRdPorts    = Seq(0, -1, -1),
-      intRdPriority = Seq(2, 0, 0),
-      fpRdPorts     = Seq(0, 1, 2),
-      fpRdPriority  = Seq(0, 0, 0),
-      intWbPort     = 1,
-      intWbPriority = 2,
-      fpWbPort      = 0,
-      fpWbPriority  = 0,
+      intReads = Seq(Some(AnsReadPort(0, 2)), None, None),
+      fpReads  = Seq(Some(AnsReadPort(0, 0)), Some(AnsReadPort(1, 0)), Some(AnsReadPort(2, 0))),
+      intWrite = Some(AnsWritePort(1, 2)),
+      fpWrite  = Some(AnsWritePort(0, 0)),
     ),
     exu(
       "FEX1",
       7,
       AnsFpScheduler,
       Seq(uncertain(FuType.fdiv, "fdiv", writesInt = false, writesFp = true)),
-      fpRdPorts     = Seq(3, 4, -1),
-      fpRdPriority  = Seq(0, 0, 0),
-      fpWbPort      = 1,
-      fpWbPriority  = 0,
+      fpReads  = Seq(Some(AnsReadPort(3, 0)), Some(AnsReadPort(4, 0)), None),
+      fpWrite  = Some(AnsWritePort(1, 0)),
     ),
     exu(
       "FEX2",
@@ -498,12 +497,9 @@ object AnsIssueParams {
         fixed(FuType.falu, 1, "falu", writesInt = true, writesFp  = true),
         fixed(FuType.fmac, 3, "fmac", writesInt = false, writesFp = true),
       ),
-      fpRdPorts     = Seq(0, 1, 2),
-      fpRdPriority  = Seq(1, 1, 1),
-      intWbPort     = 2,
-      intWbPriority = 3,
-      fpWbPort      = 2,
-      fpWbPriority  = 0,
+      fpReads  = Seq(Some(AnsReadPort(0, 1)), Some(AnsReadPort(1, 1)), Some(AnsReadPort(2, 1))),
+      intWrite = Some(AnsWritePort(2, 3)),
+      fpWrite  = Some(AnsWritePort(2, 0)),
     ),
   )
 
@@ -515,18 +511,16 @@ object AnsIssueParams {
       9,
       AnsMemScheduler,
       Seq(uncertain(FuType.ldu, "ldu", writesInt = true, writesFp = true)),
-      intRdPorts    = Seq(6, -1, -1),
-      intRdPriority = Seq(0, 0, 0),
-      memRole       = Some(AnsLoad),
+      intReads = Seq(Some(AnsReadPort(6, 0)), None, None),
+      memRole  = Some(AnsLoad),
     ),
     exu(
       "LDU1",
       10,
       AnsMemScheduler,
       Seq(uncertain(FuType.ldu, "ldu", writesInt = true, writesFp = true)),
-      intRdPorts    = Seq(7, -1, -1),
-      intRdPriority = Seq(0, 0, 0),
-      memRole       = Some(AnsLoad),
+      intReads = Seq(Some(AnsReadPort(7, 0)), None, None),
+      memRole  = Some(AnsLoad),
     ),
     exu(
       "STA0",
@@ -536,9 +530,8 @@ object AnsIssueParams {
         uncertain(FuType.stu, "stu", writesInt = false, writesFp = false),
         uncertain(FuType.mou, "mou", writesInt = false, writesFp = false),
       ),
-      intRdPorts    = Seq(3, -1, -1),
-      intRdPriority = Seq(2, 0, 0),
-      memRole       = Some(AnsStoreAddress),
+      intReads = Seq(Some(AnsReadPort(3, 2)), None, None),
+      memRole  = Some(AnsStoreAddress),
     ),
     exu(
       "STD0",
@@ -548,11 +541,9 @@ object AnsIssueParams {
         uncertain(FuType.stu, "stu", writesInt = false, writesFp = false),
         uncertain(FuType.mou, "mou", writesInt = false, writesFp = false),
       ),
-      intRdPorts    = Seq(5, -1, -1),
-      intRdPriority = Seq(2, 0, 0),
-      fpRdPorts     = Seq(5, -1, -1),
-      fpRdPriority  = Seq(0, 0, 0),
-      memRole       = Some(AnsStoreData),
+      intReads = Seq(Some(AnsReadPort(5, 2)), None, None),
+      fpReads  = Seq(Some(AnsReadPort(5, 0)), None, None),
+      memRole  = Some(AnsStoreData),
     ),
   )
 
@@ -563,7 +554,13 @@ object AnsIssueParams {
     case lane => Some(lane)
   }
 
-  val allExus: Seq[AnsExuParams] = intExus ++ fpExus ++ memExus
+  val allExus: Seq[AnsExuParams]    = intExus ++ fpExus ++ memExus
+  val pcReadExus: Seq[AnsExuParams] = allExus.filter(_.hasAlu)
+  val bjuExu: AnsExuParams          = {
+    val branches = allExus.filter(_.hasRedirect)
+    require(branches.size == 1 && pcReadExus.size == 3)
+    branches.head
+  }
 
   /** Busy-table slots need one bit per supported fixed writeback latency. */
   val wbBusyTableWidth: Int = {
@@ -619,8 +616,6 @@ object AnsIssueParams {
         numEntries         = 20,
         numEnq             = 2,
         wakeupSourceExuIdx = intWakeAll,
-        isFp               = false,
-        isMem              = false,
       ),
       AnsIssueQueueParams(
         name               = "Int-IQ1",
@@ -630,8 +625,6 @@ object AnsIssueParams {
         numEntries         = 20,
         numEnq             = 2,
         wakeupSourceExuIdx = intWakeAll,
-        isFp               = false,
-        isMem              = false,
       ),
       AnsIssueQueueParams(
         name               = "Int-IQ2",
@@ -641,8 +634,6 @@ object AnsIssueParams {
         numEntries         = 20,
         numEnq             = 2,
         wakeupSourceExuIdx = intWakeAll,
-        isFp               = false,
-        isMem              = false,
       ),
     ),
   )
@@ -658,8 +649,6 @@ object AnsIssueParams {
         numEntries         = 16,
         numEnq             = 2,
         wakeupSourceExuIdx = fpWakeAll,
-        isFp               = true,
-        isMem              = false,
       ),
       AnsIssueQueueParams(
         name               = "FP-IQ1",
@@ -669,8 +658,6 @@ object AnsIssueParams {
         numEntries         = 16,
         numEnq             = 2,
         wakeupSourceExuIdx = fpWakeAll,
-        isFp               = true,
-        isMem              = false,
       ),
     ),
   )
@@ -685,9 +672,7 @@ object AnsIssueParams {
         exus               = Seq(memExus(0)),
         numEntries         = 16,
         numEnq             = 2,
-        wakeupSourceExuIdx = memWakeAll,
-        isFp               = false,
-        isMem              = true,
+        wakeupSourceExuIdx = intWakeAll,
       ),
       AnsIssueQueueParams(
         name               = "LDU1",
@@ -696,9 +681,7 @@ object AnsIssueParams {
         exus               = Seq(memExus(1)),
         numEntries         = 16,
         numEnq             = 2,
-        wakeupSourceExuIdx = memWakeAll,
-        isFp               = false,
-        isMem              = true,
+        wakeupSourceExuIdx = intWakeAll,
       ),
       AnsIssueQueueParams(
         name               = "STA0",
@@ -707,9 +690,7 @@ object AnsIssueParams {
         exus               = Seq(memExus(2)),
         numEntries         = 16,
         numEnq             = 2,
-        wakeupSourceExuIdx = memWakeAll,
-        isFp               = false,
-        isMem              = true,
+        wakeupSourceExuIdx = intWakeAll,
       ),
       // STD0 is fed by AnsSchedulerMem from STA0, not by Dispatch.
       AnsIssueQueueParams(
@@ -720,8 +701,6 @@ object AnsIssueParams {
         numEntries         = 16,
         numEnq             = 2,
         wakeupSourceExuIdx = memWakeAll,
-        isFp               = false,
-        isMem              = true,
       ),
     ),
   )

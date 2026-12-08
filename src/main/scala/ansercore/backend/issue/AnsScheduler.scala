@@ -26,6 +26,8 @@ abstract class AnsSchedulerBase[I <: AnsSchedulerIO](
   protected val iqs: Seq[AnsIssueQueue] =
     schd.iqs.map(p => Module(new AnsIssueQueue(params, p)))
 
+  io.perf.zip(iqs).foreach { case (out, iq) => out := iq.io.perf }
+
   protected val iqByName: Map[String, AnsIssueQueue] =
     schd.iqs.zip(iqs).map { case (p, m) => p.name -> m }.toMap
 
@@ -54,7 +56,7 @@ abstract class AnsSchedulerBase[I <: AnsSchedulerIO](
     iq.io.flush        := io.flush
     iq.io.ldCancel     := io.ldCancel
     iq.io.data0Cancel  := io.fromDataPath.data0Cancel
-    iq.io.wakeUpFromWB := wbWakeups
+    iq.io.wakeUpFromWB := VecInit(iqParams.wbWakeUpIndices.map(wbWakeups(_)))
     iqParams.wakeupSourceExuIdx.zipWithIndex.foreach { case (exuIdx, k) =>
       iq.io.wakeUpFromIQ(k) := io.wakeupIn(exuIdx)
     }
@@ -74,7 +76,6 @@ abstract class AnsSchedulerBase[I <: AnsSchedulerIO](
 
       io.wakeupOut(exu.exuIdx).valid := iq.io.wakeupToIQ(d).valid
       io.wakeupOut(exu.exuIdx).bits  := iq.io.wakeupToIQ(d).bits
-      io.wakeupOut(exu.exuIdx).bits.rcDest.foreach(_ := io.fromDataPath.rcDest.get(exu.exuIdx))
 
       io.IQValidNumVec(exu.exuIdx) := iq.io.validCntDeqVec(d)
     }

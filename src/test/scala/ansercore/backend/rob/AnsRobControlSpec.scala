@@ -219,7 +219,7 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
   behavior of "AnsRobRedirect"
   it should "broadcast the oldest candidate, prefer precise traps on ties and reject stale branches" in {
     test(new AnsRobRedirect(p, c, 2)) { d =>
-      d.io.precisePending.poke(false.B)
+      d.io.preciseBoundaryPending.poke(false.B)
       zero(d.io.rob); zero(d.io.branches); zero(d.io.head); zero(d.io.tail)
       d.io.head.value.poke(120.U); d.io.tail.flag.poke(true.B); d.io.tail.value.poke(12.U)
       d.io.branches(0).valid.poke(true.B); d.io.branches(0).bits.robIdx.poke(132.U)
@@ -241,7 +241,7 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
   it should "withhold branch completion while the precise boundary owns its cancellation" in {
     test(new AnsRobRedirect(p, c, 1)) { d =>
       zero(d.io.rob); zero(d.io.branches); zero(d.io.head); zero(d.io.tail)
-      d.io.tail.value.poke(2.U); d.io.precisePending.poke(true.B)
+      d.io.tail.value.poke(2.U); d.io.preciseBoundaryPending.poke(true.B)
       d.io.branches(0).valid.poke(true.B); d.io.branches(0).bits.robIdx.poke(1.U)
       d.io.branchAccepted(0).expect(false.B); d.clock.step(); d.io.out.valid.expect(false.B)
       d.io.rob.valid.poke(true.B); d.io.rob.bits.robIdx.poke(1.U)
@@ -288,7 +288,7 @@ class AnsRobControlSpec extends AnyFlatSpec with ChiselScalatestTester with Matc
       d.io.commits.commitValid(0).expect(false.B)
       d.io.candidates(0).normalReady.poke(true.B)
       d.io.commits.commitValid(0).expect(true.B); d.io.commits.commitValid(1).expect(false.B)
-      d.io.boundary.valid.expect(true.B); d.io.boundary.bits.cut.expect(1.U)
+      d.io.boundary.valid.expect(true.B); d.io.boundary.bits.flushStartRobIdx.expect(1.U)
       d.io.pcQuery.valid.expect(true.B); d.io.pcQuery.bits.successor.expect(true.B)
       d.io.nonSpecBusy.poke(true.B); d.io.commits.commitValid.foreach(_.expect(false.B))
     }

@@ -106,7 +106,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  private def redirectAndDrain(dut: AnsRename, robIdx: Int): Unit = {
+  private def redirectAndCheckRenameBlocked(dut: AnsRename, robIdx: Int): Unit = {
     dut.io.recovering.poke(true.B)
     dut.io.redirect.valid.poke(true.B)
     dut.io.redirect.bits.robIdx.poke(robIdx.U)
@@ -305,8 +305,8 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.debugIntSpec(1).expect(1.U)
       dut.io.debugIntFreeCount.expect(178.U)
 
-      // Redirect only cuts the instruction stream; drain must preserve speculative state.
-      redirectAndDrain(dut, 1)
+      // Redirect stops renaming; speculative mappings must remain intact until restore.
+      redirectAndCheckRenameBlocked(dut, 1)
       dut.io.debugIntSpec(1).expect(1.U)
       dut.io.debugIntFreeCount.expect(178.U)
       restore(dut, useSnapshot = true)
@@ -362,7 +362,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.debugIntSpec(1).expect(2.U)
       dut.io.debugIntFreeCount.expect(177.U)
 
-      redirectAndDrain(dut, 0)
+      redirectAndCheckRenameBlocked(dut, 0)
       dut.io.debugIntSpec(1).expect(2.U)
       dut.io.debugIntFreeCount.expect(177.U)
       restore(dut)

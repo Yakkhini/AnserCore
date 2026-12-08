@@ -22,11 +22,7 @@ class AnsEntrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.flush,
       dut.io.wakeUpFromWB,
       dut.io.wakeUpFromIQ,
-      dut.io.enqWakeUpWB1,
-      dut.io.enqWakeUpIQ1,
       dut.io.data0Cancel,
-      dut.io.enqData0Cancel1,
-      dut.io.enqLdCancel1,
       dut.io.ldCancel,
       dut.io.data0Resp,
       dut.io.data1Resp,
@@ -34,6 +30,7 @@ class AnsEntrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.deqPortIdxWrite,
       dut.io.transSel,
     ).foreach(zero)
+    dut.io.history.foreach(zero)
     dut.reset.poke(true.B)
     dut.clock.step()
     dut.reset.poke(false.B)
@@ -99,7 +96,7 @@ class AnsEntrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
   it should "form D1 current state before current wakeup and age its dependency once per boundary" in {
     test(new AnsEntry(params, iq, isEnq = true)) { dut =>
       init(dut)
-      wake(dut.io.enqWakeUpIQ1(1), 1)
+      wake(dut.io.history.get.iqWakeup(1), 1)
       dut.io.canIssue.expect(true.B)
       dut.io.dataSources(0).expect(DataSource.bypass.U)
       dut.io.loadDependency(0).expect(4.U)
@@ -114,8 +111,8 @@ class AnsEntrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.dataSources(0).expect(DataSource.registerFile.U)
       init(dut)
       dut.clock.step()
-      wake(dut.io.enqWakeUpIQ1(1), 1)
-      writeback(dut.io.enqWakeUpWB1(0))
+      wake(dut.io.history.get.iqWakeup(1), 1)
+      writeback(dut.io.history.get.wb(0))
       dut.io.canIssue.expect(false.B)
     }
   }
@@ -124,18 +121,18 @@ class AnsEntrySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     test(new AnsEntry(params, iq, isEnq = true)) { dut =>
       for (cancel <- 0 until 3) {
         init(dut)
-        wake(dut.io.enqWakeUpIQ1(0), 1, zeroLatency = true)
-        if (cancel == 0) dut.io.enqData0Cancel1(iq.wakeupSourceExuIdx.head).poke(true.B)
-        if (cancel == 1) dut.io.enqLdCancel1(0).first.poke(true.B)
+        wake(dut.io.history.get.iqWakeup(0), 1, zeroLatency = true)
+        if (cancel == 0) dut.io.history.get.data0Cancel(iq.wakeupSourceExuIdx.head).poke(true.B)
+        if (cancel == 1) dut.io.history.get.loadCancel(0).first.poke(true.B)
         if (cancel == 2) dut.io.ldCancel(0).second.poke(true.B)
         dut.io.canIssue.expect(false.B)
         dut.clock.step()
-        zero(dut.io.enqWakeUpIQ1)
+        zero(dut.io.history.get.iqWakeup)
         dut.io.canIssue.expect(false.B)
       }
       init(dut)
-      writeback(dut.io.enqWakeUpWB1(0))
-      wake(dut.io.enqWakeUpIQ1(0), 1)
+      writeback(dut.io.history.get.wb(0))
+      wake(dut.io.history.get.iqWakeup(0), 1)
       dut.io.canIssue.expect(true.B)
       dut.io.dataSources(0).expect(DataSource.registerFile.U)
       dut.io.loadDependency(0).expect(0.U)

@@ -21,9 +21,9 @@ private class AnsInterruptObservedBackend(allowTerminalFault: Boolean = false) e
     val memoryWritebacks = Output(UInt(3.W))
     val loadWrites       = Output(UInt(3.W))
   })
-  observe.trap.valid := csr.io.trap.valid
-  observe.trap.bits := csr.io.trap.bits
-  observe.trapFire  := csr.io.trap.fire
+  observe.trap.valid := csr.io.trapRequest.valid
+  observe.trap.bits := csr.io.trapRequest.bits
+  observe.trapFire  := csr.io.trapRequest.fire
   observe.interrupt := csr.io.interrupt.valid
   val memoryWb = wbDp.io.toRob.drop(AnsIssueParams.lsuResultCompletionBase)
   observe.memoryWritebacks := PopCount(memoryWb.map(_.valid))

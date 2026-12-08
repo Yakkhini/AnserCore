@@ -39,8 +39,8 @@ class AnsRetirePcQuery(params: BundleParams) extends AnsPcAnchor(params) {
   val successor = Bool()
 }
 
-/** CSR owns this record until the matching retirement query captures it. */
-class AnsSerialPc(val params: BundleParams) extends Bundle {
+/** Captured MRET/SRET destination; CSR owns it until the matching retirement query captures it. */
+class AnsXretTarget(val params: BundleParams) extends Bundle {
   val robIdx = UInt(params.robIndexWidth.W)
   val target = UInt(params.pcWidth.W)
 }

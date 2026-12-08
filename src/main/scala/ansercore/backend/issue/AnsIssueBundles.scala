@@ -26,7 +26,6 @@ class AnsIqWakeUp(val params: BundleParams = BundleParams()) extends Bundle {
   val pdest          = UInt(params.physicalRegWidth.W)
   val loadDependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
   val is0Lat         = Bool()
-  val rcDest         = Option.when(params.enableRegCache)(UInt(params.regCacheIndexWidth.W))
 }
 
 /** Tracking state for one source. */
@@ -61,7 +60,7 @@ class AnsEntryStatus(
 ) extends Bundle {
   val robIdx    = UInt(params.robIndexWidth.W)
   val fuType    = FuType()
-  val srcStatus = Vec(params.numSrc, new AnsSrcStatus(params))
+  val srcStatus = Vec(iq.numSrc, new AnsSrcStatus(params))
   val issued    = Bool()
 
   /** Entry has issued at least once; remains true during retries, unlike current issued state. */
@@ -178,14 +177,21 @@ class AnsSelectedEntry(val params: BundleParams, val iq: AnsIssueQueueParams) ex
   val fuType         = FuType()
   val payload        = new AnsIssuePayload(params, iq)
   val imm            = UInt(ImmPacking.width.W)
-  val srcType        = Vec(params.numSrc, SrcType())
-  val psrc           = Vec(params.numSrc, UInt(params.physicalRegWidth.W))
-  val regCacheIdx    = Option.when(params.enableRegCache)(Vec(params.numSrc, UInt(params.regCacheIndexWidth.W)))
-  val dataSources    = Vec(params.numSrc, DataSource())
-  val exuSources     = Vec(params.numSrc, UInt(log2Ceil(params.maxExuCount + 1).W))
+  val srcType        = Vec(iq.numSrc, SrcType())
+  val psrc           = Vec(iq.numSrc, UInt(params.physicalRegWidth.W))
+  val regCacheIdx    = Option.when(params.enableRegCache)(Vec(iq.numSrc, UInt(params.regCacheIndexWidth.W)))
+  val dataSources    = Vec(iq.numSrc, DataSource())
+  val exuSources     = Vec(iq.numSrc, UInt(log2Ceil(params.maxExuCount + 1).W))
   val loadDependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
   val isFirstIssue   = Bool()
   val cancel         = Bool()
+}
+
+class AnsIssueQueuePerf(val iq: AnsIssueQueueParams) extends Bundle {
+  val occupancy  = Vec(iq.numEntries + 1, UInt(32.W))
+  val readyCount = UInt(32.W)
+  val attempts   = UInt(32.W)
+  val retries    = UInt(32.W)
 }
 
 class AnsIssueQueueStatus extends Bundle {
@@ -206,10 +212,7 @@ class AnsEntriesIO(
   val data0Cancel  = Input(Vec(AnsIssueParams.nExu, Bool()))
   val ldCancel     = Vec(params.loadPipelineWidth, Flipped(new LoadCancel))
 
-  val enqWakeUpWB1    = Vec(iq.wbWakeUpCount, Flipped(Valid(new AnsWbWakeUp(params))))
-  val enqWakeUpIQ1    = Vec(iq.wakeupSourceExuIdx.size, Flipped(Valid(new AnsIqWakeUp(params))))
-  val enqLdCancel1    = Input(Vec(params.loadPipelineWidth, new LoadCancel))
-  val enqData0Cancel1 = Input(Vec(AnsIssueParams.nExu, Bool()))
+  val history = Input(new AnsEnqWakeupHistory(params, iq))
 
   val data0Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
   val data1Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
@@ -253,6 +256,7 @@ class AnsIssueQueueIO(
   /** Occupancy of this dequeue EXU's uncertain-latency slot; masks only candidates of the same FU. */
   val exuBusy = Vec(iq.numDeq, Input(UInt(FuType.width.W)))
 
+  val perf           = Output(new AnsIssueQueuePerf(iq))
   val status         = Output(new AnsIssueQueueStatus)
   val validCntDeqVec = Output(Vec(iq.numDeq, UInt(AnsIssueParams.iqValidNumWidth.W)))
 
@@ -286,6 +290,7 @@ class AnsSchedulerIO(
 
   val fromDispatch = Vec(schd.dispatchEnqPorts, Flipped(Decoupled(new AnsScheduleRequest(params))))
 
+  val perf            = Output(MixedVec(schd.iqs.map(new AnsIssueQueuePerf(_))))
   val writeBackWakeup = Vec(AnsIssueParams.nIntWb + AnsIssueParams.nFpWb, Flipped(Valid(new AnsWbWakeUp(params))))
 
   /** Registered global IQ wakeup bus, indexed by exuIdx. */

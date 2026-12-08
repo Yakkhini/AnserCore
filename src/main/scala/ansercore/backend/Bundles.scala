@@ -26,51 +26,55 @@ object Bundles {
     */
   final case class BundleParams(
     /** Integer datapath width. */
-    xlen:                Int          = 64,
+    xlen:                    Int          = 64,
     /** Width of reconstructed PCs and redirect targets. */
-    pcWidth:             Int          = 64,
+    pcWidth:                 Int          = 64,
     /** Encoded instruction width. */
-    instructionWidth:    Int          = 32,
+    instructionWidth:        Int          = 32,
     /** Number of register-like source operands. */
-    numSrc:              Int          = 3,
+    numSrc:                  Int          = 3,
     /** Integer source slots per lane; scalar int instructions have at most 2. */
-    numIntSrc:           Int          = 2,
+    numIntSrc:               Int          = 2,
     /** FP source slots per lane; only FP FMA needs 3 (numSrc defaults to 3). */
-    numFpSrc:            Int          = 3,
+    numFpSrc:                Int          = 3,
     /** Instructions grouped in one frontend block. */
-    fetchWidth:          Int          = 4,
+    fetchWidth:              Int          = 4,
     /** Fetch slots per FTQ entry; default matches 4 lanes with two halfword slots per lane. */
-    predictWidth:        Int          = 8,
+    predictWidth:            Int          = 8,
     /** Number of entries in the fetch target queue. */
-    ftqEntries:          Int          = 64,
+    ftqEntries:              Int          = 64,
     /** Logical register index width. */
-    logicalRegWidth:     Int          = 5,
+    logicalRegWidth:         Int          = 5,
     /** Physical register index width after rename. */
-    physicalRegWidth:    Int          = 8,
+    physicalRegWidth:        Int          = 8,
     /** ROB sequence index width. */
-    robIndexWidth:       Int          = 8,
+    robIndexWidth:           Int          = 8,
     /** Issue-queue and memory-queue index width. */
-    queueIndexWidth:     Int          = 8,
+    queueIndexWidth:         Int          = 8,
     /** Number of independently represented exception bits. */
-    exceptionBits:       Int          = 16,
+    exceptionBits:           Int          = 16,
     /** Rename width used to encode instruction size metadata. */
-    renameWidth:         Int          = 4,
-    commitWidth:         Int          = 4,
+    renameWidth:             Int          = 4,
+    commitWidth:             Int          = 4,
     /** Number of load-pipeline dependency slots per source. */
-    loadPipelineWidth:   Int          = 2,
+    loadPipelineWidth:       Int          = 2,
     /** Bits per load dependency slot. */
-    loadDependencyWidth: Int          = 2,
+    loadDependencyWidth:     Int          = 2,
     /** Maximum execution latency represented by busy tables. */
-    maxLatency:          Int          = 16,
+    maxLatency:              Int          = 16,
     /** Maximum execution units addressable by a source code. */
-    maxExuCount:         Int          = 16,
+    maxExuCount:             Int          = 16,
     /** Maximum number of replicated wakeup destinations. */
-    maxWakeupCopies:     Int          = 2,
+    maxWakeupCopies:         Int          = 2,
     /** Integer RegCache entries. */
-    intRegCacheEntries:  Int          = 16,
-    uop:                 AnsUopParams = AnsUopParams(),
+    intRegCacheEntries:      Int          = 16,
+    uop:                     AnsUopParams = AnsUopParams(),
     /** Elaborate the integer RegCache data/tag path. */
-    enableRegCache:      Boolean      = false,
+    enableRegCache:          Boolean      = false,
+    /** Coordinate all read ports for requests denied at least seven times. */
+    enableReadRetryPriority: Boolean      = true,
+    /** Elaborate per-IQ occupancy and issue counters; disabled outputs remain zero. */
+    enableIssuePerf:         Boolean      = false,
   ) {
     require(xlen > 0, "xlen must be positive")
     require(pcWidth > 0, "pcWidth must be positive")
@@ -194,7 +198,7 @@ object Bundles {
   }
 
   object SourceState {
-    val width   = 2
+    val width   = 1
     val ready   = 0
     val waiting = 1
 
@@ -203,7 +207,7 @@ object Bundles {
     def isReady(state: UInt): Bool = state === ready.U
   }
 
-  /* Operand source at dequeue. Bit 3 marks a registered source (PRF or RegCache) requiring a physical read port;
+  /* Operand source at dequeue. Bit 3 marks a PRF source requiring a physical read port; RegCache uses its own encoding.
    * other bits select the datum. The encoding follows the scalar backend reference so IQ and DataPath agree on
    * decay order.
    */

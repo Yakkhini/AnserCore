@@ -92,12 +92,12 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
     w.rfWen.poke(false.B)
     w.fpWen.poke(false.B)
     w.pdest.poke(0.U)
-    w.rcDest.foreach(_.poke(0.U))
     w.is0Lat.poke(false.B)
     w.loadDependency.foreach(_.poke(0.U))
   }
 
   private def resetDispatch(dut: AnsDispatch): Unit = {
+    dut.io.rcFill.foreach(ansercore.backend.issue.IssueTestUtils.zero)
     dut.reset.poke(true.B)
     idle(dut)
     dut.clock.step()
@@ -347,7 +347,7 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.fromRename(0).valid.poke(false.B)
       dut.io.fromRename(1).valid.poke(false.B)
 
-      // The allocated register stays busy; wakeup takes effect next cycle and writes tag 9 into RegCache slot 5.
+      // The allocated register stays busy; actual WB takes effect next cycle and writes tag 9 into RegCache slot 5.
       selectIQs(dut, Seq(FuType.alu))
       driveUop(
         dut,
@@ -363,10 +363,16 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.wakeUpAll.wakeUpInt(0).valid.poke(true.B)
       dut.io.wakeUpAll.wakeUpInt(0).bits.rfWen.poke(true.B)
       dut.io.wakeUpAll.wakeUpInt(0).bits.pdest.poke(9.U)
-      dut.io.wakeUpAll.wakeUpInt(0).bits.rcDest.get.poke(5.U)
+      dut.io.rcFill.get(0).valid.poke(true.B)
+      dut.io.rcFill.get(0).bits.tag.poke(9.U)
+      dut.io.rcFill.get(0).bits.slot.poke(5.U)
+      dut.io.wbPregsInt(0).valid.poke(true.B)
+      dut.io.wbPregsInt(0).bits.poke(9.U)
       dut.clock.step()
       dut.io.fromRename(0).valid.poke(false.B)
       dut.io.wakeUpAll.wakeUpInt(0).valid.poke(false.B)
+      dut.io.rcFill.foreach(_.foreach(_.valid.poke(false.B)))
+      dut.io.wbPregsInt(0).valid.poke(false.B)
 
       // Register 9 is ready and hits RegCache slot 5; register 20 is not cached yet.
       selectIQs(dut, Seq(FuType.alu))
@@ -386,10 +392,16 @@ class DispatchSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers 
       dut.io.wakeUpAll.wakeUpInt(0).valid.poke(true.B)
       dut.io.wakeUpAll.wakeUpInt(0).bits.rfWen.poke(true.B)
       dut.io.wakeUpAll.wakeUpInt(0).bits.pdest.poke(20.U)
-      dut.io.wakeUpAll.wakeUpInt(0).bits.rcDest.get.poke(6.U)
+      dut.io.rcFill.get(0).valid.poke(true.B)
+      dut.io.rcFill.get(0).bits.tag.poke(20.U)
+      dut.io.rcFill.get(0).bits.slot.poke(6.U)
+      dut.io.wbPregsInt(0).valid.poke(true.B)
+      dut.io.wbPregsInt(0).bits.poke(20.U)
       dut.clock.step()
       dut.io.fromRename(0).valid.poke(false.B)
       dut.io.wakeUpAll.wakeUpInt(0).valid.poke(false.B)
+      dut.io.rcFill.foreach(_.foreach(_.valid.poke(false.B)))
+      dut.io.wbPregsInt(0).valid.poke(false.B)
 
       // Tag 20 has been written into slot 6 and should now hit.
       selectIQs(dut, Seq(FuType.alu))

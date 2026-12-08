@@ -30,10 +30,7 @@ class AnsEntries(
       entry.io.wakeUpFromIQ    := io.wakeUpFromIQ
       entry.io.data0Cancel     := io.data0Cancel
       entry.io.ldCancel        := io.ldCancel
-      entry.io.enqWakeUpWB1    := io.enqWakeUpWB1
-      entry.io.enqWakeUpIQ1    := io.enqWakeUpIQ1
-      entry.io.enqLdCancel1    := io.enqLdCancel1
-      entry.io.enqData0Cancel1 := io.enqData0Cancel1
+      entry.io.history.foreach(_ := io.history)
       entry.io.data0Resp       := io.data0Resp
       entry.io.data1Resp       := io.data1Resp
       entry.io.memFeedback.foreach(_ := io.memFeedback.get)

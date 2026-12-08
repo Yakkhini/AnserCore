@@ -26,32 +26,32 @@ class AnsRobCommitIOInternal(val params: BundleParams, val config: AnsRobParams)
 
 /** Physical-slot prefix first, packed metadata afterwards. Retirement never crosses a bank line. */
 class AnsRobCommit(val params: BundleParams, val config: AnsRobParams) extends Module {
-  val io            = IO(new AnsRobCommitIOInternal(params, config))
-  val deqPtr        = RegInit(0.U.asTypeOf(new AnsRobPtr(config)))
-  val entries       = io.candidates
-  val identities    = VecInit((0 until config.bankCount).map { slot =>
+  val io                      = IO(new AnsRobCommitIOInternal(params, config))
+  val deqPtr                  = RegInit(0.U.asTypeOf(new AnsRobPtr(config)))
+  val entries                 = io.candidates
+  val identities              = VecInit((0 until config.bankCount).map { slot =>
     Cat(entries(slot).allocFlag, io.lineTag(config.rowAddrWidth - 1, 0), slot.U(config.bankAddrWidth.W))
   })
-  val headIdentity  = identities(deqPtr.bank)
-  val head          = entries(deqPtr.bank)
-  val lineMatches   = io.lineValid && io.lineTag === Cat(deqPtr.flag, deqPtr.row)
-  val woken         = RegInit(false.B)
+  val headIdentity            = identities(deqPtr.bank)
+  val head                    = entries(deqPtr.bank)
+  val lineMatches             = io.lineValid && io.lineTag === Cat(deqPtr.flag, deqPtr.row)
+  val woken                   = RegInit(false.B)
   when(!head.valid || !head.isWfi || io.deqCount.orR)(woken := false.B)
     .elsewhen(io.wfiEvent)(woken := true.B)
-  val active        =
+  val active                  =
     lineMatches && head.valid && headIdentity === deqPtr.toUInt && head.allEnqueued && !io.blocked && !io.criticalError && !io.nonSpecBusy
-  val eventMatch    = io.oldestException.valid && io.oldestException.bits.robIdx === headIdentity
-  val event         = io.oldestException.bits
-  val fault         = active && io.candidates(deqPtr.bank).readyForFault && eventMatch && event.exceptionBits.orR
-  val replay        =
+  val eventMatch              = io.oldestException.valid && io.oldestException.bits.robIdx === headIdentity
+  val event                   = io.oldestException.bits
+  val fault                   = active && io.candidates(deqPtr.bank).readyForFault && eventMatch && event.exceptionBits.orR
+  val replay                  =
     active && io.candidates(deqPtr.bank).readyForFault && eventMatch && event.replayInst && !event.exceptionBits.orR
-  val headCanRetire = !head.needFlush || (eventMatch && !event.exceptionBits.orR && !event.replayInst)
-  val wfiBlocked    = head.isWfi && !(woken || io.wfiEvent)
-  val single        = io.interruptPending || head.flushPipe || head.isWfi || head.blockBackward
+  val headCanRetire           = !head.needFlush || (eventMatch && !event.exceptionBits.orR && !event.replayInst)
+  val wfiBlocked              = head.isWfi && !(woken || io.wfiEvent)
+  val single                  = io.interruptPending || head.flushPipe || head.isWfi || head.blockBackward
   io.commits := 0.U.asTypeOf(io.commits)
   io.commits.base := deqPtr.toUInt
   io.commits.isCommit := lineMatches && !io.blocked && !io.criticalError && !io.nonSpecBusy
-  val eligible      = (0 until config.bankCount).map { slot =>
+  val eligible                = (0 until config.bankCount).map { slot =>
     val entry    = entries(slot)
     val isHead   = slot.U === deqPtr.bank
     val boundary = !isHead && (entry.needFlush || entry.isWfi || entry.blockBackward || single)
@@ -59,7 +59,7 @@ class AnsRobCommit(val params: BundleParams, val config: AnsRobParams) extends M
     Mux(isHead, headCanRetire, !entry.needFlush) && !wfiBlocked && !(entry.mmio && io.mmioBusy) && !boundary
   }
   // Parallel prefix: three AND levels for eight slots, instead of an eight-lane recurrence.
-  var prefix        = eligible.zip(io.consumed).map { case (ready, consumed) => ready || consumed }
+  var prefix                  = eligible.zip(io.consumed).map { case (ready, consumed) => ready || consumed }
   for (level <- 0 until log2Ceil(config.bankCount)) {
     val previous = prefix
     val distance = 1 << level
@@ -76,10 +76,10 @@ class AnsRobCommit(val params: BundleParams, val config: AnsRobParams) extends M
   }
   io.deqPtr := deqPtr
   deqPtr := deqPtr + io.deqCount
-  val after         = io.commits.commitValid(0) && (io.interruptPending || head.flushPipe)
-  val cut           = Mux(after, deqPtr + io.deqCount, deqPtr)
-  val selected      = PriorityMux(io.retiredSlots.zipWithIndex.reverse.map { case (v, i) => v -> i.U })
-  val anchor        = Mux(io.deqCount.orR, entries(selected), head)
+  val boundaryAfterRetirement = io.commits.commitValid(0) && (io.interruptPending || head.flushPipe)
+  val flushStartRobIdx        = Mux(boundaryAfterRetirement, deqPtr + io.deqCount, deqPtr)
+  val selected                = PriorityMux(io.retiredSlots.zipWithIndex.reverse.map { case (v, i) => v -> i.U })
+  val anchor                  = Mux(io.deqCount.orR, entries(selected), head)
   io.pcQuery.valid := io.deqCount.orR || fault || replay
   io.pcQuery.bits.ftqPtr := anchor.ftqPtr
   io.pcQuery.bits.ftqOffset := anchor.ftqOffset
@@ -87,11 +87,11 @@ class AnsRobCommit(val params: BundleParams, val config: AnsRobParams) extends M
   io.pcQuery.bits.successor := io.deqCount.orR
   io.pcQuery.bits.isRvc := anchor.lastIsRvc
   io.boundary := 0.U.asTypeOf(io.boundary)
-  io.boundary.valid := fault || replay || after
-  val b             = io.boundary.bits
+  io.boundary.valid := fault || replay || boundaryAfterRetirement
+  val b                       = io.boundary.bits
   b.fault := fault
   b.replay := replay
-  b.cut := cut.toUInt
+  b.flushStartRobIdx := flushStartRobIdx.toUInt
   b.tvalIsPcRelative := event.tvalIsPcRelative
   b.cause := ansercore.backend.exu.csr.AnsExceptionCause.code(event.exceptionBits)
   b.trapValue := event.trapValue

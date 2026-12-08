@@ -6,6 +6,7 @@
  */
 package ansercore.backend.dispatch
 
+import ansercore.backend.datapath.AnsRegCacheFill
 import chisel3._
 import chisel3.util._
 
@@ -33,6 +34,10 @@ class AnsDispatchIO(val params: BundleParams = BundleParams()) extends Bundle {
   val wbPregsInt            = Input(Vec(AnsDispatchParams.nIntWb, Valid(UInt(phyWidth.W))))
   val wbPregsFp             = Input(Vec(AnsDispatchParams.nFpWb, Valid(UInt(phyWidth.W))))
   val wakeUpAll             = Input(new AnsIQWakeUpVec(params))
+  val rcFill                =
+    Option.when(params.enableRegCache)(Input(Vec(AnsDispatchParams.nIntWb, Valid(new AnsRegCacheFill(params)))))
+  val rcAlloc               =
+    Option.when(params.enableRegCache)(Output(Vec(params.renameWidth, Valid(UInt(params.physicalRegWidth.W)))))
   val data0CancelToDispatch = Input(Vec(AnsDispatchParams.nExu, new CancelSignal(params)))
   val ldCancel              = Input(Vec(params.loadPipelineWidth, new LoadCancel))
   val fromMem               = Input(new AnsMemToDispatchBundle(params))
@@ -106,31 +111,14 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
   fpBusyTable.io.wakeUp     := io.wakeUpAll.wakeUpFp
 
   // ---- RegCacheTagTable ----
-  private val rcTagTable =
-    if (params.enableRegCache) {
-      val table = Module(
-        new AnsRegCacheTagTable(
-          params,
-          numReadPorts  = width * numIntSrc,
-          numWritePorts = AnsDispatchParams.nIntWakeUp + AnsDispatchParams.nMemWakeUp,
-          nAlloc        = width,
-          nCancel       = AnsDispatchParams.nExu,
-        )
-      )
-      table.io.allocPregs := allocInt
-      table.io.ldCancel := io.ldCancel
-      table.io.wbPregs  := io.wbPregsInt
-      table.io.cancel   := io.data0CancelToDispatch
-      for ((port, k) <- table.io.write.zipWithIndex) {
-        val wake = (io.wakeUpAll.wakeUpInt ++ io.wakeUpAll.wakeUpMem)(k)
-        port.wen            := wake.valid && wake.bits.rfWen && (k < AnsDispatchParams.nIntWakeUp).B
-        port.addr           := wake.bits.rcDest.get
-        port.tag            := wake.bits.pdest
-        port.is0Lat         := wake.bits.is0Lat
-        port.loadDependency := wake.bits.loadDependency
-      }
-      Some(table)
-    } else None
+  private val rcTagTable = if (params.enableRegCache) {
+    val table = Module(new AnsRegCacheTagTable(params, width * numIntSrc, AnsDispatchParams.nIntWb, width))
+    table.io.allocPregs := allocInt
+    table.io.fill       := io.rcFill.get
+    table.io.flush      := io.redirect.valid
+    io.rcAlloc.get      := allocInt
+    Some(table)
+  } else None
 
   // Assemble uops for IQ, ROB and LSQ.
   // Scalar integer instructions need at most two register sources; only FP FMA needs the third source slot.
@@ -176,7 +164,7 @@ class AnsDispatch(val params: BundleParams = BundleParams()) extends Module {
           val rcPort = rcTagTable.get.io.read(i * numIntSrc + j)
           rcPort.ren                                  := io.fromRename(i).valid && SrcType.isInteger(uop.srcType(j))
           rcPort.tag                                  := uop.psrc(j)
-          fromRenameUpdate(i).bits.useRegCache.get(j) := rcPort.valid
+          fromRenameUpdate(i).bits.useRegCache.get(j) := rcPort.valid && ready
           fromRenameUpdate(i).bits.regCacheIdx.get(j) := rcPort.addr
         } else {
           fromRenameUpdate(i).bits.useRegCache.get(j) := false.B

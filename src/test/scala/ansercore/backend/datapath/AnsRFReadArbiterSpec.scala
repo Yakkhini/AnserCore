@@ -25,6 +25,7 @@ class AnsRFReadArbiterSpec extends AnyFlatSpec with ChiselScalatestTester with M
 
   it should "pick the lowest member and grant address and winner from the same one-hot" in {
     test(new AnsRFReadArbiter(groups, nPorts = 1, nExu = 2, numSrc = 1, addrWidth = 8)) { dut =>
+      dut.io.boostExuOH.poke(0.U)
       for {
         e <- 0 until 2
         s <- 0 until 1
@@ -53,6 +54,7 @@ class AnsRFReadArbiterSpec extends AnyFlatSpec with ChiselScalatestTester with M
 
   it should "honor explicit priority even when exuIdx order is opposite" in {
     test(new AnsRFReadArbiter(invertedGroups, nPorts = 1, nExu = 2, numSrc = 1, addrWidth = 8)) { dut =>
+      dut.io.boostExuOH.poke(0.U)
       dut.io.reqValid(0)(0).poke(true.B)
       dut.io.reqValid(1)(0).poke(true.B)
       dut.io.reqAddr(0)(0).poke(1.U)

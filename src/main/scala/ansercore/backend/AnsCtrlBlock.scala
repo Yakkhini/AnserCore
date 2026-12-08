@@ -4,6 +4,7 @@
  */
 package ansercore.backend
 
+import ansercore.backend.datapath.AnsRegCacheFill
 import chisel3._
 import chisel3.util._
 
@@ -41,22 +42,22 @@ class AnsCtrlBlockDebugIO(val params: BundleParams = BundleParams()) extends Bun
 
 /** CtrlBlock top-level ports. */
 class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
-  private val robConfig = AnsRobParams.from(params)
-  val robPrecisePending = Input(Bool())
-  val robFlushAccepted  = Output(Bool())
-  val robFlush          = Input(Valid(new AnsRobFlushInfo(params)))
-  val branchAccepted    = Output(Vec(1, Bool()))
-  val branchRedirects   = Input(Vec(1, Valid(new AnsBranchRedirect(params))))
-  val robHead           = Input(new AnsRobPtr(robConfig))
-  val robTail           = Input(new AnsRobPtr(robConfig))
-  val robRecovering     = Input(Bool())
-  val robRestore        = Input(Bool())
-  val snapshotCapture   = Input(Valid(new AnsSnapshotPoint(params, robConfig)))
-  val snapshotRestore   = Output(Valid(new AnsSnapshotPoint(params, robConfig)))
-  val restoreDone       = Output(Bool())
-  val walkApplied       = Output(Bool())
-  val redirectOut       = Output(Valid(new AnsRenameRedirect(params)))
-  val frontendRedirect  = Output(Valid(new AnsRobFlushInfo(params)))
+  private val robConfig         = AnsRobParams.from(params)
+  val robPreciseBoundaryPending = Input(Bool())
+  val robFlushAccepted          = Output(Bool())
+  val robFlush                  = Input(Valid(new AnsRobFlushInfo(params)))
+  val branchAccepted            = Output(Vec(1, Bool()))
+  val branchRedirects           = Input(Vec(1, Valid(new AnsBranchRedirect(params))))
+  val robHead                   = Input(new AnsRobPtr(robConfig))
+  val robTail                   = Input(new AnsRobPtr(robConfig))
+  val robRecovering             = Input(Bool())
+  val robRestore                = Input(Bool())
+  val snapshotCapture           = Input(Valid(new AnsSnapshotPoint(params, robConfig)))
+  val snapshotRestore           = Output(Valid(new AnsSnapshotPoint(params, robConfig)))
+  val restoreDone               = Output(Bool())
+  val walkApplied               = Output(Bool())
+  val redirectOut               = Output(Valid(new AnsRenameRedirect(params)))
+  val frontendRedirect          = Output(Valid(new AnsRobFlushInfo(params)))
 
   // Frontend -> CtrlBlock.
   val in            = Vec(params.renameWidth, Flipped(Decoupled(new StaticInst(params))))
@@ -79,6 +80,10 @@ class AnsCtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   val wbPregsInt            = Input(Vec(AnsDispatchParams.nIntWb, Valid(UInt(params.physicalRegWidth.W))))
   val wbPregsFp             = Input(Vec(AnsDispatchParams.nFpWb, Valid(UInt(params.physicalRegWidth.W))))
   val wakeUpAll             = Input(new AnsIQWakeUpVec(params))
+  val rcFill                =
+    Option.when(params.enableRegCache)(Input(Vec(AnsDispatchParams.nIntWb, Valid(new AnsRegCacheFill(params)))))
+  val rcAlloc               =
+    Option.when(params.enableRegCache)(Output(Vec(params.renameWidth, Valid(UInt(params.physicalRegWidth.W)))))
   val data0CancelToDispatch = Input(Vec(AnsDispatchParams.nExu, new CancelSignal(params)))
   val ldCancel              = Input(Vec(params.loadPipelineWidth, new LoadCancel))
   val fromMem               = Input(new AnsMemToDispatchBundle(params))
@@ -97,14 +102,14 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams()) extends Module {
 
   val config    = AnsRobParams.from(params)
   val redirects = Module(new AnsRobRedirect(params, config, 1))
-  redirects.io.rob            := io.robFlush
-  redirects.io.precisePending := io.robPrecisePending
-  redirects.io.branches       := io.branchRedirects
-  redirects.io.head           := io.robHead
-  redirects.io.tail           := io.robTail
-  io.robFlushAccepted         := redirects.io.robAccepted
-  io.branchAccepted           := redirects.io.branchAccepted
-  io.frontendRedirect         := redirects.io.out
+  redirects.io.rob                    := io.robFlush
+  redirects.io.preciseBoundaryPending := io.robPreciseBoundaryPending
+  redirects.io.branches               := io.branchRedirects
+  redirects.io.head                   := io.robHead
+  redirects.io.tail                   := io.robTail
+  io.robFlushAccepted                 := redirects.io.robAccepted
+  io.branchAccepted                   := redirects.io.branchAccepted
+  io.frontendRedirect                 := redirects.io.out
   val controlRedirect = redirects.io.control
   io.redirectOut := controlRedirect
 
@@ -236,6 +241,10 @@ class AnsCtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   dispatch.io.wbPregsFp             := io.wbPregsFp
   dispatch.io.wakeUpAll             := io.wakeUpAll
   dispatch.io.data0CancelToDispatch := io.data0CancelToDispatch
+  if (params.enableRegCache) {
+    dispatch.io.rcFill.get := io.rcFill.get
+    io.rcAlloc.get         := dispatch.io.rcAlloc.get
+  }
   dispatch.io.ldCancel              := io.ldCancel
   dispatch.io.fromMem               := io.fromMem
   dispatch.io.singleStep            := io.singleStep

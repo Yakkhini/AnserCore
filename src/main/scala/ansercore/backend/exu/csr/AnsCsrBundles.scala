@@ -21,16 +21,18 @@ class AnsInterruptInfo                          extends Bundle {
   val targetPrivilege = UInt(2.W)
 }
 class AnsTrapRequest(val params: BundleParams)  extends Bundle {
-  val cut             = UInt(params.robIndexWidth.W)
-  val pc              = UInt(params.pcWidth.W)
-  val cause           = UInt(6.W)
-  val trapValue       = UInt(params.xlen.W)
-  val isInterrupt     = Bool()
-  val targetPrivilege = UInt(2.W)
+  // Inclusive flush start, encoded as a full ROB pointer including its wrap bit.
+  val flushStartRobIdx = UInt(params.robIndexWidth.W)
+  val pc               = UInt(params.pcWidth.W)
+  val cause            = UInt(6.W)
+  val trapValue        = UInt(params.xlen.W)
+  val isInterrupt      = Bool()
+  val targetPrivilege  = UInt(2.W)
 }
 class AnsTrapResponse(val params: BundleParams) extends Bundle {
-  val cut    = UInt(params.robIndexWidth.W)
-  val target = UInt(params.pcWidth.W)
+  // Echo the accepted request's boundary so ROB can reject a stale response.
+  val flushStartRobIdx = UInt(params.robIndexWidth.W)
+  val target           = UInt(params.pcWidth.W)
 }
 class AnsCsrWrite                               extends Bundle {
   val addr = UInt(12.W)

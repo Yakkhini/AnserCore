@@ -77,7 +77,6 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.wakeupIn(p).bits.pdest.poke(0.U)
       dut.io.wakeupIn(p).bits.loadDependency.foreach(_.poke(0.U))
       dut.io.wakeupIn(p).bits.is0Lat.poke(false.B)
-      dut.io.wakeupIn(p).bits.rcDest.foreach(_.poke(0.U))
 
       dut.io.fromDataPath.data0Resp(p).valid.poke(false.B)
       dut.io.fromDataPath.data0Resp(p).bits.fuType.poke(0.U)
@@ -86,7 +85,6 @@ class AnsSchedulerSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       dut.io.fromDataPath.data1Resp(p).bits.fuType.poke(0.U)
       dut.io.fromDataPath.data1Resp(p).bits.resp.poke(IssueRespType.block.U)
       dut.io.fromDataPath.data0Cancel(p).poke(false.B)
-      dut.io.fromDataPath.rcDest.foreach(_(p).poke(0.U))
       dut.io.wbBusyTableRead(p).intWbBusyTable.poke(0.U)
       dut.io.wbBusyTableRead(p).fpWbBusyTable.poke(0.U)
     }

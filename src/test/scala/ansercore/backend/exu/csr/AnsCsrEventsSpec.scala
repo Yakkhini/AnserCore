@@ -59,12 +59,12 @@ class AnsCsrEventsSpec extends AnyFlatSpec with ChiselScalatestTester with Match
   for (machine <- Seq(true, false)) {
     it should s"save the ${if (machine) "M" else "S"} trap context without owning architectural state" in {
       test(new AnsCsrTrapEntryEvent(machine, 64)) { d =>
-        zero(d.io.registers)
+        zero(d.io.payload)
         d.io.valid.poke(true.B)
         d.io.target.poke(0x9000.U)
-        d.io.registers.epc.poke(0xffe.U)
-        d.io.registers.tval.poke(0x1000.U)
-        d.io.registers.cause.poke(12.U)
+        d.io.payload.epc.poke(0xffe.U)
+        d.io.payload.tval.poke(0x1000.U)
+        d.io.payload.cause.poke(12.U)
         for {
           priv    <- if (machine) Seq(0, 1, 3) else Seq(0, 1)
           enabled <- Seq(false, true)
@@ -75,11 +75,11 @@ class AnsCsrEventsSpec extends AnyFlatSpec with ChiselScalatestTester with Match
           d.io.out.status(if (machine) Status.MPIE else Status.SPIE).bits.expect((if (enabled) 1 else 0).U)
           d.io.out.status(if (machine) Status.MIE else Status.SIE).bits.expect(0.U)
           d.io.out.status(if (machine) Status.MPP else Status.SPP).bits.expect(priv.U)
-          d.io.out.registers.bits.epc.expect(0xffe.U)
-          d.io.out.registers.bits.tval.expect(0x1000.U)
+          d.io.out.payload.bits.epc.expect(0xffe.U)
+          d.io.out.payload.bits.tval.expect(0x1000.U)
         }
         d.io.valid.poke(false.B)
-        d.io.out.registers.valid.expect(false.B)
+        d.io.out.payload.valid.expect(false.B)
       }
     }
   }

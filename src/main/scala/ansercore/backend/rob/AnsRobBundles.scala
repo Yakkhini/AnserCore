@@ -174,8 +174,8 @@ class AnsRobLsqIO(val config: AnsRobParams) extends Bundle {
 
 class AnsRobCsrIO(val params: BundleParams = BundleParams()) extends Bundle {
   val interrupt          = Input(Valid(new AnsInterruptInfo))
-  val trap               = Decoupled(new AnsTrapRequest(params))
-  val target             = Flipped(Decoupled(new AnsTrapResponse(params)))
+  val trapRequest        = Decoupled(new AnsTrapRequest(params))
+  val trapResponse       = Flipped(Decoupled(new AnsTrapResponse(params)))
   val wfiEvent           = Input(Bool())
   val criticalErrorState = Input(Bool())
   val fflags             = Output(Valid(UInt(5.W)))
@@ -229,35 +229,35 @@ class AnsRobDebugIO(val params: BundleParams, val config: AnsRobParams) extends 
 }
 
 class AnsRobIO(val params: BundleParams, val config: AnsRobParams) extends Bundle {
-  val pcQuery         = Output(Valid(new ansercore.backend.datapath.AnsRetirePcQuery(params)))
-  val pcResponse      = Input(Valid(UInt(params.pcWidth.W)))
-  val nonSpecBusy     = Input(Bool())
-  val bootPc          = Input(Valid(UInt(params.pcWidth.W)))
-  val flushAccepted   = Input(Bool())
-  val precisePending  = Output(Bool())
-  val nonSpecHead     = Output(Valid(UInt(params.robIndexWidth.W)))
-  val enq             = new AnsRobEnqIO(params)
-  val writeback       = Input(
+  val pcQuery                = Output(Valid(new ansercore.backend.datapath.AnsRetirePcQuery(params)))
+  val pcResponse             = Input(Valid(UInt(params.pcWidth.W)))
+  val nonSpecBusy            = Input(Bool())
+  val bootPc                 = Input(Valid(UInt(params.pcWidth.W)))
+  val flushAccepted          = Input(Bool())
+  val preciseBoundaryPending = Output(Bool())
+  val nonSpecHead            = Output(Valid(UInt(params.robIndexWidth.W)))
+  val enq                    = new AnsRobEnqIO(params)
+  val writeback              = Input(
     MixedVec(
       config.wbTopology.sources
         .map(_.shape)
         .map(s => Valid(new AnsRobWriteback(params, s)))
     )
   )
-  val redirectIn      = Input(Valid(new AnsRenameRedirect(params)))
-  val snapshotCapture = Output(Valid(new AnsSnapshotPoint(params, config)))
-  val snapshotRestore = Input(Valid(new AnsSnapshotPoint(params, config)))
-  val restore         = Output(Bool())
-  val restoreDone     = Input(Bool())
-  val walkApplied     = Input(Bool())
-  val recovering      = Output(Bool())
-  val rabCommits      = Output(new AnsRabCommitIO(params))
-  val commits         = Output(new AnsRobCommitIO(params, config))
-  val flushOut        = Output(Valid(new AnsRobFlushInfo(params)))
-  val lsq             = new AnsRobLsqIO(config)
-  val csr             = new AnsRobCsrIO(params)
-  val robDeqPtr       = Output(new AnsRobPtr(config))
-  val debug           = Output(new AnsRobDebugIO(params, config))
+  val redirectIn             = Input(Valid(new AnsRenameRedirect(params)))
+  val snapshotCapture        = Output(Valid(new AnsSnapshotPoint(params, config)))
+  val snapshotRestore        = Input(Valid(new AnsSnapshotPoint(params, config)))
+  val restore                = Output(Bool())
+  val restoreDone            = Input(Bool())
+  val walkApplied            = Input(Bool())
+  val recovering             = Output(Bool())
+  val rabCommits             = Output(new AnsRabCommitIO(params))
+  val commits                = Output(new AnsRobCommitIO(params, config))
+  val flushOut               = Output(Valid(new AnsRobFlushInfo(params)))
+  val lsq                    = new AnsRobLsqIO(config)
+  val csr                    = new AnsRobCsrIO(params)
+  val robDeqPtr              = Output(new AnsRobPtr(config))
+  val debug                  = Output(new AnsRobDebugIO(params, config))
 }
 
 /** Shared by Bank and ExceptionGen; completion identity breaks equal-cause ties deterministically. */

@@ -78,7 +78,7 @@ class AnsRobRab(val params: BundleParams, val config: AnsRobParams) extends Modu
     lastSeen   := false.B
     walkBudget := 0.U
   }.elsewhen(io.startWalk.valid) {
-    assert(commitBudget === 0.U, "RAB restore before committed mappings drained")
+    assert(commitBudget === 0.U, "RAB restore before all committed mappings were applied")
     walking    := true.B
     walkPtr    := io.startWalk.bits
     walkBudget := 0.U

@@ -46,7 +46,7 @@ class AnsBundleWidthProbe extends Module                                 {
   ) ++ AnsExecKind.ports.distinct.map(k => s"Request $k" -> new AnsExecRequest(p, k).getWidth) ++
     Seq("csr", "fence", "control", "div").map(k => s"Request $k" -> new AnsExecRequest(p, k).getWidth) ++
     AnsExecResult.ports.distinct.map(k => s"Result $k" -> new AnsExecResult(p, k).getWidth)
-  val entryBudgets = Seq(209, 178, 179, 170, 170, 183, 183, 185, 183)
+  val entryBudgets = Seq(163, 132, 133, 148, 148, 113, 113, 115, 113)
   for ((iq, budget) <- AnsIssueParams.allIQs.zip(entryBudgets)) {
     val bits = new AnsEntryBundle(p, iq).getWidth
     println(s"[bundle-width] ${iq.name} entry = $bits")
@@ -68,7 +68,7 @@ class AnsBundleWidthProbe extends Module                                 {
   require(new AnsRobEntry(p).getWidth == 48)
   require(new AnsRobCommitEntry(p).getWidth == 38)
   require(new AnsRobEnqIO(p).getWidth == 434)
-  require(new AnsEntryBundle(p, AnsIssueParams.allIQs.head).getWidth <= 209)
+  require(new AnsEntryBundle(p, AnsIssueParams.allIQs.head).getWidth <= 163)
   require(new AnsScheduleRequest(p).getWidth <= 192)
   require(new AnsLsqEnqOut(p).getWidth == 240)
   require(new AnsExecResult(p, "control").getWidth == 100)

@@ -33,7 +33,7 @@ class AnsPcTargetMemSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
   }
   private def init(d: AnsPcTargetMem): Unit                                                             = {
     zero(d.io.publish.bits); d.io.publish.valid.poke(false.B)
-    zero(d.io.redirect); zero(d.io.retire); zero(d.io.serial)
+    zero(d.io.redirect); zero(d.io.retire); zero(d.io.xretTarget)
     d.io.read.foreach { r => r.valid.poke(false.B); zero(r.ftqPtr); zero(r.ftqOffset) }
     d.io.bju.valid.poke(false.B); zero(d.io.bju.ftqPtr); zero(d.io.bju.ftqOffset); d.io.bju.isRvc.poke(false.B)
     d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B)
@@ -104,10 +104,10 @@ class AnsPcTargetMemSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
     test(new AnsPcTargetMem()) { d =>
       init(d); publish(d, 0, 0x1000, end = 0)
       val target = BigInt("0001000000001000", 16)
-      d.io.serial.valid.poke(true.B); d.io.serial.bits.target.poke(target.U)
+      d.io.xretTarget.valid.poke(true.B); d.io.xretTarget.bits.target.poke(target.U)
       d.io.retire.valid.poke(true.B); d.io.retire.bits.successor.poke(true.B)
-      d.io.serialConsumed.valid.expect(true.B)
-      d.clock.step(); d.io.serial.valid.poke(false.B); d.io.retire.valid.poke(false.B)
+      d.io.xretTargetConsumed.valid.expect(true.B)
+      d.clock.step(); d.io.xretTarget.valid.poke(false.B); d.io.retire.valid.poke(false.B)
       d.io.response.bits.expect(target.U)
     }
   }

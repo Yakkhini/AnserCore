@@ -55,31 +55,17 @@ class AnsLoadDependencySpec extends AnyFlatSpec with ChiselScalatestTester with 
     }
   }
 
-  it should "invalidate dependent RegCache tags on load cancellation and clear dependencies on WB" in {
-    test(new AnsRegCacheTagTable(BundleParams(), 1, 1, 1, 1)) { dut =>
-      Seq(dut.io.allocPregs, dut.io.write, dut.io.cancel, dut.io.ldCancel, dut.io.wbPregs).foreach(zero)
+  it should "retain WB-confirmed cache tags until allocation invalidates them" in {
+    test(new AnsRegCacheTagTable(BundleParams(), 1, 1, 1)) { dut =>
+      zero(dut.io.allocPregs); zero(dut.io.fill); dut.io.flush.poke(false.B)
       dut.io.read(0).ren.poke(true.B); dut.io.read(0).tag.poke(5.U)
-      dut.reset.poke(true.B); dut.clock.step(); dut.reset.poke(false.B)
-      val w = dut.io.write(0)
-      w.wen.poke(true.B); w.tag.poke(5.U); w.addr.poke(0.U); w.loadDependency(0).poke(1.U)
-      dut.io.ldCancel(0).first.poke(true.B)
-      dut.clock.step(); dut.io.read(0).valid.expect(false.B)
-      zero(dut.io.ldCancel); dut.clock.step(); w.wen.poke(false.B)
+      dut.io.fill(0).valid.poke(true.B)
+      dut.io.fill(0).bits.tag.poke(5.U); dut.io.fill(0).bits.slot.poke(0.U)
+      dut.clock.step(); zero(dut.io.fill); dut.clock.step(4)
       dut.io.read(0).valid.expect(true.B)
-      dut.io.ldCancel(0).second.poke(true.B); dut.io.read(0).valid.expect(false.B)
-      dut.clock.step(); zero(dut.io.ldCancel); dut.io.read(0).valid.expect(false.B)
-      w.wen.poke(true.B); dut.clock.step(); w.wen.poke(false.B)
-      dut.io.wbPregs(0).valid.poke(true.B); dut.io.wbPregs(0).bits.poke(5.U)
-      dut.clock.step(); zero(dut.io.wbPregs)
-      dut.io.ldCancel(0).second.poke(true.B); dut.io.read(0).valid.expect(true.B)
-      zero(dut.io.ldCancel)
-      w.wen.poke(true.B); w.tag.poke(6.U)
-      dut.io.wbPregs(0).valid.poke(true.B); dut.io.wbPregs(0).bits.poke(6.U)
-      dut.clock.step(); w.wen.poke(false.B); zero(dut.io.wbPregs)
-      dut.io.read(0).tag.poke(6.U); dut.io.ldCancel(0).second.poke(true.B)
-      dut.io.read(0).valid.expect(true.B) // simultaneous WB clears the new tag's dependency
-      dut.io.allocPregs(0).valid.poke(true.B); dut.io.allocPregs(0).bits.poke(6.U)
+      dut.io.allocPregs(0).valid.poke(true.B); dut.io.allocPregs(0).bits.poke(5.U)
       dut.io.read(0).valid.expect(false.B)
+      dut.clock.step(); zero(dut.io.allocPregs); dut.io.read(0).valid.expect(false.B)
     }
   }
 }

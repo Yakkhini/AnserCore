@@ -30,6 +30,7 @@ class AnsBackendDebugIO(override val params: BundleParams = BundleParams()) exte
   val iqEnq = Output(Vec(AnsDispatchParams.IQEnqSum, Valid(new ansercore.backend.issue.AnsScheduleRequest(params))))
 
   /** Read-only DataPath performance counters. */
+  val issuePerf    = MixedVec(AnsIssueParams.allIQs.map(new AnsIssueQueuePerf(_)))
   val datapathPerf = Output(new AnsDataPathPerf(params))
   val csr          = Output(new AnsCsrState)
   val rob          = Output(new AnsRobDebugIO(params, AnsRobParams.from(params)))
@@ -88,41 +89,41 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
     )
   )
 
-  pcService.io.retire   := rob.io.pcQuery
-  rob.io.pcResponse     := pcService.io.response
-  pcService.io.serial   := csr.io.serialPc
-  csr.io.serialConsumed := pcService.io.serialConsumed
+  pcService.io.retire       := rob.io.pcQuery
+  rob.io.pcResponse         := pcService.io.response
+  pcService.io.xretTarget   := csr.io.xretTarget
+  csr.io.xretTargetConsumed := pcService.io.xretTargetConsumed
 
   // One registered redirect is broadcast to frontend, ROB, Rename and execution.
-  rob.io.redirectIn              := ctrlBlock.io.redirectOut
-  rob.io.snapshotRestore         := ctrlBlock.io.snapshotRestore
-  rob.io.restoreDone             := ctrlBlock.io.restoreDone
-  rob.io.walkApplied             := ctrlBlock.io.walkApplied
-  ctrlBlock.io.robFlush          := rob.io.flushOut
-  ctrlBlock.io.robHead           := rob.io.robDeqPtr
-  ctrlBlock.io.robTail           := rob.io.debug.enqPtr
-  ctrlBlock.io.robRecovering     := rob.io.recovering
-  ctrlBlock.io.robRestore        := rob.io.restore
-  ctrlBlock.io.snapshotCapture   := rob.io.snapshotCapture
-  io.frontendRedirect            := ctrlBlock.io.frontendRedirect
-  io.mem.commit                  <> rob.io.lsq
-  rob.io.bootPc                  := io.bootPc
-  rob.io.flushAccepted           := ctrlBlock.io.robFlushAccepted
-  ctrlBlock.io.robPrecisePending := rob.io.precisePending
-  rob.io.csr.interrupt           := csr.io.interrupt
-  rob.io.csr.wfiEvent            := csr.io.wfiWake
-  rob.io.csr.criticalErrorState  := false.B
-  csr.io.trap                    <> rob.io.csr.trap
-  rob.io.csr.target              <> csr.io.target
-  csr.io.head                    := rob.io.nonSpecHead
-  csr.io.platform                := io.platform
-  csr.io.retired                 := rob.io.csr.retiredInstr
-  csr.io.fflags                  := rob.io.csr.fflags
-  csr.io.dirtyFs                 := rob.io.csr.dirtyFs
-  ctrlBlock.io.fromCsr           := csr.io.decode
-  ctrlBlock.io.disableFusion     := false.B
-  ctrlBlock.io.singleStep        := false.B
-  io.debug.csr                   := csr.io.state
+  rob.io.redirectIn                      := ctrlBlock.io.redirectOut
+  rob.io.snapshotRestore                 := ctrlBlock.io.snapshotRestore
+  rob.io.restoreDone                     := ctrlBlock.io.restoreDone
+  rob.io.walkApplied                     := ctrlBlock.io.walkApplied
+  ctrlBlock.io.robFlush                  := rob.io.flushOut
+  ctrlBlock.io.robHead                   := rob.io.robDeqPtr
+  ctrlBlock.io.robTail                   := rob.io.debug.enqPtr
+  ctrlBlock.io.robRecovering             := rob.io.recovering
+  ctrlBlock.io.robRestore                := rob.io.restore
+  ctrlBlock.io.snapshotCapture           := rob.io.snapshotCapture
+  io.frontendRedirect                    := ctrlBlock.io.frontendRedirect
+  io.mem.commit                          <> rob.io.lsq
+  rob.io.bootPc                          := io.bootPc
+  rob.io.flushAccepted                   := ctrlBlock.io.robFlushAccepted
+  ctrlBlock.io.robPreciseBoundaryPending := rob.io.preciseBoundaryPending
+  rob.io.csr.interrupt                   := csr.io.interrupt
+  rob.io.csr.wfiEvent                    := csr.io.wfiWake
+  rob.io.csr.criticalErrorState          := false.B
+  csr.io.trapRequest                     <> rob.io.csr.trapRequest
+  rob.io.csr.trapResponse                <> csr.io.trapResponse
+  csr.io.head                            := rob.io.nonSpecHead
+  csr.io.platform                        := io.platform
+  csr.io.retired                         := rob.io.csr.retiredInstr
+  csr.io.fflags                          := rob.io.csr.fflags
+  csr.io.dirtyFs                         := rob.io.csr.dirtyFs
+  ctrlBlock.io.fromCsr                   := csr.io.decode
+  ctrlBlock.io.disableFusion             := false.B
+  ctrlBlock.io.singleStep                := false.B
+  io.debug.csr                           := csr.io.state
   val nonSpec = Module(new AnsNonSpecGate(params))
   nonSpec.io.head    := rob.io.nonSpecHead
   nonSpec.io.request <> io.mem.nonSpecRequest
@@ -257,7 +258,6 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
     dispatchWakeup.wakeUpInt(k).bits.rfWen          := w.bits.intWen
     dispatchWakeup.wakeUpInt(k).bits.fpWen          := w.bits.fpWen
     dispatchWakeup.wakeUpInt(k).bits.pdest          := w.bits.pdest
-    dispatchWakeup.wakeUpInt(k).bits.rcDest.foreach(_ := w.bits.rcDest.get)
     dispatchWakeup.wakeUpInt(k).bits.is0Lat         := w.bits.is0Lat
     dispatchWakeup.wakeUpInt(k).bits.loadDependency := w.bits.loadDependency
   }
@@ -267,7 +267,6 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
     dispatchWakeup.wakeUpFp(k).bits.rfWen          := w.bits.intWen
     dispatchWakeup.wakeUpFp(k).bits.fpWen          := w.bits.fpWen
     dispatchWakeup.wakeUpFp(k).bits.pdest          := w.bits.pdest
-    dispatchWakeup.wakeUpFp(k).bits.rcDest.foreach(_ := w.bits.rcDest.get)
     dispatchWakeup.wakeUpFp(k).bits.is0Lat         := w.bits.is0Lat
     dispatchWakeup.wakeUpFp(k).bits.loadDependency := w.bits.loadDependency
   }
@@ -278,7 +277,6 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
     out.bits.rfWen          := w.bits.intWen
     out.bits.fpWen          := false.B
     out.bits.pdest          := w.bits.pdest
-    out.bits.rcDest.foreach(_ := w.bits.rcDest.get)
     out.bits.is0Lat         := false.B
     out.bits.loadDependency := w.bits.loadDependency
   }
@@ -310,6 +308,10 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   }
 
   ctrlBlock.io.data0CancelToDispatch := dataPath.io.data0CancelToDispatch
+  if (params.enableRegCache) {
+    ctrlBlock.io.rcFill.get := dataPath.io.rcFill.get
+    dataPath.io.rcAlloc.get := ctrlBlock.io.rcAlloc.get
+  }
   ctrlBlock.io.ldCancel              := loadCancel
 
   // ---- Scheduler <-> DataPath ----
@@ -393,6 +395,12 @@ class AnsBackend(val params: BundleParams = BundleParams(), val csrParams: AnsCs
   io.debug.dispatch      := ctrlBlock.io.debug.dispatch
   io.debug.trapInstInfo  := ctrlBlock.io.trapInstInfo
   io.debug.datapathPerf  := dataPath.io.perf
+  for {
+    (schedulerIO, sp) <- schedulerPorts
+    (q, i)            <- sp.iqs.zipWithIndex
+  } {
+    io.debug.issuePerf(AnsIssueParams.allIQs.indexOf(q)) := schedulerIO.perf(i)
+  }
   io.debug.rob           := rob.io.debug
   io.debug.robCommits    := rob.io.commits
   io.ftqCommit.valid     := rob.io.commits.commitValid.asUInt.orR

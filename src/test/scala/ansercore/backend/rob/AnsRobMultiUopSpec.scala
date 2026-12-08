@@ -16,10 +16,10 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
     zero(d.io.pcResponse);
     zero(d.io.enq.needAlloc); zero(d.io.enq.req); zero(d.io.writeback)
     zero(d.io.redirectIn); zero(d.io.snapshotRestore); zero(d.io.bootPc)
-    zero(d.io.csr.interrupt); zero(d.io.csr.target.bits)
+    zero(d.io.csr.interrupt); zero(d.io.csr.trapResponse.bits)
     d.io.restoreDone.poke(false.B); d.io.walkApplied.poke(true.B)
     d.io.flushAccepted.poke(true.B); d.io.nonSpecBusy.poke(false.B)
-    d.io.csr.target.valid.poke(false.B); d.io.csr.trap.ready.poke(false.B)
+    d.io.csr.trapResponse.valid.poke(false.B); d.io.csr.trapRequest.ready.poke(false.B)
     d.io.csr.wfiEvent.poke(false.B); d.io.csr.criticalErrorState.poke(false.B)
     d.io.lsq.mmioBusy.poke(false.B)
   }
@@ -112,14 +112,14 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
       d.io.writeback(0).bits.exceptionBits.poke((1 << ExceptionBits.loadAccessFault).U)
       d.io.writeback(0).bits.trapValue.poke(0x222.U)
       d.clock.step(); idle(d); d.clock.step(2)
-      expectBlocked(d); d.io.csr.trap.valid.expect(false.B)
+      expectBlocked(d); d.io.csr.trapRequest.valid.expect(false.B)
       wb(d, 1, 0, 0)
       d.io.writeback(1).bits.exceptionBits.poke((1 << ExceptionBits.loadAccessFault).U)
       d.io.writeback(1).bits.trapValue.poke(0x111.U)
       d.clock.step(); idle(d); d.clock.step()
-      d.io.csr.trap.valid.expect(false.B)
+      d.io.csr.trapRequest.valid.expect(false.B)
       wb(d, 0, 0, 1); d.clock.step(); idle(d); d.clock.step(3)
-      d.io.csr.trap.valid.expect(true.B); d.io.csr.trap.bits.trapValue.expect(0x111.U)
+      d.io.csr.trapRequest.valid.expect(true.B); d.io.csr.trapRequest.bits.trapValue.expect(0x111.U)
       d.io.csr.retiredInstr.expect(0.U)
     }
   }
@@ -133,14 +133,14 @@ class AnsRobMultiUopSpec extends AnyFlatSpec with ChiselScalatestTester with Mat
       d.io.writeback(0).bits.trapValue.poke(0xdead.U); d.io.writeback(0).bits.faultFinal.poke(true.B)
       d.clock.step(); zero(d.io.writeback); d.clock.step(2)
       d.io.debug.head.pendingWB.expect(2.U); d.io.debug.head.faultFinal.expect(true.B)
-      expectBlocked(d); d.io.csr.trap.valid.expect(false.B)
+      expectBlocked(d); d.io.csr.trapRequest.valid.expect(false.B)
       // A residual cancelled producer cannot replace the sealed fault metadata.
       wb(d, 0, 0, 2); d.io.writeback(0).bits.exceptionBits.poke((1 << ExceptionBits.loadMisaligned).U)
       d.io.writeback(0).bits.trapValue.poke(0xbeef.U)
       d.clock.step(); zero(d.io.writeback); d.clock.step()
       d.io.debug.head.pendingWB.expect(2.U); d.io.debug.head.needFlush.expect(true.B)
       d.io.nonSpecBusy.poke(false.B); d.clock.step(2)
-      d.io.csr.trap.valid.expect(true.B); d.io.csr.trap.bits.trapValue.expect(0xdead.U)
+      d.io.csr.trapRequest.valid.expect(true.B); d.io.csr.trapRequest.bits.trapValue.expect(0xdead.U)
     }
   }
 

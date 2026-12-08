@@ -59,9 +59,9 @@ private class RobRecoveryHarness(val p: BundleParams = BundleParams()) extends M
   rob.io.pcResponse             := 0.U.asTypeOf(rob.io.pcResponse)
   rob.io.lsq.mmioBusy           := false.B
   rob.io.csr.interrupt          := 0.U.asTypeOf(rob.io.csr.interrupt)
-  rob.io.csr.trap.ready         := true.B
-  rob.io.csr.target.valid       := false.B
-  rob.io.csr.target.bits        := 0.U.asTypeOf(rob.io.csr.target.bits)
+  rob.io.csr.trapRequest.ready  := true.B
+  rob.io.csr.trapResponse.valid := false.B
+  rob.io.csr.trapResponse.bits  := 0.U.asTypeOf(rob.io.csr.trapResponse.bits)
   rob.io.bootPc                 := 0.U.asTypeOf(rob.io.bootPc)
   rob.io.nonSpecBusy            := false.B
   rob.io.flushAccepted          := true.B
@@ -92,7 +92,7 @@ private class RobRecoveryHarness(val p: BundleParams = BundleParams()) extends M
 class AnsRobRecoverySpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   behavior of "ROB/Rename recovery"
   for (width <- Seq(4, 8)) {
-    it should s"drain committed mappings before snapshot restore, replay survivors and reclaim an undispatched group with $width retirement lanes" in {
+    it should s"apply all committed mappings before snapshot restore, replay survivors and reclaim an undispatched group with $width retirement lanes" in {
       test(new RobRecoveryHarness(BundleParams(commitWidth = width))).withAnnotations(Seq(VerilatorBackendAnnotation)) {
         d =>
           d.io.in.foreach { p => p.valid.poke(false.B); zero(p.bits) }

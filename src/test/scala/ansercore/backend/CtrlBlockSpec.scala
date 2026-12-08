@@ -57,14 +57,13 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     w.rfWen.poke(false.B)
     w.fpWen.poke(false.B)
     w.pdest.poke(0.U)
-    w.rcDest.foreach(_.poke(0.U))
     w.is0Lat.poke(false.B)
   }
 
   private def idle(dut: AnsCtrlBlock): Unit = {
     zero(dut.io.robFlush); zero(dut.io.branchRedirects)
     zero(dut.io.robHead); zero(dut.io.robTail); zero(dut.io.snapshotCapture)
-    dut.io.robPrecisePending.poke(false.B)
+    dut.io.robPreciseBoundaryPending.poke(false.B)
     dut.io.robRecovering.poke(false.B); dut.io.robRestore.poke(false.B)
     dut.io.disableFusion.poke(false.B)
     clearCsr(dut.io.fromCsr)
@@ -134,14 +133,14 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   // Simulate ROB's precise request and the registered broadcast, then hold recovery.
   private def flushFromRob(dut: AnsCtrlBlock): Unit = {
     dut.io.enqRob.canAcceptForDispatch.poke(false.B)
-    dut.io.robPrecisePending.poke(true.B)
+    dut.io.robPreciseBoundaryPending.poke(true.B)
     dut.io.robFlush.valid.poke(true.B)
     dut.io.robFlush.bits.flushItself.poke(true.B)
     dut.io.robFlushAccepted.expect(true.B)
     dut.io.redirectOut.valid.expect(false.B)
     dut.clock.step()
     dut.io.robFlush.valid.poke(false.B)
-    dut.io.robPrecisePending.poke(false.B)
+    dut.io.robPreciseBoundaryPending.poke(false.B)
     dut.io.robRecovering.poke(true.B)
     dut.io.redirectOut.valid.expect(true.B)
     dut.io.frontendRedirect.valid.expect(true.B)

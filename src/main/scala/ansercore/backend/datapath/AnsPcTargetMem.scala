@@ -10,15 +10,15 @@ import ansercore.utils._
 class AnsPcTargetMem(val params: BundleParams = BundleParams()) extends Module with HasCircularQueuePtrHelper {
   require(params.pcWidth == 64 && params.xlen == 64)
   val io           = IO(new Bundle {
-    val publish        = Flipped(Decoupled(new AnsFtqBlock(params)))
-    val redirect       = Input(Valid(new AnsRobFlushInfo(params)))
-    val restart        = Output(Valid(new FtqPtr(params)))
-    val read           = Vec(3, new AnsPcTargetReadPort(params))
-    val bju            = new AnsBjuPcReadPort(params)
-    val retire         = Input(Valid(new AnsRetirePcQuery(params)))
-    val response       = Output(Valid(UInt(params.pcWidth.W)))
-    val serial         = Input(Valid(new AnsSerialPc(params)))
-    val serialConsumed = Output(Valid(UInt(params.robIndexWidth.W)))
+    val publish            = Flipped(Decoupled(new AnsFtqBlock(params)))
+    val redirect           = Input(Valid(new AnsRobFlushInfo(params)))
+    val restart            = Output(Valid(new FtqPtr(params)))
+    val read               = Vec(3, new AnsPcTargetReadPort(params))
+    val bju                = new AnsBjuPcReadPort(params)
+    val retire             = Input(Valid(new AnsRetirePcQuery(params)))
+    val response           = Output(Valid(UInt(params.pcWidth.W)))
+    val xretTarget         = Input(Valid(new AnsXretTarget(params)))
+    val xretTargetConsumed = Output(Valid(UInt(params.robIndexWidth.W)))
   })
   val base         = Reg(Vec(params.ftqEntries, new AnsCompactPc()))
   val tag          = Reg(Vec(params.ftqEntries, Bool()))
@@ -62,20 +62,20 @@ class AnsPcTargetMem(val params: BundleParams = BundleParams()) extends Module w
     b.valid,
   )
 
-  val q            = io.retire.bits
-  val serialHit    = io.serial.valid && io.serial.bits.robIdx === q.robIdx && q.successor
-  val atEnd        = q.ftqOffset === endOffset(q.ftqPtr.value)
+  val q             = io.retire.bits
+  val xretTargetHit = io.xretTarget.valid && io.xretTarget.bits.robIdx === q.robIdx && q.successor
+  val atEnd         = q.ftqOffset === endOffset(q.ftqPtr.value)
   check(q.ftqPtr, q.ftqOffset, io.retire.valid)
-  val ordinaryNext = Mux(
+  val ordinaryNext  = Mux(
     atEnd,
-    nextBlock(q.ftqPtr, io.retire.valid && q.successor && atEnd && !serialHit),
+    nextBlock(q.ftqPtr, io.retire.valid && q.successor && atEnd && !xretTargetHit),
     pc(q.ftqPtr, q.ftqOffset) + Mux(q.isRvc, 2.U, 4.U),
   )
-  val answer       = Mux(q.successor, Mux(serialHit, io.serial.bits.target, ordinaryNext), pc(q.ftqPtr, q.ftqOffset))
-  io.response.valid       := RegNext(io.retire.valid, false.B)
-  io.response.bits        := RegEnable(answer, io.retire.valid)
-  io.serialConsumed.valid := io.retire.valid && serialHit
-  io.serialConsumed.bits  := q.robIdx
+  val answer        = Mux(q.successor, Mux(xretTargetHit, io.xretTarget.bits.target, ordinaryNext), pc(q.ftqPtr, q.ftqOffset))
+  io.response.valid           := RegNext(io.retire.valid, false.B)
+  io.response.bits            := RegEnable(answer, io.retire.valid)
+  io.xretTargetConsumed.valid := io.retire.valid && xretTargetHit
+  io.xretTargetConsumed.bits  := q.robIdx
   val release    = io.retire.valid && q.successor
   val releaseEnd = Mux(atEnd, q.ftqPtr.next, q.ftqPtr)
   when(release)(head := releaseEnd)
