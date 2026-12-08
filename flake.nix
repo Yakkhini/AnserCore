@@ -123,12 +123,19 @@
                 entry = "Use .cpp for C++ implementation files under rtl-sim.";
               };
 
-              # pygrep matches raw UTF-8 bytes, so CJK Unicode blocks are encoded as UTF-8 byte ranges.
+              # prek runs `uv python find --python-preference managed` for pygrep hooks; provide uv, python3, and UV_LIBC=gnu
+              # via a setup-hook so uv skips ELF libc probing in the Nix sandbox.
+              #
+              # Replace it by prek's built-in deny-pattern hook after https://github.com/cachix/git-hooks.nix/pull/713 merged.
               no-cjk-code-check = {
                 enable = true;
                 name = "no-cjk-code-check";
                 language = "pygrep";
-                extraPackages = [pkgs.uv pkgs.python3];
+                extraPackages = [
+                  pkgs.uv
+                  pkgs.python3
+                  (pkgs.writeTextDir "nix-support/setup-hook" "export UV_LIBC=gnu\n")
+                ];
                 types = ["text"];
                 excludes = ["^LICENSE$" "^LICENSES/" "[.](md|rst)$"];
                 entry = builtins.concatStringsSep "|" [
