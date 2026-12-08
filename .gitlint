@@ -2,4 +2,4 @@
 ignore=body-is-missing
 
 [title-match-regex]
-regex=^\[[a-z0-9_-]+\] .+
+regex=^\[[a-z0-9_-]+(, [a-z0-9_-]+)*\] .+

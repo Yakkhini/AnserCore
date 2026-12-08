@@ -18,6 +18,8 @@ SPDX-License-Identifier = "CC-BY-4.0"
 # Auxiliary files use the Unlicense.
 [[annotations]]
 path = [
+    ".clang-format",
+    ".clang-tidy",
     ".gitignore",
     ".gitlint",
     ".scalafix.conf",

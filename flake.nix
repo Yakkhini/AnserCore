@@ -116,6 +116,49 @@
               mixed-line-endings.enable = true;
               trim-trailing-whitespace.enable = true;
 
+              cpp-extension = {
+                enable = true;
+                language = "fail";
+                files = "^rtl-sim/.*[.]cc$";
+                entry = "Use .cpp for C++ implementation files under rtl-sim.";
+              };
+
+              clang-tidy-check = {
+                enable = true;
+                name = "clang-tidy-check";
+                language = "system";
+                files = "^rtl-sim/.*[.](cpp|h)$";
+                excludes = ["^rtl-sim/platform/verilator/verilator[.]cpp$"]; # Needs generated VTop.h.
+                entry = ''sh -c 'exec ${pkgs.clang-tools}/bin/clang-tidy --quiet "$@" -- -x c++ -Irtl-sim' --'';
+              };
+
+              # prek runs `uv python find --python-preference managed` for pygrep hooks; provide uv, python3, and UV_LIBC=gnu
+              # via a setup-hook so uv skips ELF libc probing in the Nix sandbox.
+              #
+              # Replace it by prek's built-in deny-pattern hook after https://github.com/cachix/git-hooks.nix/pull/713 merged.
+              no-cjk-code-check = {
+                enable = true;
+                name = "no-cjk-code-check";
+                language = "pygrep";
+                extraPackages = [
+                  pkgs.uv
+                  pkgs.python3
+                  (pkgs.writeTextDir "nix-support/setup-hook" "export UV_LIBC=gnu\n")
+                ];
+                types = ["text"];
+                excludes = ["^LICENSE$" "^LICENSES/" "[.](md|rst)$"];
+                entry = builtins.concatStringsSep "|" [
+                  ''\xe3\x80[\x80-\xbf]'' # U+3000-U+303F: CJK Symbols and Punctuation
+                  ''\xe3[\x81-\x83][\x80-\xbf]'' # U+3040-U+30FF: Hiragana and Katakana
+                  ''\xe3[\x90-\xbf][\x80-\xbf]|\xe4[\x80-\xb6][\x80-\xbf]'' # U+3400-U+4DBF: CJK Unified Ideographs Extension A
+                  ''\xe4[\xb8-\xbf][\x80-\xbf]|[\xe5-\xe9][\x80-\xbf]{2}'' # U+4E00-U+9FFF: CJK Unified Ideographs
+                  ''\xea[\xb0-\xbf][\x80-\xbf]|[\xeb-\xec][\x80-\xbf]{2}|\xed[\x80-\x9f][\x80-\xbf]'' # U+AC00-U+D7FF: Hangul Syllables and Jamo Extended-B
+                  ''\xef[\xa4-\xab][\x80-\xbf]'' # U+F900-U+FAFF: CJK Compatibility Ideographs
+                  ''\xef[\xbc-\xbe][\x80-\xbf]|\xef\xbf[\x80-\xaf]'' # U+FF00-U+FFEF: Halfwidth and Fullwidth Forms
+                  ''\xf0[\xa0-\xb2][\x80-\xbf]{2}'' # U+20000-U+32FFF: CJK Extensions B-I and Compatibility Supplement
+                ];
+              };
+
               reuse = {
                 enable = true;
                 excludes = ["flake.lock"];

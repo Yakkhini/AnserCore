@@ -181,7 +181,7 @@ state[0] - 0 more old than 1
  * number of ways, the same numbering is used after constructing a
  * balanced tree with exactly nWays leaves (and nWays - 1 internal nodes).
  *
- * example 5-way：
+ * example 5-way:
 
                            state[0]
                          /          \
