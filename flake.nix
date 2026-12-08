@@ -128,6 +128,7 @@
                 enable = true;
                 name = "no-cjk-code-check";
                 language = "pygrep";
+                extraPackages = [pkgs.uv pkgs.python3];
                 types = ["text"];
                 excludes = ["^LICENSE$" "^LICENSES/" "[.](md|rst)$"];
                 entry = builtins.concatStringsSep "|" [
