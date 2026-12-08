@@ -123,13 +123,21 @@
                 entry = "Use .cpp for C++ implementation files under rtl-sim.";
               };
 
-              no-chinese-comments = {
-                enable = true;
-                name = "check C++ and Scala comments for Chinese text";
-                language = "system";
-                entry = "${pkgs.python3}/bin/python3 scripts/check_no_chinese_comments.py";
-                files = ".*[.](cc|cpp|cxx|h|hh|hpp|hxx|scala|sc|mill)$";
-              };
+              no-chinese-comments =
+                let
+                  treeSitterPython = pkgs.python3.withPackages (ps: with ps; [
+                    tree-sitter
+                    tree-sitter-grammars.tree-sitter-cpp
+                    tree-sitter-grammars.tree-sitter-scala
+                  ]);
+                in
+                {
+                  enable = true;
+                  name = "check C++ and Scala comments for Chinese text";
+                  language = "system";
+                  entry = "${treeSitterPython}/bin/python3 scripts/check_no_chinese_comments.py";
+                  files = ".*[.](cc|cpp|cxx|h|hh|hpp|hxx|scala|sc|mill)$";
+                };
 
               reuse = {
                 enable = true;
