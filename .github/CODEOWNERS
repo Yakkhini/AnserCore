@@ -3,4 +3,7 @@
 
 # Subsystem owners (later rules take precedence).
 /rtl-sim/ @Yakkhini @yangyue2001
-/ansercore/src/anserl2/ @Purelikeic
+
+# AnserCore RTL owners.
+/ansercore/src/util/ @Yakkhini @yangyue2001
+/ansercore/src/anserl2/ @Yakkhini @Purelikeic
