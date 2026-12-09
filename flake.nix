@@ -119,17 +119,24 @@
               cpp-extension = {
                 enable = true;
                 language = "fail";
-                files = "^rtl-sim/.*[.]cc$";
+                files = "^rtl-sim/.*[.](cc|cxx|c[+][+]|C)$";
                 entry = "Use .cpp for C++ implementation files under rtl-sim.";
+              };
+
+              hpp-extension = {
+                enable = true;
+                language = "fail";
+                files = "^rtl-sim/.*[.](h|hh|hxx|h[+][+]|H)$";
+                entry = "Use .hpp for C++ header files under rtl-sim.";
               };
 
               clang-tidy-check = {
                 enable = true;
                 name = "clang-tidy-check";
                 language = "system";
-                files = "^rtl-sim/.*[.](cpp|h)$";
+                files = "^rtl-sim/.*[.](cpp|hpp)$";
                 excludes = ["^rtl-sim/platform/verilator/verilator[.]cpp$"]; # Needs generated VTop.h.
-                entry = ''sh -c 'exec ${pkgs.clang-tools}/bin/clang-tidy --quiet "$@" -- -x c++ -Irtl-sim' --'';
+                entry = ''sh -c 'exec ${pkgs.clang-tools}/bin/clang-tidy --quiet "$@" -- -Irtl-sim' --'';
               };
 
               # prek runs `uv python find --python-preference managed` for pygrep hooks; provide uv, python3, and UV_LIBC=gnu

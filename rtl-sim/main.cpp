@@ -7,9 +7,9 @@
 #include <cstdio>
 #include <exception>
 
-#include "dpi_c/dpi.h"
-#include "session/options.h"
-#include "session/session.h"
+#include "dpi_c/dpi.hpp"
+#include "session/options.hpp"
+#include "session/session.hpp"
 
 int main(int argc, char **argv) {
   OptionSet options;

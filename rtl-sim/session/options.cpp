@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include "session/options.h"
+#include "session/options.hpp"
 
 #include <getopt.h>
 

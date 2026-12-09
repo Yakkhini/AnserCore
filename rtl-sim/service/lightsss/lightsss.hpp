@@ -4,14 +4,14 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifndef SIM_SERVICE_LIGHTSSS_H
-#define SIM_SERVICE_LIGHTSSS_H
+#ifndef SIM_SERVICE_LIGHTSSS_HPP
+#define SIM_SERVICE_LIGHTSSS_HPP
 
 #include <cstdint>
 #include <deque>
 #include <memory>
 
-#include "service/service.h"
+#include "service/service.hpp"
 
 class OptionSet;
 struct LightSSSShare;

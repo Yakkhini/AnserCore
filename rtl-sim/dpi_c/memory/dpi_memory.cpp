@@ -6,7 +6,7 @@
 
 #include <cstdint>
 
-#include "service/memory/memory.h"
+#include "service/memory/memory.hpp"
 
 extern "C" unsigned char memory_request(uint64_t offset, unsigned int id,
                                         unsigned char is_write) {

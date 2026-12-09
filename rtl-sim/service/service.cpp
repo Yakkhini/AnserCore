@@ -4,13 +4,13 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include "service/service.h"
+#include "service/service.hpp"
 
 #include <utility>
 
-#include "service/lightsss/lightsss.h"
-#include "service/memory/memory.h"
-#include "session/options.h"
+#include "service/lightsss/lightsss.hpp"
+#include "service/memory/memory.hpp"
+#include "session/options.hpp"
 
 namespace {
 

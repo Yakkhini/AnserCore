@@ -16,7 +16,7 @@
 #include <string>
 
 #include "cosimulation.h"
-#include "service/memory/dram/dram.h"
+#include "service/memory/dram/dram.hpp"
 
 namespace {
 

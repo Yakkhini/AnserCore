@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifndef SIM_SERVICE_MEMORY_DRAM_H
-#define SIM_SERVICE_MEMORY_DRAM_H
+#ifndef SIM_SERVICE_MEMORY_DRAM_HPP
+#define SIM_SERVICE_MEMORY_DRAM_HPP
 
 #include <cstdint>
 #include <memory>

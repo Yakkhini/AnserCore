@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifndef SIM_SERVICE_SERVICE_H
-#define SIM_SERVICE_SERVICE_H
+#ifndef SIM_SERVICE_SERVICE_HPP
+#define SIM_SERVICE_SERVICE_HPP
 
 #include <memory>
 #include <vector>

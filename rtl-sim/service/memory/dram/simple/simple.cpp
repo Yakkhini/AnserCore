@@ -8,7 +8,7 @@
 #include <deque>
 #include <memory>
 
-#include "service/memory/dram/dram.h"
+#include "service/memory/dram/dram.hpp"
 
 namespace {
 

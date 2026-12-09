@@ -4,13 +4,13 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include "dpi_c/soft_mmu/mmu.h"
+#include "dpi_c/soft_mmu/mmu.hpp"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 
-#include "session/options.h"
+#include "session/options.hpp"
 
 extern "C" uint64_t memory_read(uint64_t offset);
 

@@ -4,15 +4,15 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifndef SIM_SERVICE_MEMORY_H
-#define SIM_SERVICE_MEMORY_H
+#ifndef SIM_SERVICE_MEMORY_HPP
+#define SIM_SERVICE_MEMORY_HPP
 
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "service/service.h"
+#include "service/service.hpp"
 
 class DRAMModel;
 class OptionSet;

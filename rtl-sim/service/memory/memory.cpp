@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include "service/memory/memory.h"
+#include "service/memory/memory.hpp"
 
 #include <sys/stat.h>
 
@@ -17,8 +17,8 @@
 #include <stdexcept>
 #include <utility>
 
-#include "service/memory/dram/dram.h"
-#include "session/options.h"
+#include "service/memory/dram/dram.hpp"
+#include "session/options.hpp"
 
 namespace {
 

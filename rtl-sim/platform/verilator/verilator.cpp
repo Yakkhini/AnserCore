@@ -15,9 +15,9 @@
 #include <utility>
 
 #include "VTop.h"
-#include "platform/platform.h"
-#include "service/lightsss/lightsss.h"
-#include "session/options.h"
+#include "platform/platform.hpp"
+#include "service/lightsss/lightsss.hpp"
+#include "session/options.hpp"
 
 #if defined(EMU_TRACE_FST)
 #include <verilated_fst_c.h>

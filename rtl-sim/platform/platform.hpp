@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifndef SIM_PLATFORM_PLATFORM_H
-#define SIM_PLATFORM_PLATFORM_H
+#ifndef SIM_PLATFORM_PLATFORM_HPP
+#define SIM_PLATFORM_PLATFORM_HPP
 
 #include <memory>
 

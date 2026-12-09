@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include "session/session.h"
+#include "session/session.hpp"
 
 Session::Session(int argc, char **argv)
     : current_state(SessionState::NORMAL), services(create_services()),

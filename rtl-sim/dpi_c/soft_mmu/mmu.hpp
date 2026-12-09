@@ -4,14 +4,14 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifndef SIM_DPI_MMU_H
-#define SIM_DPI_MMU_H
+#ifndef SIM_DPI_MMU_HPP
+#define SIM_DPI_MMU_HPP
 
 #include <array>
 #include <cstdint>
 #include <memory>
 
-#include "dpi_c/dpi.h"
+#include "dpi_c/dpi.hpp"
 
 class OptionSet;
 

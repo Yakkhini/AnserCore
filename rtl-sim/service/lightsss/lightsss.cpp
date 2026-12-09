@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include "service/lightsss/lightsss.h"
+#include "service/lightsss/lightsss.hpp"
 
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -22,8 +22,8 @@
 #include <string>
 #include <utility>
 
-#include "platform/platform.h"
-#include "session/options.h"
+#include "platform/platform.hpp"
+#include "session/options.hpp"
 
 struct LightSSSShare {
   std::atomic<uint32_t> flag;

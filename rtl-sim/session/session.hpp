@@ -4,15 +4,15 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifndef SIM_SESSION_SESSION_H
-#define SIM_SESSION_SESSION_H
+#ifndef SIM_SESSION_SESSION_HPP
+#define SIM_SESSION_SESSION_HPP
 
 #include <memory>
 #include <vector>
 
-#include "dpi_c/dpi.h"
-#include "platform/platform.h"
-#include "service/service.h"
+#include "dpi_c/dpi.hpp"
+#include "platform/platform.hpp"
+#include "service/service.hpp"
 
 enum class SessionState {
   RUNNING,

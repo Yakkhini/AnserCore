@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifndef SIM_DPI_DPI_H
-#define SIM_DPI_DPI_H
+#ifndef SIM_DPI_DPI_HPP
+#define SIM_DPI_DPI_HPP
 
 #include <memory>
 #include <vector>
