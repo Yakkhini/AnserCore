@@ -1,0 +1,6 @@
+# Default owners for the repository.
+* @Yakkhini
+
+# Subsystem owners (later rules take precedence).
+/rtl-sim/ @Yakkhini @yangyue2001
+/ansercore/src/anserl2/ @Purelikeic

@@ -20,6 +20,7 @@ SPDX-License-Identifier = "CC-BY-4.0"
 path = [
     ".clang-format",
     ".clang-tidy",
+    ".github/CODEOWNERS",
     ".gitignore",
     ".gitlint",
     ".scalafix.conf",
