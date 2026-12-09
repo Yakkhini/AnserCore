@@ -7,7 +7,7 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import ansercore.backend.Bundles._
-import ansercore.backend.exu.csr.AnsCsrDecodeState
+import ansercore.backend.exu.csr.CsrDecodeState
 
 /** Scalar DecodeUnit and decode-table contract tests.
   *
@@ -60,9 +60,9 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     (BigInt(funct5) << 27) | (BigInt(rs2) << 20) | (BigInt(rs1) << 15) |
       (BigInt(funct3) << 12) | (BigInt(rd) << 7) | 0x2f
 
-  private def exception(dut: AnsDecodeUnit): BigInt = dut.io.deq.decodedInst.exceptionBits.peek().litValue
+  private def exception(dut: DecodeUnit): BigInt = dut.io.deq.decodedInst.exceptionBits.peek().litValue
 
-  private def clearCsr(state: AnsCsrDecodeState): Unit = {
+  private def clearCsr(state: CsrDecodeState): Unit = {
     state.fsOff.poke(false.B)
     state.frmIllegal.poke(false.B)
     state.wfiIllegal.poke(false.B)
@@ -86,7 +86,7 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     inst.ftqOffset.poke(0.U)
   }
 
-  private def driveUnit(dut: AnsDecodeUnit, instruction: BigInt): Unit = {
+  private def driveUnit(dut: DecodeUnit, instruction: BigInt): Unit = {
     dut.io.enq.ctrlFlow.instr.poke(instruction.U)
 
     dut.io.enq.ctrlFlow.exceptionBits.poke(0.U)
@@ -100,10 +100,10 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private def patternMatches(pattern: BitPat, instruction: BigInt): Boolean =
     pattern.getWidth == params.instructionWidth && (instruction & pattern.mask) == pattern.value
 
-  behavior of "AnsDecodeUnit"
+  behavior of "DecodeUnit"
 
   it should "decode RV64I/M/A, control flow, loads/stores, and x0 writes" in {
-    test(new AnsDecodeUnit(params)) { dut =>
+    test(new DecodeUnit(params)) { dut =>
       val cases = Seq(
         (iType(7, 2, 0, 3, 0x13), FuType.alu, ALUOpType.add, true, SrcType.integer),    // ADDI
         (rType(0, 4, 3, 0, 5, 0x33), FuType.alu, ALUOpType.add, true, SrcType.integer), // ADD
@@ -134,7 +134,7 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "decode RVB23 B, F/D, Zfa, hints, CBO, prefetch, and MOP" in {
-    test(new AnsDecodeUnit(params)) { dut =>
+    test(new DecodeUnit(params)) { dut =>
       val bitmanip = Seq(
         (iType(0x604, 3, 5, 5, 0x13), BKUOpType.rori),
         (iType(0x6b8, 3, 5, 5, 0x13), BKUOpType.rev8),
@@ -215,12 +215,12 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
       driveUnit(dut, BigInt("ffffffff", 16))
       val exceptionBits = exception(dut)
-      (exceptionBits & (BigInt(1) << AnsDecodeExceptionBits.illegalInstruction)) shouldBe 1
+      (exceptionBits & (BigInt(1) << DecodeExceptionBits.illegalInstruction)) shouldBe 1
     }
   }
 
   it should "decode compressed C, Zcb, Zcmop and reject reserved encodings" in {
-    test(new AnsDecodeUnit(params)) { dut =>
+    test(new DecodeUnit(params)) { dut =>
       val compressed = Seq(
         (BigInt("0085", 16), ALUOpType.add),  // C.ADDI x1, 1
         (BigInt("4085", 16), ALUOpType.add),  // C.LI x1, 1
@@ -253,7 +253,7 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "preserve CSR metadata and reject rounding and privilege violations from the CSR summary" in {
-    test(new AnsDecodeUnit(params)) { dut =>
+    test(new DecodeUnit(params)) { dut =>
       val froundDynamic = fType(0x20, 4, 2, 7, 1)
       driveUnit(dut, froundDynamic)
       exception(dut) shouldBe 0
@@ -282,18 +282,18 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  behavior of "AnsDecodeTables"
+  behavior of "DecodeTables"
 
   it should "decode every table row through its first-priority winner" in {
-    test(new AnsDecodeUnit(params)) { dut =>
-      val table = AnsDecodeTables.flat
+    test(new DecodeUnit(params)) { dut =>
+      val table = DecodeTables.flat
       table.zipWithIndex.foreach { case ((pattern, _), index) =>
         val witness   = pattern.value
         val winner    = table.indexWhere { case (candidate, _) => patternMatches(candidate, witness) }
         withClue(s"pattern $pattern has no matching row: ") {
           winner should be >= 0
         }
-        val winnerRow = table(winner)._2.asInstanceOf[AnsDecode]
+        val winnerRow = table(winner)._2.asInstanceOf[Decode]
         if (winner != index) {
           info(s"row $index ($pattern) is shadowed by row $winner (${table(winner)._1})")
         }
@@ -312,7 +312,7 @@ class DecodeSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
   it should "serialize trap returns and WFI in both dispatch directions" in {
-    test(new AnsDecodeUnit(params)) { d =>
+    test(new DecodeUnit(params)) { d =>
       for (instruction <- Seq(0x30200073L, 0x10200073L, 0x10500073L)) {
         driveUnit(d, BigInt(instruction))
         d.io.deq.decodedInst.waitForward.expect(true.B)

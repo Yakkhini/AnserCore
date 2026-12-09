@@ -7,15 +7,15 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import scala.collection.mutable.ArrayBuffer
 import ansercore.backend.Bundles._
-import ansercore.backend.datapath.AnsScalarTimingHarness
-import ansercore.backend.issue.{AnsIssueParams, IssueTestUtils}
+import ansercore.backend.datapath.ScalarTimingHarness
+import ansercore.backend.issue.{IssueParams, IssueTestUtils}
 
 class AnsMemTimingSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   behavior of "scalar memory issue protocol"
   case class Event(kind: String, cycle: Int, port: Int, rob: Int, value: BigInt, source: Int = 0)
 
   it should "keep ownership across feedback and replay and deliver actual load operands through every timing window" in {
-    test(new AnsScalarTimingHarness(memory = true)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
+    test(new ScalarTimingHarness(memory = true)).withAnnotations(Seq(VerilatorBackendAnnotation)) { d =>
       val events                                         = ArrayBuffer.empty[Event]
       var cycle                                          = 0
       def tick(n: Int = 1): Unit                         = for (_ <- 0 until n) {
@@ -204,8 +204,8 @@ class AnsMemTimingSpec extends AnyFlatSpec with ChiselScalatestTester with Match
       of("execute", 1).count(_.port == 11) shouldBe 2
       of("execute", 1).count(_.port == 12) shouldBe 1
       of("rob", 1).map(_.port).sorted shouldBe Seq(
-        AnsIssueParams.lsuEventCompletionBase,
-        AnsIssueParams.lsuEventCompletionBase + 1,
+        IssueParams.lsuEventCompletionBase,
+        IssueParams.lsuEventCompletionBase + 1,
       )
 
       // Flush destroys a retained replay, including its future wakeup/feedback/WB.

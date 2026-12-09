@@ -10,9 +10,9 @@ import ansercore.backend.Bundles._
 
 class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   private val params = BundleParams(renameWidth = 4)
-  private val iq     = AnsIssueParams.intScheduler.iqs(0) // Int-IQ0: ALU0 + MUL0
+  private val iq     = IssueParams.intScheduler.iqs(0) // Int-IQ0: ALU0 + MUL0
 
-  private def clearDynInst(uop: AnsScheduleRequest): Unit = {
+  private def clearDynInst(uop: ScheduleRequest): Unit = {
     uop.fuType.poke(0.U)
     uop.fuOpType.poke(0.U)
     uop.pdest.poke(0.U)
@@ -29,7 +29,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     uop.fpWen.poke(false.B)
   }
 
-  private def idle(dut: AnsIssueQueue): Unit = {
+  private def idle(dut: IssueQueue): Unit = {
     dut.io.flush.valid.poke(false.B)
     dut.io.flush.bits.robIdx.poke(0.U)
     dut.io.flush.bits.flushItself.poke(false.B)
@@ -56,7 +56,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     for (i <- 0 until iq.numDeq) {
       dut.io.exuBusy(i).poke(0.U)
     }
-    for (i <- 0 until AnsIssueParams.nExu) {
+    for (i <- 0 until IssueParams.nExu) {
       dut.io.data0Cancel(i).poke(false.B)
     }
     for (i <- 0 until params.loadPipelineWidth) {
@@ -76,7 +76,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     }
   }
 
-  private def reset(dut: AnsIssueQueue): Unit = {
+  private def reset(dut: IssueQueue): Unit = {
     dut.reset.poke(true.B)
     idle(dut)
     dut.clock.step()
@@ -84,7 +84,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     dut.clock.step()
   }
 
-  private def pushAlu(dut: AnsIssueQueue, pdest: Int, robIdx: Int): Unit = {
+  private def pushAlu(dut: IssueQueue, pdest: Int, robIdx: Int): Unit = {
     val uop = dut.io.enq(0).bits
     clearDynInst(uop)
     uop.fuType.poke(FuType.alu.U)
@@ -101,7 +101,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   /** Model DataPath: data0 is silent on success; next-cycle data1 success releases the issued entry. */
-  private def respond(dut: AnsIssueQueue, robIdx: Int): Unit = {
+  private def respond(dut: IssueQueue, robIdx: Int): Unit = {
     val aluPort = 0
     val resp    = dut.io.data1Resp(aluPort)
     // Keep data0 valid low and advance one cycle into data1.
@@ -113,11 +113,11 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
     resp.valid.poke(false.B)
   }
 
-  behavior of "AnsIssueQueue"
+  behavior of "IssueQueue"
 
   for (enabled <- Seq(false, true)) {
     it should s"count occupancy and retried attempts only when statistics are enabled (enabled=$enabled)" in {
-      test(new AnsIssueQueue(params.copy(enableIssuePerf = enabled), iq))
+      test(new IssueQueue(params.copy(enableIssuePerf = enabled), iq))
         .withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
           reset(dut)
           val idleCycles  = dut.io.perf.occupancy(0).peek().litValue
@@ -143,7 +143,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "select operand metadata from enqueue entry 1 when entry 0 is waiting" in {
-    test(new AnsIssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new IssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       reset(dut)
       for (port <- 0 until 2) {
         val uop = dut.io.enq(port).bits
@@ -166,7 +166,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "keep a migrated entry's bypass producer and dependency with its payload" in {
-    test(new AnsIssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new IssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       reset(dut)
       for (port <- 0 until 2) {
         val uop = dut.io.enq(port).bits
@@ -200,7 +200,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "enqueue an ALU uop, issue it and clear after data1 success" in {
-    test(new AnsIssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new IssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       reset(dut)
       pushAlu(dut, pdest = 3, robIdx = 1)
       dut.io.status.validCnt.expect(1.U)
@@ -226,7 +226,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "enqueue two ALU uops in the same cycle and issue the older one first" in {
-    test(new AnsIssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new IssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       reset(dut)
 
       for ((port, pdest, robIdx) <- Seq((0, 3, 1), (1, 4, 2))) {
@@ -269,7 +269,7 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   }
 
   it should "wake a source by IQ wakeup before issuing" in {
-    test(new AnsIssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new IssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       reset(dut)
 
       val uop = dut.io.enq(0).bits
@@ -311,10 +311,10 @@ class IssueQueueSpec extends AnyFlatSpec with ChiselScalatestTester with Matcher
   /** Zero-latency wakeup/issue timing harness. Enqueue an ALU producer writing pdest 7 and its dependent ALU together.
     * Feed the registered wakeupToIQ(0) combinationally back into wakeUpFromIQ(0), as Backend does without another
     * register. The consumer is selected in the broadcast cycle (producer data0), dequeues one cycle after the producer
-    * and uses DataSource.forward. AnsExuInputPipe breaks the BypassNetwork-to-EXU forwarding loop.
+    * and uses DataSource.forward. ExuInputPipe breaks the BypassNetwork-to-EXU forwarding loop.
     */
   it should "measure 0-lat IQ wakeup to issue latency" in {
-    test(new AnsIssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new IssueQueue(params, iq)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       reset(dut)
 
       val prod = dut.io.enq(0).bits

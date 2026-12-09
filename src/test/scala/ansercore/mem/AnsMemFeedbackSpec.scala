@@ -7,21 +7,21 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import ansercore.backend.Bundles._
 import ansercore.backend.issue._
-import ansercore.backend.rename.AnsRenameRedirect
+import ansercore.backend.rename.RenameRedirect
 import IssueTestUtils.zero
 
 class AnsMemFeedbackHarness extends Module {
   val p      = BundleParams()
-  val config = AnsIssueParams.memScheduler.iqs.head.copy(numEntries = 4)
+  val config = IssueParams.memScheduler.iqs.head.copy(numEntries = 4)
   val io     = IO(new Bundle {
-    val enq      = Vec(2, Flipped(Decoupled(new AnsScheduleRequest(p))))
+    val enq      = Vec(2, Flipped(Decoupled(new ScheduleRequest(p))))
     val feedback = Input(new AnsMemFeedbackPorts(p))
-    val flush    = Input(Valid(new AnsRenameRedirect(p)))
+    val flush    = Input(Valid(new RenameRedirect(p)))
     val hold     = Input(Bool())
     val issued   = Output(Valid(new ExuInput(p, ExecutionUnitParams(numRegSrc = p.numSrc))))
-    val count    = Output(UInt(AnsIssueParams.iqValidNumWidth.W))
+    val count    = Output(UInt(IssueParams.iqValidNumWidth.W))
   })
-  val q      = Module(new AnsIssueQueue(p, config))
+  val q      = Module(new IssueQueue(p, config))
   q.io.enq                    <> io.enq
   q.io.flush                  := io.flush
   q.io.memFeedback.get(0)     := io.feedback

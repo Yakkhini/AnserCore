@@ -7,26 +7,26 @@ import chiseltest.simulator.VerilatorBackendAnnotation
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import scala.collection.mutable.ArrayBuffer
-import ansercore.backend.{AnsBackend, AnsBackendDebugIO}
+import ansercore.backend.{Backend, BackendDebugIO}
 import ansercore.backend.Bundles._
-import ansercore.backend.issue.{AnsIssueParams, IssueTestUtils}
+import ansercore.backend.issue.{IssueParams, IssueTestUtils}
 
 /** Exercises the public LSU interface, including the actual Dispatch BusyTable and MemScheduler. */
 class AnsMemBackendHarness extends Module {
   val p       = BundleParams()
   val io      = IO(new Bundle {
-    val ftqPublish    = Flipped(Decoupled(new ansercore.backend.datapath.AnsFtqBlock(p)))
+    val ftqPublish    = Flipped(Decoupled(new ansercore.backend.datapath.FtqBlock(p)))
     val ftqRestartPtr = Output(Valid(new FtqPtr(p)))
-    val redirect      = Output(Valid(new ansercore.backend.rob.AnsRobFlushInfo(p)))
+    val redirect      = Output(Valid(new ansercore.backend.rob.RobFlushInfo(p)))
     val in            = Vec(p.renameWidth, Flipped(Decoupled(new StaticInst(p))))
     val script        = Input(Vec(p.loadPipelineWidth, new LoadScript(p)))
     val storeRetry    = Input(Bool())
     val storeData     = Output(Valid(UInt(p.xlen.W)))
     val feedback      = Output(new AnsMemFeedbackPorts(p))
     val attempts      = Output(Vec(p.loadPipelineWidth, Bool()))
-    val debug         = Output(new AnsBackendDebugIO(p))
+    val debug         = Output(new BackendDebugIO(p))
   })
-  val backend = Module(new AnsBackend(p))
+  val backend = Module(new Backend(p))
   backend.io.platform                      := 0.U.asTypeOf(backend.io.platform)
   backend.io.bootPc                        := 0.U.asTypeOf(backend.io.bootPc)
   backend.io.mem.nonSpecRequest.valid      := false.B

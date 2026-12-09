@@ -5,13 +5,13 @@ import chisel3.util._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
-import ansercore.backend.rename.AnsFreeListPtr
-import ansercore.backend.rob.{AnsRobParams, AnsRobPtr}
+import ansercore.backend.rename.FreeListPtr
+import ansercore.backend.rob.{RobParams, RobPtr}
 import ansercore.backend.Bundles.{BundleParams, FtqPtr}
 
 private class CircularPtrProbe(size: Int) extends Module with HasCircularQueuePtrHelper {
-  private val width         = log2Ceil(size) + 1
-  val io                    = IO(new Bundle {
+  private val width      = log2Ceil(size) + 1
+  val io                 = IO(new Bundle {
     val head      = Input(UInt(width.W))
     val tail      = Input(UInt(width.W))
     val step      = Input(UInt(width.W))
@@ -33,11 +33,11 @@ private class CircularPtrProbe(size: Int) extends Module with HasCircularQueuePt
     val atMost    = Output(Bool())
     val same      = Output(Bool())
   })
-  val head                  = CircularQueuePtr.fromUInt(io.head, new AnsFreeListPtr(size))
-  val tail                  = CircularQueuePtr.fromUInt(io.tail, new AnsFreeListPtr(size))
-  val plus: AnsFreeListPtr  = head + io.step
-  val minus: AnsFreeListPtr = head - io.step
-  val position              = RegInit(0.U.asTypeOf(new AnsFreeListPtr(size)))
+  val head               = CircularQueuePtr.fromUInt(io.head, new FreeListPtr(size))
+  val tail               = CircularQueuePtr.fromUInt(io.tail, new FreeListPtr(size))
+  val plus: FreeListPtr  = head + io.step
+  val minus: FreeListPtr = head - io.step
+  val position           = RegInit(0.U.asTypeOf(new FreeListPtr(size)))
   when(io.advance)(position := Mux(io.retreat, position - io.step, position + io.step))
   io.plus := plus.toUInt
   io.minus := minus.toUInt
@@ -57,8 +57,8 @@ private class CircularPtrProbe(size: Int) extends Module with HasCircularQueuePt
 }
 
 private class InvalidPointerProbe(leftSize: Int, rightSize: Int, compare: Boolean) extends Module {
-  val left  = Wire(new AnsFreeListPtr(leftSize))
-  val right = Wire(new AnsFreeListPtr(rightSize))
+  val left  = Wire(new FreeListPtr(leftSize))
+  val right = Wire(new FreeListPtr(rightSize))
   left  := 0.U.asTypeOf(left)
   right := 0.U.asTypeOf(right)
   val out = IO(Output(Bool()))
@@ -66,8 +66,8 @@ private class InvalidPointerProbe(leftSize: Int, rightSize: Int, compare: Boolea
 }
 
 private class DomainEncodingProbe extends Module {
-  val config             = AnsRobParams()
-  val io                 = IO(new Bundle {
+  val config          = RobParams()
+  val io              = IO(new Bundle {
     val rob        = Input(UInt(config.ptrWidth.W))
     val ftq        = Input(UInt(7.W))
     val robEncoded = Output(UInt(config.ptrWidth.W))
@@ -76,10 +76,10 @@ private class DomainEncodingProbe extends Module {
     val ftqEncoded = Output(UInt(7.W))
     val ftqPacked  = Output(UInt(7.W))
   })
-  val rob                = AnsRobPtr.fromUInt(io.rob, config)
-  val nextRob: AnsRobPtr = rob.next
-  val ftq                = CircularQueuePtr.fromUInt(io.ftq, new FtqPtr(BundleParams()))
-  val nextFtq: FtqPtr    = ftq.next
+  val rob             = RobPtr.fromUInt(io.rob, config)
+  val nextRob: RobPtr = rob.next
+  val ftq             = CircularQueuePtr.fromUInt(io.ftq, new FtqPtr(BundleParams()))
+  val nextFtq: FtqPtr = ftq.next
   io.robEncoded := rob.toUInt
   io.robPacked  := rob.asUInt
   io.robBank    := nextRob.bank
@@ -168,14 +168,14 @@ class CircularQueuePtrSpec extends AnyFlatSpec with ChiselScalatestTester with M
   it should "reject cross-domain pointer comparisons at Scala compile time" in {
     assertDoesNotCompile("""
       import ansercore.backend.rob._
-      val rob = new AnsRobPtr()
-      val rab = new AnsRabPtr(512)
+      val rob = new RobPtr()
+      val rab = new RabPtr(512)
       rob.samePtr(rab)
     """)
     assertDoesNotCompile("""
       import ansercore.backend.rob._
       import ansercore.utils.CircularQueuePtrHelper
-      CircularQueuePtrHelper.distanceBetween(new AnsRobPtr(), new AnsRabPtr(512))
+      CircularQueuePtrHelper.distanceBetween(new RobPtr(), new RabPtr(512))
     """)
   }
 }

@@ -1,11 +1,11 @@
 package ansercore.mem
 
-import ansercore.backend.exu.{AnsExecKind, AnsExecRequest, AnsExecResult}
+import ansercore.backend.exu.{ExecKind, ExecRequest, ExecResult}
 import chisel3._
 import chisel3.util._
 import ansercore.backend.Bundles._
-import ansercore.backend.rename.AnsRenameRedirect
-import ansercore.backend.issue.AnsIssueUtils
+import ansercore.backend.rename.RenameRedirect
+import ansercore.backend.issue.IssueUtils
 
 class AnsNonSpecId(val params: BundleParams) extends Bundle {
   val robIdx    = UInt(params.robIndexWidth.W)
@@ -18,7 +18,7 @@ class AnsNonSpecGate(val params: BundleParams) extends Module {
     val head    = Input(Valid(UInt(params.robIndexWidth.W)))
     val request = Flipped(Decoupled(new AnsNonSpecId(params)))
     val done    = Input(Valid(new AnsNonSpecId(params)))
-    val flush   = Input(Valid(new AnsRenameRedirect(params)))
+    val flush   = Input(Valid(new RenameRedirect(params)))
     val busy    = Output(Bool())
   })
   val busy        = RegInit(false.B)
@@ -27,7 +27,7 @@ class AnsNonSpecGate(val params: BundleParams) extends Module {
   when(io.head.valid && io.head.bits =/= owner.robIdx)(grantedHead := false.B)
   // A terminal fault leaves the head unretired; its ROB index can be reused after flush.
   // Keep duplicate protection until that allocation is killed, not merely until done.
-  when(!busy && grantedHead && AnsIssueUtils.needFlush(owner.robIdx, io.flush)) {
+  when(!busy && grantedHead && IssueUtils.needFlush(owner.robIdx, io.flush)) {
     grantedHead := false.B
   }
   io.request.ready := !busy && io.head.valid && io.request.bits.robIdx === io.head.bits &&
@@ -39,7 +39,7 @@ class AnsNonSpecGate(val params: BundleParams) extends Module {
     busy := false.B
   }
   when(busy) {
-    assert(!AnsIssueUtils.needFlush(owner.robIdx, io.flush), "redirect cannot cancel an irreversible transaction")
+    assert(!IssueUtils.needFlush(owner.robIdx, io.flush), "redirect cannot cancel an irreversible transaction")
   }
 }
 
@@ -54,10 +54,10 @@ class AnsMaintenanceResponse(val params: BundleParams) extends Bundle {
 class AnsMaintenanceAdapter(val params: BundleParams) extends Module {
   val io        = IO(new Bundle {
     val head     = Input(Valid(UInt(params.robIndexWidth.W)))
-    val in       = Flipped(Decoupled(new AnsExecRequest(params, AnsExecKind.fence)))
-    val request  = Decoupled(new AnsExecRequest(params, AnsExecKind.fence))
+    val in       = Flipped(Decoupled(new ExecRequest(params, ExecKind.fence)))
+    val request  = Decoupled(new ExecRequest(params, ExecKind.fence))
     val response = Flipped(Decoupled(new AnsMaintenanceResponse(params)))
-    val result   = Decoupled(new AnsExecResult(params, "control"))
+    val result   = Decoupled(new ExecResult(params, "control"))
   })
   val busy      = RegInit(false.B)
   val saved     = Reg(new AnsNonSpecId(params))

@@ -42,7 +42,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     bits.commitType.poke(0.U)
   }
 
-  private def zeroDecoded(dut: AnsRename, lane: Int): Unit = zeroDecodedBits(dut.io.in(lane).bits)
+  private def zeroDecoded(dut: Rename, lane: Int): Unit = zeroDecodedBits(dut.io.in(lane).bits)
 
   private def zeroStaticBits(bits: StaticInst): Unit = {
     bits.instr.poke(0.U)
@@ -54,10 +54,10 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     bits.isLastInFtqEntry.poke(false.B)
   }
 
-  private def deassertIn(dut: AnsRename): Unit =
+  private def deassertIn(dut: Rename): Unit =
     for (lane <- 0 until params.renameWidth) dut.io.in(lane).valid.poke(false.B)
 
-  private def idle(dut: AnsRename): Unit = {
+  private def idle(dut: Rename): Unit = {
     dut.io.recovering.poke(false.B); dut.io.restore.poke(false.B)
     dut.io.redirect.valid.poke(false.B)
     dut.io.redirect.bits.robIdx.poke(0.U)
@@ -65,7 +65,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
 
     dut.io.rabCommits.isCommit.poke(false.B)
     dut.io.rabCommits.isWalk.poke(false.B)
-    for (i <- 0 until AnsRenameParams.rabCommitWidth) {
+    for (i <- 0 until RenameParams.rabCommitWidth) {
       dut.io.rabCommits.commitValid(i).poke(false.B)
       dut.io.rabCommits.walkValid(i).poke(false.B)
       dut.io.rabCommits.info(i).ldest.poke(0.U)
@@ -90,11 +90,11 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
       dut.io.in(lane).valid.poke(false.B)
       dut.io.out(lane).ready.poke(true.B)
       zeroDecoded(dut, lane)
-      for (port <- 0 until AnsRenameParams.intReadPorts) {
+      for (port <- 0 until RenameParams.intReadPorts) {
         dut.io.intReadPorts(lane)(port).hold.poke(false.B)
         dut.io.intReadPorts(lane)(port).addr.poke(0.U)
       }
-      for (port <- 0 until AnsRenameParams.fpReadPorts) {
+      for (port <- 0 until RenameParams.fpReadPorts) {
         dut.io.fpReadPorts(lane)(port).hold.poke(false.B)
         dut.io.fpReadPorts(lane)(port).addr.poke(0.U)
       }
@@ -106,7 +106,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  private def redirectAndCheckRenameBlocked(dut: AnsRename, robIdx: Int): Unit = {
+  private def redirectAndCheckRenameBlocked(dut: Rename, robIdx: Int): Unit = {
     dut.io.recovering.poke(true.B)
     dut.io.redirect.valid.poke(true.B)
     dut.io.redirect.bits.robIdx.poke(robIdx.U)
@@ -123,7 +123,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     deassertIn(dut)
   }
 
-  private def restore(dut: AnsRename, useSnapshot: Boolean = false): Unit = {
+  private def restore(dut: Rename, useSnapshot: Boolean = false): Unit = {
     dut.io.snpt.useSnpt.poke(useSnapshot.B)
     dut.io.snpt.snptSelect.poke(0.U)
     dut.io.restore.poke(true.B)
@@ -134,7 +134,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   private def intInstruction(
-    dut:    AnsRename,
+    dut:    Rename,
     lane:   Int,
     dest:   Int,
     src0:   Int     = 0,
@@ -152,7 +152,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.in(lane).bits.fuType.poke(FuType.alu.U)
   }
 
-  private def fpInstruction(dut: AnsRename, lane: Int, dest: Int, src0: Int): Unit = {
+  private def fpInstruction(dut: Rename, lane: Int, dest: Int, src0: Int): Unit = {
     dut.io.in(lane).valid.poke(true.B)
     dut.io.in(lane).bits.fpWen.poke(true.B)
     dut.io.in(lane).bits.logicalDest.poke(dest.U)
@@ -161,14 +161,14 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.in(lane).bits.fuType.poke(FuType.falu.U)
   }
 
-  private def branchInstruction(dut: AnsRename, lane: Int): Unit = {
+  private def branchInstruction(dut: Rename, lane: Int): Unit = {
     dut.io.in(lane).valid.poke(true.B)
     dut.io.in(lane).bits.fuType.poke(FuType.brh.U)
     dut.io.in(lane).bits.canRobCompress.poke(false.B)
   }
 
   private def intCommit(
-    dut:   AnsRename,
+    dut:   Rename,
     lane:  Int,
     dest:  Int,
     pdest: Int,
@@ -181,10 +181,10 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     dut.io.rabCommits.info(lane).isMove.poke(move.B)
   }
 
-  behavior of "AnsRename"
+  behavior of "Rename"
 
   it should "bypass the youngest same-cycle writer" in {
-    test(new AnsRename(params)) { dut =>
+    test(new Rename(params)) { dut =>
       idle(dut)
       dut.clock.step(4)
 
@@ -208,7 +208,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "eliminate a move chain and free a shared physical register only once" in {
-    test(new AnsRename(params)) { dut =>
+    test(new Rename(params)) { dut =>
       idle(dut)
       dut.clock.step(4)
 
@@ -264,7 +264,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "rename floating-point sources and bypass the same-cycle producer" in {
-    test(new AnsRename(params)) { dut =>
+    test(new Rename(params)) { dut =>
       idle(dut)
       dut.clock.step(4)
 
@@ -290,7 +290,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "generate a CFI snapshot, restore only on the ROB pulse, and replay with walk" in {
-    test(new AnsRename(params)) { dut =>
+    test(new Rename(params)) { dut =>
       idle(dut)
       dut.clock.step(4)
 
@@ -337,7 +337,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "wait for ROB restore after redirect without a snapshot" in {
-    test(new AnsRename(params)) { dut =>
+    test(new Rename(params)) { dut =>
       idle(dut)
       dut.clock.step(4)
 
@@ -376,7 +376,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "hold a group under downstream backpressure without allocating" in {
-    test(new AnsRename(params)) { dut =>
+    test(new Rename(params)) { dut =>
       idle(dut)
       dut.clock.step(4)
 
@@ -396,16 +396,16 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  behavior of "AnsRenameTable"
+  behavior of "RenameTable"
 
   it should "read at T1, bypass the current write, and honor hold" in {
-    test(new AnsRenameTable(isInteger = true, params)) { dut =>
+    test(new RenameTable(isInteger = true, params)) { dut =>
       dut.io.redirect.poke(false.B)
       dut.io.snpt.snptEnq.poke(false.B)
       dut.io.snpt.snptDeq.poke(false.B)
       dut.io.snpt.useSnpt.poke(false.B)
       dut.io.snpt.snptSelect.poke(0.U)
-      for (i <- 0 until AnsRenameParams.renameSnapshotNum) { dut.io.snpt.flushVec(i).poke(false.B) }
+      for (i <- 0 until RenameParams.renameSnapshotNum) { dut.io.snpt.flushVec(i).poke(false.B) }
       for (p <- dut.io.readPorts) { p.hold.poke(false.B); p.addr.poke(0.U) }
       for (p <- dut.io.specWritePorts) { p.wen.poke(false.B); p.addr.poke(0.U); p.data.poke(0.U) }
       for (p <- dut.io.archWritePorts) { p.wen.poke(false.B); p.addr.poke(0.U); p.data.poke(0.U) }
@@ -431,10 +431,10 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  behavior of "AnsCompressUnit"
+  behavior of "CompressUnit"
 
   it should "compress contiguous lanes and stop at a fetch-block boundary" in {
-    test(new AnsCompressUnit(params)) { dut =>
+    test(new CompressUnit(params)) { dut =>
       for (lane <- 0 until params.renameWidth) {
         dut.io.in(lane).valid.poke(true.B)
         zeroDecodedBits(dut.io.in(lane).bits)
@@ -458,10 +458,10 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
 
-  behavior of "AnsSnapshotGenerator"
+  behavior of "SnapshotGenerator"
 
   it should "report fullness and refuse to overwrite a full queue" in {
-    test(new AnsSnapshotGenerator(UInt(8.W))) { dut =>
+    test(new SnapshotGenerator(UInt(8.W))) { dut =>
       dut.io.enq.poke(false.B)
       dut.io.enqData.poke(0.U)
       dut.io.deq.poke(false.B)
@@ -499,7 +499,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "rewind enqPtr after a flushed suffix" in {
-    test(new AnsSnapshotGenerator(UInt(8.W))) { dut =>
+    test(new SnapshotGenerator(UInt(8.W))) { dut =>
       dut.io.enq.poke(false.B)
       dut.io.enqData.poke(0.U)
       dut.io.deq.poke(false.B)
@@ -530,7 +530,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
     }
   }
   it should "describe scalar completion counts independently of members and architectural retirement" in {
-    test(new AnsRename(params)) { d =>
+    test(new Rename(params)) { d =>
       idle(d); d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B); d.clock.step(5)
       for (lane <- 0 until 4) {
         val r = d.io.in(lane)
@@ -564,7 +564,7 @@ class RenameSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   }
 
   it should "refuse single-offset grouping across faults control flow and FTQ identities" in {
-    test(new AnsCompressUnit(params)) { d =>
+    test(new CompressUnit(params)) { d =>
       for (lane <- 0 until params.renameWidth) {
         zeroDecodedBits(d.io.in(lane).bits)
         d.io.in(lane).valid.poke(true.B)

@@ -7,10 +7,10 @@ import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 
 import ansercore.backend.Bundles._
-import ansercore.backend.decode.AnsDecodeExceptionBits
-import ansercore.backend.dispatch.{AnsDispatchParams, AnsIQWakeUpBundle}
-import ansercore.backend.exu.csr.AnsCsrDecodeState
-import ansercore.backend.issue.AnsIssueParams
+import ansercore.backend.decode.DecodeExceptionBits
+import ansercore.backend.dispatch.{DispatchParams, IQWakeUpBundle}
+import ansercore.backend.exu.csr.CsrDecodeState
+import ansercore.backend.issue.IssueParams
 import ansercore.backend.issue.IssueTestUtils.zero
 import ansercore.backend.rename._
 
@@ -29,7 +29,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     (BigInt(rs3) << 27) | (BigInt(fmt) << 25) | (BigInt(rs2) << 20) |
       (BigInt(rs1) << 15) | (BigInt(rm) << 12) | (BigInt(rd) << 7) | BigInt(opcode)
 
-  private def clearCsr(state: AnsCsrDecodeState): Unit = {
+  private def clearCsr(state: CsrDecodeState): Unit = {
     state.fsOff.poke(false.B)
     state.frmIllegal.poke(false.B)
     state.wfiIllegal.poke(false.B)
@@ -53,14 +53,14 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     inst.ftqOffset.poke(0.U)
   }
 
-  private def clearWakeUp(w: AnsIQWakeUpBundle): Unit = {
+  private def clearWakeUp(w: IQWakeUpBundle): Unit = {
     w.rfWen.poke(false.B)
     w.fpWen.poke(false.B)
     w.pdest.poke(0.U)
     w.is0Lat.poke(false.B)
   }
 
-  private def idle(dut: AnsCtrlBlock): Unit = {
+  private def idle(dut: CtrlBlock): Unit = {
     zero(dut.io.robFlush); zero(dut.io.branchRedirects)
     zero(dut.io.robHead); zero(dut.io.robTail); zero(dut.io.snapshotCapture)
     dut.io.robPreciseBoundaryPending.poke(false.B)
@@ -70,7 +70,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
 
     dut.io.rabCommits.isCommit.poke(false.B)
     dut.io.rabCommits.isWalk.poke(false.B)
-    for (lane <- 0 until AnsRenameParams.rabCommitWidth) {
+    for (lane <- 0 until RenameParams.rabCommitWidth) {
       dut.io.rabCommits.commitValid(lane).poke(false.B)
       dut.io.rabCommits.walkValid(lane).poke(false.B)
       dut.io.rabCommits.info(lane).ldest.poke(0.U)
@@ -86,35 +86,35 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     }
 
     // Dispatch downstream IQ/ROB/LSQ/wakeup interfaces default to idle.
-    for (port <- 0 until AnsDispatchParams.IQEnqSum) {
+    for (port <- 0 until DispatchParams.IQEnqSum) {
       dut.io.toIssueQueues(port).ready.poke(true.B)
     }
-    for (exu <- 0 until AnsIssueParams.nExu) {
+    for (exu <- 0 until IssueParams.nExu) {
       dut.io.IQValidNumVec(exu).poke(0.U)
     }
     dut.io.enqRob.canAcceptForDispatch.poke(true.B)
     dut.io.enqRob.isEmpty.poke(true.B)
-    for (port <- 0 until AnsDispatchParams.nIntWb) {
+    for (port <- 0 until DispatchParams.nIntWb) {
       dut.io.wbPregsInt(port).valid.poke(false.B)
       dut.io.wbPregsInt(port).bits.poke(0.U)
     }
-    for (port <- 0 until AnsDispatchParams.nFpWb) {
+    for (port <- 0 until DispatchParams.nFpWb) {
       dut.io.wbPregsFp(port).valid.poke(false.B)
       dut.io.wbPregsFp(port).bits.poke(0.U)
     }
-    for (port <- 0 until AnsDispatchParams.nIntWakeUp) {
+    for (port <- 0 until DispatchParams.nIntWakeUp) {
       dut.io.wakeUpAll.wakeUpInt(port).valid.poke(false.B)
       clearWakeUp(dut.io.wakeUpAll.wakeUpInt(port).bits)
     }
-    for (port <- 0 until AnsDispatchParams.nFpWakeUp) {
+    for (port <- 0 until DispatchParams.nFpWakeUp) {
       dut.io.wakeUpAll.wakeUpFp(port).valid.poke(false.B)
       clearWakeUp(dut.io.wakeUpAll.wakeUpFp(port).bits)
     }
-    for (port <- 0 until AnsDispatchParams.nMemWakeUp) {
+    for (port <- 0 until DispatchParams.nMemWakeUp) {
       dut.io.wakeUpAll.wakeUpMem(port).valid.poke(false.B)
       clearWakeUp(dut.io.wakeUpAll.wakeUpMem(port).bits)
     }
-    for (port <- 0 until AnsDispatchParams.nExu) {
+    for (port <- 0 until DispatchParams.nExu) {
       dut.io.data0CancelToDispatch(port).intWen.poke(false.B)
       dut.io.data0CancelToDispatch(port).fpWen.poke(false.B)
       dut.io.data0CancelToDispatch(port).pdest.poke(0.U)
@@ -131,7 +131,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   // Simulate ROB's precise request and the registered broadcast, then hold recovery.
-  private def flushFromRob(dut: AnsCtrlBlock): Unit = {
+  private def flushFromRob(dut: CtrlBlock): Unit = {
     dut.io.enqRob.canAcceptForDispatch.poke(false.B)
     dut.io.robPreciseBoundaryPending.poke(true.B)
     dut.io.robFlush.valid.poke(true.B)
@@ -150,7 +150,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.redirectOut.valid.expect(false.B)
   }
 
-  private def resetBackend(dut: AnsCtrlBlock): Unit = {
+  private def resetBackend(dut: CtrlBlock): Unit = {
     dut.reset.poke(true.B)
     idle(dut)
     dut.clock.step()
@@ -158,7 +158,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.clock.step(4)
   }
 
-  private def drive(dut: AnsCtrlBlock, lane: Int, instr: BigInt, pc: Int = 0x1000): Unit = {
+  private def drive(dut: CtrlBlock, lane: Int, instr: BigInt, pc: Int = 0x1000): Unit = {
     dut.io.in(lane).valid.poke(true.B)
     clearStatic(dut.io.in(lane).bits)
     dut.io.in(lane).bits.instr.poke(instr.U)
@@ -168,10 +168,10 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
     dut.io.in(lane).bits.ftqOffset.poke(((pc & 15) / 2).U)
   }
 
-  behavior of "AnsCtrlBlock"
+  behavior of "CtrlBlock"
 
   it should "accept a group at T0 and expose the T1 result at T1" in {
-    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new CtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       val addi = iType(11, 0, 0, 1, 0x13)
       drive(dut, 0, addi, pc = 0x2000)
@@ -190,7 +190,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "drive both RAT banks and the FMA third source from the decoded group" in {
-    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new CtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       drive(dut, 0, fma(13, 0, 12, 11, 0, 10, 0x43))
       dut.io.debug.intRat(0)(0).addr.expect(11.U)
@@ -207,7 +207,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "hold the T1 group under renamePipe backpressure and release it" in {
-    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new CtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       val addi = iType(1, 0, 0, 1, 0x13)
 
@@ -222,7 +222,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.debug.renameInValid(0).expect(true.B)
       dut.io.debug.renameInReady(0).expect(false.B)
       dut.io.stallReason.downstream.expect(true.B)
-      dut.io.debug.dispatch.toIssueQueuesValid(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ0)).expect(false.B)
+      dut.io.debug.dispatch.toIssueQueuesValid(DispatchParams.iqEnqPort(DispatchParams.intIQ0)).expect(false.B)
 
       dut.io.enqRob.canAcceptForDispatch.poke(true.B)
       dut.io.in(0).valid.poke(false.B)
@@ -234,7 +234,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "fuse a same-block pair and retain the last instruction's FTQ metadata" in {
-    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new CtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       drive(dut, 0, iType(1, 6, 1, 5, 0x13)) // slli x5, x6, 1
       drive(dut, 1, rType(0, 7, 5, 0, 5, 0x33), pc = 0x1004) // add x5, x5, x7
@@ -256,7 +256,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "disable fusion and flush T1 on redirect" in {
-    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new CtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       dut.io.disableFusion.poke(true.B)
       drive(dut, 0, iType(1, 6, 1, 5, 0x13))
@@ -277,7 +277,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "hold RAT requests while a group is stalled" in {
-    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new CtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       dut.io.enqRob.canAcceptForDispatch.poke(false.B)
 
@@ -297,7 +297,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "propagate exceptions and report the oldest firing trap" in {
-    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new CtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       dut.io.enqRob.canAcceptForDispatch.poke(false.B)
 
@@ -310,7 +310,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.in.foreach(_.valid.poke(false.B))
 
       val lane0Exception = dut.io.debug.renameIn(0).exceptionBits.peek().litValue
-      (lane0Exception & (BigInt(1) << AnsDecodeExceptionBits.illegalInstruction)) shouldBe 1
+      (lane0Exception & (BigInt(1) << DecodeExceptionBits.illegalInstruction)) shouldBe 1
       dut.io.trapInstInfo.valid.expect(false.B)
 
       dut.io.enqRob.canAcceptForDispatch.poke(true.B)
@@ -320,7 +320,7 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
   }
 
   it should "carry a frontend exception through decode into T1" in {
-    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new CtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       drive(dut, 0, iType(1, 0, 0, 1, 0x13))
       dut.io.in(0).bits.exceptionBits.poke((BigInt(1) << FetchExceptionBits.misaligned).U)
@@ -328,13 +328,13 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.in(0).valid.poke(false.B)
 
       val bits     = dut.io.debug.renameIn(0).exceptionBits.peek().litValue
-      val expected = BigInt(1) << AnsDecodeExceptionBits.fetchMisaligned
+      val expected = BigInt(1) << DecodeExceptionBits.fetchMisaligned
       (bits & expected) shouldBe expected
     }
   }
 
   it should "rename a decode group end to end and bypass a same-group producer" in {
-    test(new AnsCtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
+    test(new CtrlBlock(params)).withAnnotations(Seq(VerilatorBackendAnnotation)) { dut =>
       resetBackend(dut)
       drive(dut, 0, iType(1, 0, 0, 1, 0x13), pc = 0x1000) // addi x1, x0, 1
       drive(dut, 1, iType(2, 1, 0, 2, 0x13), pc = 0x1004) // addi x2, x1, 2
@@ -342,11 +342,11 @@ class CtrlBlockSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers
       dut.io.in.foreach(_.valid.poke(false.B))
       dut.clock.step()
 
-      dut.io.toIssueQueues(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ0)).valid.expect(true.B)
-      dut.io.toIssueQueues(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ0)).bits.pdest.expect(1.U)
-      dut.io.toIssueQueues(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ1)).valid.expect(true.B)
-      dut.io.toIssueQueues(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ1)).bits.psrc(0).expect(1.U)
-      dut.io.toIssueQueues(AnsDispatchParams.iqEnqPort(AnsDispatchParams.intIQ1)).bits.pdest.expect(2.U)
+      dut.io.toIssueQueues(DispatchParams.iqEnqPort(DispatchParams.intIQ0)).valid.expect(true.B)
+      dut.io.toIssueQueues(DispatchParams.iqEnqPort(DispatchParams.intIQ0)).bits.pdest.expect(1.U)
+      dut.io.toIssueQueues(DispatchParams.iqEnqPort(DispatchParams.intIQ1)).valid.expect(true.B)
+      dut.io.toIssueQueues(DispatchParams.iqEnqPort(DispatchParams.intIQ1)).bits.psrc(0).expect(1.U)
+      dut.io.toIssueQueues(DispatchParams.iqEnqPort(DispatchParams.intIQ1)).bits.pdest.expect(2.U)
     }
   }
 }

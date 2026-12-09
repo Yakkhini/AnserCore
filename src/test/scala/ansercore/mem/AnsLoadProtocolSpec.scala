@@ -1,18 +1,18 @@
 package ansercore.mem
 
-import ansercore.backend.datapath.AnsLoadResultBridge
+import ansercore.backend.datapath.LoadResultBridge
 import chisel3._
 import chiseltest._
 import org.scalatest.flatspec.AnyFlatSpec
 import org.scalatest.matchers.should.Matchers
 import ansercore.backend.Bundles._
-import ansercore.backend.dispatch.AnsBusyTable
+import ansercore.backend.dispatch.BusyTable
 import ansercore.backend.issue.IssueTestUtils.zero
 
 class AnsLoadProtocolSpec extends AnyFlatSpec with ChiselScalatestTester with Matchers {
   behavior of "load early wakeup contract"
   it should "require C3 data or cancellation and keep adjacent predictions separate" in {
-    test(new AnsLoadResultBridge(BundleParams())) { d =>
+    test(new LoadResultBridge(BundleParams())) { d =>
       Seq(d.io.flush, d.io.wakeup, d.io.result, d.io.cancel).foreach(zero)
       d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B)
       def wake(lane: Int, rob: Int): Unit   = {
@@ -43,7 +43,7 @@ class AnsLoadProtocolSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
   for (wrongIdentity <- Seq(false, true)) {
     it should s"reject a missing or mismatched C3 result (wrong identity=$wrongIdentity)" in {
       assertThrows[ChiselAssertionError] {
-        test(new AnsLoadResultBridge(BundleParams())) { d =>
+        test(new LoadResultBridge(BundleParams())) { d =>
           Seq(d.io.flush, d.io.wakeup, d.io.result, d.io.cancel).foreach(zero)
           d.reset.poke(true.B); d.clock.step(); d.reset.poke(false.B)
           d.io.wakeup(0).valid.poke(true.B); d.io.wakeup(0).bits.robIdx.poke(1.U)
@@ -60,7 +60,7 @@ class AnsLoadProtocolSpec extends AnyFlatSpec with ChiselScalatestTester with Ma
 
   it should "seed Dispatch load roots once and cancel the old age without killing a new same-lane wakeup" in {
     test(
-      new AnsBusyTable(
+      new BusyTable(
         BundleParams(physicalRegWidth = 4),
         2,
         16,

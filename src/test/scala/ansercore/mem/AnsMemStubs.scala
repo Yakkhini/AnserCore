@@ -1,12 +1,12 @@
 package ansercore.mem
 
-import ansercore.backend.exu.{AnsExecKind, AnsExecRequest}
+import ansercore.backend.exu.{ExecKind, ExecRequest}
 import chisel3._
 import chisel3.util._
 import ansercore.backend.Bundles._
-import ansercore.backend.issue.AnsIssueUtils
-import ansercore.backend.rename.AnsRenameRedirect
-import ansercore.backend.rob.{AnsRobWbShape, AnsRobWriteback}
+import ansercore.backend.issue.IssueUtils
+import ansercore.backend.rename.RenameRedirect
+import ansercore.backend.rob.{RobWbShape, RobWriteback}
 
 /** Test script, not cache/TLB behavior. Values are supplied explicitly by the test. */
 object LoadScenario {
@@ -28,18 +28,18 @@ class LoadScript(val params: BundleParams) extends Bundle {
 /** One active attempt and one replay holding slot per lane. No memory, address or cache model. */
 class AnsLoadUnitStub(val params: BundleParams) extends Module {
   val io              = IO(new Bundle {
-    val request      = Flipped(Decoupled(new AnsExecRequest(params, AnsExecKind.load)))
+    val request      = Flipped(Decoupled(new ExecRequest(params, ExecKind.load)))
     val script       = Input(new LoadScript(params))
     val accept       = Input(Bool())
     val replayAccept = Input(Bool())
     val replayEnable = Input(Bool())
-    val flush        = Input(Valid(new AnsRenameRedirect(params)))
+    val flush        = Input(Valid(new RenameRedirect(params)))
     val feedback     = Output(new AnsMemFeedbackPorts(params))
     val wakeup       = Output(Valid(new AnsLoadWakeup(params)))
     val cancel       = Output(new LoadCancel)
     val result       = Output(Valid(new AnsLsuResult(params)))
     val replaying    = Output(Bool())
-    val attempt      = Output(Valid(new AnsExecRequest(params, AnsExecKind.load)))
+    val attempt      = Output(Valid(new ExecRequest(params, ExecKind.load)))
   })
   val active          = RegInit(false.B)
   val replay          = RegInit(false.B)
@@ -48,10 +48,10 @@ class AnsLoadUnitStub(val params: BundleParams) extends Module {
   val age             = RegInit(0.U(2.W))
   val feedbackPending = RegInit(false.B)
   val predicted       = RegInit(false.B)
-  val flushed         = (active || replay) && AnsIssueUtils.needFlush(request.robIdx, io.flush)
+  val flushed         = (active || replay) && IssueUtils.needFlush(request.robIdx, io.flush)
   val replayStart     = replay && !flushed && io.replayEnable
   io.request.ready := io.accept && !active && !replay
-  val start          = io.request.fire && !AnsIssueUtils.needFlush(io.request.bits.robIdx, io.flush)
+  val start          = io.request.fire && !IssueUtils.needFlush(io.request.bits.robIdx, io.flush)
   val incoming       = Mux(replayStart, request, io.request.bits)
   val incomingScript = Mux(replayStart, script, io.script)
   val predict        = incoming.wen.get && incomingScript.earlyWakeup &&
@@ -137,14 +137,14 @@ class AnsLoadUnitStub(val params: BundleParams) extends Module {
 /** Address retries do not resend already accepted store data. Each half completes independently. */
 class AnsStoreUnitStub(val params: BundleParams) extends Module {
   val io = IO(new Bundle {
-    val address       = Flipped(Decoupled(new AnsExecRequest(params, AnsExecKind.sta)))
-    val data          = Flipped(Decoupled(new AnsExecRequest(params, AnsExecKind.std)))
+    val address       = Flipped(Decoupled(new ExecRequest(params, ExecKind.sta)))
+    val data          = Flipped(Decoupled(new ExecRequest(params, ExecKind.std)))
     val acceptAddress = Input(Bool())
     val acceptData    = Input(Bool())
     val retryAddress  = Input(Bool())
-    val flush         = Input(Valid(new AnsRenameRedirect(params)))
+    val flush         = Input(Valid(new RenameRedirect(params)))
     val feedback      = Output(new AnsMemFeedbackPorts(params))
-    val completion    = Output(Vec(2, Valid(new AnsRobWriteback(params, AnsRobWbShape.store))))
+    val completion    = Output(Vec(2, Valid(new RobWriteback(params, RobWbShape.store))))
   })
   io.feedback := 0.U.asTypeOf(io.feedback)
   io.completion := 0.U.asTypeOf(io.completion)
@@ -153,9 +153,9 @@ class AnsStoreUnitStub(val params: BundleParams) extends Module {
     val bits    = Reg(chiselTypeOf(in.bits))
     val retry   = RegInit(false.B)
     val age     = RegInit(0.U(2.W))
-    val flushed = valid && AnsIssueUtils.needFlush(bits.robIdx, io.flush)
+    val flushed = valid && IssueUtils.needFlush(bits.robIdx, io.flush)
     in.ready := !valid && (if (half == 0) io.acceptAddress else io.acceptData)
-    when(in.fire && !AnsIssueUtils.needFlush(in.bits.robIdx, io.flush)) {
+    when(in.fire && !IssueUtils.needFlush(in.bits.robIdx, io.flush)) {
       valid := true.B
       bits  := in.bits
       retry := (if (half == 0) io.retryAddress else false.B)

@@ -4,17 +4,17 @@ import chisel3._
 import chisel3.util._
 import chiseltest._
 import ansercore.backend.Bundles._
-import ansercore.backend.datapath.AnsFtqBlock
-import ansercore.backend.rob.AnsRobFlushInfo
+import ansercore.backend.datapath.FtqBlock
+import ansercore.backend.rob.RobFlushInfo
 import ansercore.backend.issue.IssueTestUtils.zero
 
 /** Software frontend model. Pointer allocation follows redirects, never the numerical PC. Straight-line blocks cover 16
   * bytes from their dynamic start. Tests with explicit predictions use publish directly.
   */
 class FtqTestDriver(
-  publishPort: DecoupledIO[AnsFtqBlock],
+  publishPort: DecoupledIO[FtqBlock],
   restart:     Valid[FtqPtr],
-  redirect:    Valid[AnsRobFlushInfo],
+  redirect:    Valid[RobFlushInfo],
   clock:       Clock,
   inputs:      Vec[DecoupledIO[StaticInst]],
   advance:     Option[() => Unit] = None,

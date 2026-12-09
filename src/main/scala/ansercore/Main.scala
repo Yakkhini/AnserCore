@@ -3,7 +3,7 @@
 
 package ansercore
 
-import ansercore.backend.AnsBackend
+import ansercore.backend.Backend
 import ansercore.backend.Bundles.BundleParams
 import circt.stage.ChiselStage
 
@@ -15,7 +15,7 @@ object Main extends App {
   val enableReadRetryPriority = args.lift(3).map(_.toBoolean).getOrElse(true)
   require(Set(4, 8).contains(commitWidth), "backend retirement configuration must be 4 or 8")
   ChiselStage.emitSystemVerilogFile(
-    new AnsBackend(
+    new Backend(
       BundleParams(
         commitWidth             = commitWidth,
         enableRegCache          = enableRegCache,
