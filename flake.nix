@@ -61,7 +61,7 @@
             pkgs.just
             pkgs.reuse
             pkgs.zsh
-            (pkgs.python3.withPackages (ps: with ps; [sphinx myst-parser furo west]))
+            (pkgs.python3.withPackages (ps: with ps; [sphinx myst-parser furo kconfiglib west]))
 
             # Digital Design Toolchain
             ##
@@ -100,6 +100,14 @@
               help = "build docs";
               command = "sphinx-build --nitpicky --fail-on-warning docs docs/_build/html";
               category = "docs";
+            }
+          ];
+
+          env = [
+            {
+              # Set Kconfig TUI to monochrome theme for better visibility
+              name = "MENUCONFIG_STYLE";
+              value = "monochrome";
             }
           ];
         };

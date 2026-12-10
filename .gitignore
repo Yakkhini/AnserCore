@@ -1,22 +1,28 @@
+# ENV
 .envrc
 .direnv
 .nix
 
-.vscode/
-*.code-workspace
-
 .pre-commit-config.yaml
 
-out
-
-docs/_build
-docs/html
+# IDE / LSP
+.vscode/
+*.code-workspace
 
 .bsp
 .metals
 .mill
 
 compile_commands.json
+
+# Build Artifacts
+out
+
+docs/_build
+docs/html
+
+.config
+.config.old
 
 .west/
 third_party/

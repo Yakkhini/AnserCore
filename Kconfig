@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+# SPDX-License-Identifier: MulanPSL-2.0
+
+mainmenu "AnserCore Configuration"
+
+menu "RTL Simulator"
+
+choice
+    prompt "DRAM backend"
+    default DRAM_BACKEND_SIMPLE
+    help
+      Select the memory backend compiled into the Verilator RTL simulator.
+
+config DRAM_BACKEND_SIMPLE
+    bool "Simple memory"
+    help
+      Use the built-in image-backed simple memory model without DRAMsim3.
+
+config DRAM_BACKEND_DRAMSIM3
+    bool "DRAMsim3 timing model"
+    help
+      Build with DRAMsim3 timing simulation (defines EMU_DRAMSIM3). When
+      DRAMSIM3_HOME is empty, West downloads the pinned revision from
+      deps/west.yml.
+
+endchoice
+
+config DRAM_BACKEND
+    string
+    default "dramsim3" if DRAM_BACKEND_DRAMSIM3
+    default "simple"
+
+config DRAMSIM3_HOME
+    string "Local DRAMsim3 checkout path"
+    depends on DRAM_BACKEND_DRAMSIM3
+    default ""
+    help
+      Path to an existing local DRAMsim3 co-simulation checkout. Leave
+      empty to fetch the pinned revision automatically via West.
+
+endmenu

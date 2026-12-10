@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: MulanPSL-2.0
 
 set dotenv-load
+set dotenv-filename := ".config"
 
 export PRJ_ROOT := justfile_directory()
 export NIX_BUILD_CORES := num_cpus()
@@ -26,8 +27,8 @@ SIM_LINK := "g++"
 SIM_AR := "ar"
 SIM_ARGS := ""
 # simple or dramsim3. dramsim3 defines EMU_DRAMSIM3.
-DRAM_BACKEND := env_var_or_default("DRAM_BACKEND", "simple")
-DRAMSIM3_HOME := env_var_or_default("DRAMSIM3_HOME", "")
+DRAM_BACKEND := env_var_or_default("DRAM_BACKEND", env_var_or_default("CONFIG_DRAM_BACKEND", "simple"))
+DRAMSIM3_HOME := env_var_or_default("DRAMSIM3_HOME", env_var_or_default("CONFIG_DRAMSIM3_HOME", ""))
 
 # Initialize a West workspace in this checkout and sync only the requested project.
 _west-update project:
@@ -153,6 +154,10 @@ compile: (_compile "AnserCore")
 
 core-sim: compile
     {{ BUILD_DIR }}/bin/ansercore {{ SIM_ARGS }}
+
+# Interactively configure build and simulator options into .config.
+menuconfig:
+    menuconfig Kconfig
 
 clean:
     rm -rf out
