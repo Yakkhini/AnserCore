@@ -60,6 +60,9 @@ _compile target: sv
     cxx_flags=(-g -O3 -flto -DEMU_TRACE_FST -I"$PRJ_ROOT/rtl-sim")
     ld_flags=(-flto -pthread)
 
+    if [[ "$CONFIG_SIM_COMPILER" == "clang" ]]; then
+        cxx_flags+=(-Wno-unknown-warning-option)
+    fi
     if [[ "$CONFIG_DRAM_BACKEND" == "dramsim3" ]]; then
         cxx_flags+=(-DEMU_DRAMSIM3 -I"{{ INSTALL_DIR }}/include")
         ld_flags+=("{{ INSTALL_DIR }}/lib/libdramsim3.a")
