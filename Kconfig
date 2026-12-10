@@ -6,6 +6,55 @@ mainmenu "AnserCore Configuration"
 menu "RTL Simulator"
 
 choice
+    prompt "C++ toolchain"
+    default SIM_TOOLCHAIN_GNU
+    help
+      Select the C++ toolchain used to compile the Verilator RTL simulator.
+
+config SIM_TOOLCHAIN_GNU
+    bool "GNU (gcc / g++ / ar)"
+    help
+      Use the GNU toolchain (gcc, g++, ar). This is the default because
+      Verilator from Nixpkgs is built with GNU tools.
+
+config SIM_TOOLCHAIN_CLANG
+    bool "Clang (clang / clang++ / llvm-ar)"
+    help
+      Use the LLVM/Clang toolchain (clang, clang++, llvm-ar).
+      Note: Verilator from Nixpkgs is built with GNU tools and may not be
+      fully compatible with Clang (see
+      https://github.com/verilator/verilator/issues/4510).
+
+endchoice
+
+config SIM_COMPILER
+    string
+    default "clang" if SIM_TOOLCHAIN_CLANG
+    default "gcc"
+
+config SIM_CXX
+    string
+    default "clang++" if SIM_TOOLCHAIN_CLANG
+    default "g++"
+
+config SIM_LINK
+    string
+    default "clang++" if SIM_TOOLCHAIN_CLANG
+    default "g++"
+
+config SIM_AR
+    string
+    default "llvm-ar" if SIM_TOOLCHAIN_CLANG
+    default "ar"
+
+config SIM_ARGS
+    string "Default simulator runtime arguments"
+    default ""
+    help
+      Extra command-line arguments passed to the RTL simulator by
+      `just core-sim` (for example: `--reset-cycles 50 --dump-wave`).
+
+choice
     prompt "DRAM backend"
     default DRAM_BACKEND_SIMPLE
     help
@@ -20,7 +69,7 @@ config DRAM_BACKEND_DRAMSIM3
     bool "DRAMsim3 timing model"
     help
       Build with DRAMsim3 timing simulation (defines EMU_DRAMSIM3). When
-      DRAMSIM3_HOME is empty, West downloads the pinned revision from
+      CONFIG_DRAMSIM3_HOME is empty, West downloads the pinned revision from
       deps/west.yml.
 
 endchoice

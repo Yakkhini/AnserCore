@@ -43,7 +43,7 @@ From `Justfile`:
 - `just menuconfig`: configure build and simulator options interactively (saved to `.config`)
 - `just sv`: generate SystemVerilog files under `out/verilog`
 - `just compile`: build the AnserCore RTL simulator
-- `just core-sim`: build (if needed) and run the AnserCore RTL simulator (pass options via `SIM_ARGS`)
+- `just core-sim`: build (if needed) and run the AnserCore RTL simulator
 - `just clean`: clean build outputs under `out`
 
 ## LICENSE
