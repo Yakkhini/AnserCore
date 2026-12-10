@@ -1,5 +1,6 @@
 .envrc
 .direnv
+.nix
 
 .vscode/
 *.code-workspace

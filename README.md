@@ -1,10 +1,49 @@
 # AnserCore
 
-## Simulator dependencies
+## Development
 
-`DRAM_BACKEND=dramsim3 just compile` downloads the pinned DRAMsim3 revision with West and builds the timing model. To build an existing local co-simulation checkout, set `DRAMSIM3_HOME` to its path. The simple memory backend skips DRAMsim3.
+### Nix Setup and Dependencies
 
-The development shell includes West. Outside it, install the `west` Python package. Dependency revisions and checkout paths are recorded in `deps/west.yml`. The recipes initialize West in the current checkout.
+This project uses the [Nix ecosystem](https://wiki.nixos.org/wiki/Nix_ecosystem) to manage toolchains and dependencies. If you do not have Nix installed (or lack root privileges), you can set up a portable Nix installation with [nix-user-chroot](https://github.com/nix-community/nix-user-chroot). We strongly recommend reading the upstream [nix-user-chroot README](https://github.com/nix-community/nix-user-chroot#readme) for full setup and troubleshooting instructions.
+
+Quick-start example:
+
+```sh
+# Install nix-user-chroot (or download a static binary from its releases page:
+# https://github.com/nix-community/nix-user-chroot#download-static-binaries).
+cargo install nix-user-chroot
+
+# In this example, Nix is installed under ./.nix in the AnserCore project root.
+# Feel free to install it in any other directory you prefer.
+cd /path/to/AnserCore
+mkdir -m 0755 ./.nix
+nix-user-chroot ./.nix bash -c "curl -L https://nixos.org/nix/install | bash"
+
+# Enter the chroot shell.
+nix-user-chroot ./.nix bash -l
+```
+
+Once Nix is installed (or if you already have Nix available), enter the development shell:
+
+```sh
+# Enable flakes via CLI flags, or add `experimental-features = nix-command flakes`
+# to your nix.conf and run `nix develop` directly.
+nix --extra-experimental-features "nix-command flakes" develop
+```
+
+### Available Commands and Recipes
+
+From the Nix devshell:
+
+- `menu`: list available commands in the devshell
+- `docs-build`: build Sphinx documentation into `docs/_build/html`
+
+From `Justfile` (requires `just` and `zsh`):
+
+- `just sv`: generate SystemVerilog files under `out/verilog`
+- `just compile`: build the AnserCore RTL simulator
+- `just core-sim`: build (if needed) and run the AnserCore RTL simulator (pass options via `SIM_ARGS`)
+- `just clean`: clean build outputs under `out`
 
 ## LICENSE
 
