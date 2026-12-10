@@ -2,5 +2,5 @@ manifest:
   projects:
     - name: dramsim3
       url: https://github.com/OpenXiangShan/DRAMsim3
-      revision: f02131a4ad36f6430bb23e7b0795da79f981be69
+      revision: 1d2a9bf6da8e050d975ef2669c42faa93943f489
       path: third_party/DRAMsim3
