@@ -57,8 +57,10 @@
           devshell.startup.pre-commit.text = config.pre-commit.installationScript;
 
           packages = [
+            # Common
+            pkgs.just
             pkgs.reuse
-
+            pkgs.zsh
             (pkgs.python3.withPackages (ps: with ps; [sphinx myst-parser furo west]))
 
             # Digital Design Toolchain

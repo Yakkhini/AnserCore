@@ -38,7 +38,7 @@ From the Nix devshell:
 - `menu`: list available commands in the devshell
 - `docs-build`: build Sphinx documentation into `docs/_build/html`
 
-From `Justfile` (requires `just` and `zsh`):
+From `Justfile`:
 
 - `just sv`: generate SystemVerilog files under `out/verilog`
 - `just compile`: build the AnserCore RTL simulator
