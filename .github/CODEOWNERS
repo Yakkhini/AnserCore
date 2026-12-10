@@ -6,4 +6,7 @@
 
 # AnserCore RTL owners.
 /ansercore/src/util/ @Yakkhini @yangyue2001
+/ansercore/src/frontend/ @Yakkhini @yangyue2001
+/ansercore/src/backend/ @Yakkhini @kuikuikuizzZ
+/ansercore/src/memoryBlock/ @Yakkhini @yuweijie-20030124
 /ansercore/src/anserl2/ @Yakkhini @Purelikeic
