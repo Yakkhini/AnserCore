@@ -110,6 +110,10 @@
               name = "MENUCONFIG_STYLE";
               value = "monochrome";
             }
+            {
+              name = "CPLUS_INCLUDE_PATH";
+              prefix = "$DEVSHELL_DIR/include";
+            }
           ];
         };
 
