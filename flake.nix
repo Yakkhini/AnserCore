@@ -61,7 +61,7 @@
             pkgs.just
             pkgs.reuse
             pkgs.zsh
-            (pkgs.python3.withPackages (ps: with ps; [sphinx myst-parser furo kconfiglib west]))
+            (pkgs.python3.withPackages (ps: with ps; [sphinx myst-parser furo kconfiglib tkinter west]))
 
             # Digital Design Toolchain
             ##
