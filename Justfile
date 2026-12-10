@@ -35,10 +35,6 @@ _west-update project:
     #!/usr/bin/env zsh
     set -euo pipefail
     cd "$PRJ_ROOT"
-    mkdir -p out
-    touch out/west.lock
-    zmodload zsh/system
-    zsystem flock -f lock_fd out/west.lock
     if [[ ! -f .west/config ]]; then
         west init -l deps
     fi
