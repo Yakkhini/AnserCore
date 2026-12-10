@@ -11,7 +11,11 @@ INC_DIR := "$PRJ_ROOT/rtl-sim/include"
 CONFIG_DIR := "$PRJ_ROOT/rtl-sim/config"
 NPC_NAME := "AnserCore"
 
-# GCC is the default. The Clang set is:
+# GCC is the default. Uncomment the following lines to use clang instead.
+## Currently Verilator from Nixpkgs is not fully compatible with clang-tools
+## since it built by GNU tools. This can be fixed by override its build stdenv
+## to clang, but we don't want compile it by ourselves.
+## See also: https://github.com/verilator/verilator/issues/4510
 # SIM_COMPILER := "clang"
 # SIM_CXX := "clang++"
 # SIM_LINK := "clang++"

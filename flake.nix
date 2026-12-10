@@ -63,9 +63,6 @@
 
             # Digital Design Toolchain
             ##
-            ## Currently Verilator from Nixpkgs is not fully compatible with clang-tools since it built by GNU tools.
-            ## This can be fixed by override its build stdenv to clang, but we don't want compile it by ourselves.
-            ## See also: https://github.com/verilator/verilator/issues/4510
             pkgs.surfer
             pkgs.verilator
 
