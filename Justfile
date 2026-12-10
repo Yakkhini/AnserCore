@@ -43,7 +43,7 @@ _compile target: sv
     set -euo pipefail
 
     obj_dir={{ BUILD_DIR }}/verilator/{{ target }}/$CONFIG_DRAM_BACKEND
-    mkdir -p "$obj_dir" "{{ BUILD_DIR }}/bin"
+    mkdir -p "{{ INSTALL_DIR }}/bin" "$obj_dir"
 
     vsrc=({{ BUILD_DIR }}/verilog/**/*.sv(N))
     csrc=($PRJ_ROOT/rtl-sim/**/*.cpp(N))
@@ -71,12 +71,13 @@ _compile target: sv
     verilator $verilator_flags -CFLAGS "${cxx_flags[*]}" -LDFLAGS "${ld_flags[*]}" $csrc $vsrc
     make -C "$obj_dir" -f VTop.mk -j "$NIX_BUILD_CORES" \
         CXX="$CONFIG_SIM_CXX" LINK="$CONFIG_SIM_LINK" AR="$CONFIG_SIM_AR"
-    ln -sfn "../verilator/{{ target }}/$CONFIG_DRAM_BACKEND/ansercore" "{{ BUILD_DIR }}/bin/ansercore"
+    rm -f "{{ INSTALL_DIR }}/bin/ansercore"
+    cp "$obj_dir/ansercore" "{{ INSTALL_DIR }}/bin/ansercore"
 
 compile: (_compile "AnserCore")
 
 core-sim: compile
-    {{ BUILD_DIR }}/bin/ansercore ${CONFIG_SIM_ARGS:-}
+    {{ INSTALL_DIR }}/bin/ansercore ${CONFIG_SIM_ARGS:-}
 
 clean:
     rm -rf out

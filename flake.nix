@@ -114,6 +114,10 @@
               name = "CPLUS_INCLUDE_PATH";
               prefix = "$DEVSHELL_DIR/include";
             }
+            {
+              name = "PATH";
+              prefix = "$PRJ_ROOT/install/bin";
+            }
           ];
         };
 
