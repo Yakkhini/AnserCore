@@ -71,6 +71,7 @@
             # C/C++ Toolchain
             pkgs.bear
             pkgs.clang-tools
+            pkgs.cmake
             pkgs.gdb
             pkgs.llvm
 

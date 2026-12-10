@@ -62,7 +62,7 @@ _compile target: sv
                 exit 1
             fi
             dram_dir=${dram_dir:A}
-            cmake -S "$dram_dir" -B "$dram_dir/build" -DCOSIM=ON -DCMAKE_BUILD_TYPE=Release
+            cmake -S "$dram_dir" -B "$dram_dir/build" -DCOSIM=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
             cmake --build "$dram_dir/build" --target dramsim3 -j "$NIX_BUILD_CORES"
             ;;
         *) echo "unknown DRAM_BACKEND: $backend (expected simple or dramsim3)" >&2; exit 1 ;;
