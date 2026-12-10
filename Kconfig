@@ -68,9 +68,9 @@ config DRAM_BACKEND_SIMPLE
 config DRAM_BACKEND_DRAMSIM3
     bool "DRAMsim3 timing model"
     help
-      Build with DRAMsim3 timing simulation (defines EMU_DRAMSIM3). When
-      CONFIG_DRAMSIM3_HOME is empty, West downloads the pinned revision from
-      deps/west.yml.
+      Build with DRAMsim3 timing simulation (defines EMU_DRAMSIM3). Run
+      `just setup` to fetch and build the pinned revision from deps/west.yml
+      into install/.
 
 endchoice
 
@@ -78,13 +78,5 @@ config DRAM_BACKEND
     string
     default "dramsim3" if DRAM_BACKEND_DRAMSIM3
     default "simple"
-
-config DRAMSIM3_HOME
-    string "Local DRAMsim3 checkout path"
-    depends on DRAM_BACKEND_DRAMSIM3
-    default ""
-    help
-      Path to an existing local DRAMsim3 co-simulation checkout. Leave
-      empty to fetch the pinned revision automatically via West.
 
 endmenu

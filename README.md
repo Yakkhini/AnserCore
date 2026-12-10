@@ -40,6 +40,7 @@ From the Nix devshell:
 
 From `Justfile`:
 
+- `just setup`: fetch and build dependencies under `install/`, then launch `menuconfig`
 - `just menuconfig`: configure build and simulator options interactively (saved to `.config`)
 - `just sv`: generate SystemVerilog files under `out/verilog`
 - `just compile`: build the AnserCore RTL simulator

@@ -25,4 +25,5 @@ docs/html
 .config.old
 
 .west/
+install/
 third_party/
