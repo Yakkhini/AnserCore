@@ -5,45 +5,37 @@
 set dotenv-load
 set dotenv-filename := ".config"
 
-export PRJ_ROOT := justfile_directory()
-export NIX_BUILD_CORES := num_cpus()
-BUILD_DIR := "$PRJ_ROOT/out"
-INC_DIR := "$PRJ_ROOT/rtl-sim/include"
-CONFIG_DIR := "$PRJ_ROOT/rtl-sim/config"
-NPC_NAME := "AnserCore"
+PRJ_ROOT := env("PRJ_ROOT", justfile_directory())
 
-# GCC is the default. Uncomment the following lines to use clang instead.
-## Currently Verilator from Nixpkgs is not fully compatible with clang-tools
-## since it built by GNU tools. This can be fixed by override its build stdenv
-## to clang, but we don't want compile it by ourselves.
-## See also: https://github.com/verilator/verilator/issues/4510
-# SIM_COMPILER := "clang"
-# SIM_CXX := "clang++"
-# SIM_LINK := "clang++"
-# SIM_AR := "llvm-ar"
-SIM_COMPILER := "gcc"
-SIM_CXX := "g++"
-SIM_LINK := "g++"
-SIM_AR := "ar"
-SIM_ARGS := ""
-# simple or dramsim3. dramsim3 defines EMU_DRAMSIM3.
-DRAM_BACKEND := env_var_or_default("DRAM_BACKEND", env_var_or_default("CONFIG_DRAM_BACKEND", "simple"))
-DRAMSIM3_HOME := env_var_or_default("DRAMSIM3_HOME", env_var_or_default("CONFIG_DRAMSIM3_HOME", ""))
+BUILD_DIR := PRJ_ROOT / "out"
+INSTALL_DIR := PRJ_ROOT / "install"
 
-# Initialize a West workspace in this checkout and sync only the requested project.
-_west-update project:
+BUILD_JOBS := if env("CONFIG_BUILD_JOBS", "0") == "0" { num_cpus() } else { env("CONFIG_BUILD_JOBS") }
+
+# Fetch and build dependencies under install/, then launch menuconfig
+setup:
     #!/usr/bin/env zsh
     set -euo pipefail
-    cd "$PRJ_ROOT"
-    mkdir -p out
-    touch out/west.lock
-    zmodload zsh/system
-    zsystem flock -f lock_fd out/west.lock
+    cd "{{ PRJ_ROOT }}"
+    mkdir -p "{{ INSTALL_DIR }}/bin" "{{ INSTALL_DIR }}/repo" "{{ INSTALL_DIR }}/include" "{{ INSTALL_DIR }}/lib"
     if [[ ! -f .west/config ]]; then
-        west init -l deps
+        west init --local deps
     fi
-    west update --narrow --fetch-opt=--depth=1 {{ quote(project) }}
+    west update dramsim3
+    cd "{{ INSTALL_DIR }}/repo/DRAMsim3"
+    mkdir -p build && cd build
+    cmake -DCOSIM=1 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ..
+    make -j "{{ BUILD_JOBS }}"
+    cp -f ../src/cosimulation.h "{{ INSTALL_DIR }}/include/cosimulation.h"
+    cp -f libdramsim3.a "{{ INSTALL_DIR }}/lib/libdramsim3.a"
+    cd "{{ PRJ_ROOT }}"
+    just menuconfig
 
+# Configure build and simulator options interactively (saved to .config)
+menuconfig:
+    menuconfig Kconfig
+
+# Generate SystemVerilog files under out/verilog
 sv:
     #!/usr/bin/env zsh
     set -e
@@ -53,111 +45,57 @@ sv:
 _compile target: sv
     #!/usr/bin/env zsh
     set -euo pipefail
-    backend={{ quote(DRAM_BACKEND) }}
-    case "$backend" in
-        simple) ;;
-        dramsim3)
-            dram_dir={{ quote(DRAMSIM3_HOME) }}
-            if [[ -z "$dram_dir" ]]; then
-                just --justfile "$PRJ_ROOT/Justfile" _west-update dramsim3
-                dram_dir=$(west list dramsim3 -f '{abspath}')
-            elif [[ ! -f "$dram_dir/src/cosimulation.h" ]]; then
-                echo "DRAMSIM3_HOME must point to an existing co-simulation checkout: $dram_dir" >&2
-                exit 1
-            fi
-            dram_dir=${dram_dir:A}
-            cmake -S "$dram_dir" -B "$dram_dir/build" -DCOSIM=ON -DCMAKE_BUILD_TYPE=Release
-            cmake --build "$dram_dir/build" --target dramsim3 -j "$NIX_BUILD_CORES"
-            ;;
-        *) echo "unknown DRAM_BACKEND: $backend (expected simple or dramsim3)" >&2; exit 1 ;;
-    esac
-    obj_dir={{ BUILD_DIR }}/verilator/{{ target }}/$backend
+
+    obj_dir={{ BUILD_DIR }}/verilator/{{ target }}/$CONFIG_DRAM_BACKEND
     mkdir -p "$obj_dir"
-    mkdir -p {{ BUILD_DIR }}/bin
-    vsrc=(${(f)"$(find {{ BUILD_DIR }}/verilog -name '*.sv')"})
-    csrc_dirs=(
-        $PRJ_ROOT/rtl-sim/platform
-        $PRJ_ROOT/rtl-sim/service
-        $PRJ_ROOT/rtl-sim/session
-        $PRJ_ROOT/rtl-sim/dpi_c
-    )
-    csrc=($PRJ_ROOT/rtl-sim/main.cpp)
-    found=$(find $csrc_dirs \( -name '*.cc' -o -name '*.cpp' -o -name '*.c' \))
-    if [[ -n $found ]]; then
-        csrc+=(${(f)found})
-    fi
-    vltsrc=(${(f)"$(find $PRJ_ROOT -name '*.vlt')"})
+
+    # Zsh recursive glob (**/*) with (N) nullglob qualifier: collect matches into an array.
+    vsrc=({{ BUILD_DIR }}/verilog/**/*.sv(N))
+    csrc=({{ PRJ_ROOT }}/rtl-sim/**/*.cpp(N))
 
     verilator_flags=(
-        --cc
-        -Mdir "$obj_dir"
-        --top-module {{ target }}
-        --prefix VTop
-        --timescale 1ns/1ns
-        --no-timing
-        --compiler {{ SIM_COMPILER }}
-        -O3
-        --x-assign fast
-        --x-initial fast
-        --noassert
-        --autoflush
-        -Wno-UNUSEDSIGNAL
-        -Wno-DECLFILENAME
-        -Wno-UNOPTFLAT
-        --trace-fst
-        --exe
-        -o ansercore
+        --cc -Mdir "$obj_dir" --top-module {{ target }} --prefix VTop
+        --timescale 1ns/1ns --no-timing
+        --compiler "$CONFIG_SIM_COMPILER"
+        -O3 --x-assign fast --x-initial fast --noassert --autoflush
+        -Wno-UNUSEDSIGNAL -Wno-DECLFILENAME -Wno-UNOPTFLAT
+        --trace-fst --exe -o ansercore
     )
-    include_dirs=(
-        $PRJ_ROOT/rtl-sim
-        {{ BUILD_DIR }}/verilator
-        {{ INC_DIR }}
-        {{ CONFIG_DIR }}
-    )
-    if [[ -n ${C_INCLUDE_PATH:-} ]]; then
-        include_dirs+=($C_INCLUDE_PATH)
-    fi
-    cxx_flags=(
-        -g
-        -O3
-        -flto
-        -DCONFIG_TARGET_{{ target }}
-        -DEMU_TRACE_FST
-    )
-    ld_flags=(
-        -flto
-        -pthread
-    )
-    if [[ "$backend" == "dramsim3" ]]; then
-        include_dirs+=("$dram_dir/src")
-        cxx_flags+=(-DEMU_DRAMSIM3)
-        ld_flags+=("$dram_dir/build/libdramsim3.a")
-    fi
-    for dir in $include_dirs; do
-        cxx_flags+=(-I$dir)
-    done
-    cflags=()
-    for flag in $cxx_flags; do
-        cflags+=(-CFLAGS $flag)
-    done
-    ldflags=()
-    for flag in $ld_flags; do
-        ldflags+=(-LDFLAGS $flag)
-    done
 
-    verilator $verilator_flags $cflags $ldflags $vltsrc $csrc $vsrc
-    make -C "$obj_dir" -f VTop.mk -j $NIX_BUILD_CORES CXX={{ SIM_CXX }} LINK={{ SIM_LINK }} AR={{ SIM_AR }}
-    ln -sfn "../verilator/{{ target }}/$backend/ansercore" {{ BUILD_DIR }}/bin/ansercore
+    cxx_flags=(-g -O3 -flto -DEMU_TRACE_FST -I"{{ PRJ_ROOT }}/rtl-sim")
+    ld_flags=(-flto -pthread)
 
-# Build the simulator only. `core-sim` runs the binary produced here.
+    # Verilator from Nixpkgs is built with GNU tools, which causes minor
+    # flag-compatibility mismatches under Clang (e.g. -Wno-subobject-linkage).
+    # Because this is harmless here and Verilator notes Clang is typically ~10%
+    # faster, we still keep Clang as the default toolchain and silence the
+    # unknown-option warnings.
+    #
+    # See also:
+    # - https://github.com/verilator/verilator/issues/4510
+    # - https://veripool.org/guide/latest/simulating.html#benchmarking-optimization
+    if [[ "$CONFIG_SIM_COMPILER" == "clang" ]]; then
+        cxx_flags+=(-Wno-unknown-warning-option)
+    fi
+    if [[ "$CONFIG_DRAM_BACKEND" == "dramsim3" ]]; then
+        cxx_flags+=(-DEMU_DRAMSIM3 -I"{{ INSTALL_DIR }}/include")
+        ld_flags+=("{{ INSTALL_DIR }}/lib/libdramsim3.a")
+    fi
+
+    # Zsh arrays: $arr expands per element; "${arr[*]}" joins elements into one string for -CFLAGS/-LDFLAGS.
+    verilator $verilator_flags -CFLAGS "${cxx_flags[*]}" -LDFLAGS "${ld_flags[*]}" $csrc $vsrc
+    make -C "$obj_dir" -f VTop.mk -j "{{ BUILD_JOBS }}" \
+        CXX="$CONFIG_SIM_CXX" LINK="$CONFIG_SIM_LINK" AR="$CONFIG_SIM_AR"
+    rm -f "{{ INSTALL_DIR }}/bin/ansercore"
+    cp "$obj_dir/ansercore" "{{ INSTALL_DIR }}/bin/ansercore"
+
+# Build the AnserCore RTL simulator
 compile: (_compile "AnserCore")
 
+# Build (if needed) and run the AnserCore RTL simulator
 core-sim: compile
-    {{ BUILD_DIR }}/bin/ansercore {{ SIM_ARGS }}
+    {{ INSTALL_DIR }}/bin/ansercore ${CONFIG_SIM_ARGS:-}
 
-# Interactively configure build and simulator options into .config.
-menuconfig:
-    menuconfig Kconfig
-
+# Clean build outputs under out
 clean:
     rm -rf out
