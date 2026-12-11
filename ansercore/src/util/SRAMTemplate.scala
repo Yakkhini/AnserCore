@@ -55,14 +55,16 @@ class SinglePortSRAMTemplate[T <: Data](
   private val addrWidth = log2Ceil(set)
 
   val io = IO(new Bundle {
-    val en        = Input(Bool())
-    val wen       = Input(Bool()) // 1: write, 0: read
-    val addr      = Input(UInt(addrWidth.W))
-    val wdata     = Input(gen.cloneType)
-    val rdata     = Output(gen.cloneType)
+    val en                = Input(Bool())
+    val wen               = Input(Bool()) // 1: write, 0: read
+    val addr              = Input(UInt(addrWidth.W))
+    val wdata             = Input(gen.cloneType)
+    val rdata             = Output(gen.cloneType)
+    // On a client write, latch wdata as the next held read output.
+    val updateHeldOnWrite = if (holdRead) Some(Input(Bool())) else None
     // Ports disappear with the parameters, so a disabled feature leaves no reset pins.
-    val resetReq  = if (externalReset) Some(Input(Bool())) else None
-    val resetDown = if (resetEn) Some(Output(Bool())) else None
+    val resetReq          = if (externalReset) Some(Input(Bool())) else None
+    val resetDown         = if (resetEn) Some(Output(Bool())) else None
   })
 
   private val array = Module(new SRAMMacro1RW(set, gen.getWidth))
@@ -70,9 +72,15 @@ class SinglePortSRAMTemplate[T <: Data](
   private def driveRead(): Unit = {
     val rawResp = array.io.rdata.asTypeOf(gen)
     if (holdRead) {
-      val issuedRead    = io.en && !io.wen
+      val issuedRead    = array.io.en && !array.io.wen
       val readRespValid = RegNext(issuedRead, false.B)
-      val held          = RegEnable(rawResp, readRespValid)
+      val updateHeld    = io.en && io.wen && io.updateHeldOnWrite.get
+      val held          = Reg(chiselTypeOf(io.wdata))
+      when(updateHeld) {
+        held := io.wdata
+      }.elsewhen(readRespValid) {
+        held := rawResp
+      }
       io.rdata := Mux(readRespValid, rawResp, held)
     } else {
       io.rdata := rawResp

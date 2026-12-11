@@ -13,22 +13,27 @@ object Rota {
   case object Left  extends Direction
   case object Right extends Direction
 
-  /** Circularly rotates a Vec by an elaboration-time amount.
+  /** Rotates elements by a fixed amount. For hardware elements this only reorders wires.
     *
-    * Left(1): in(0), in(1), in(2) -> out(1), out(2), out(0) Right(1): in(0), in(1), in(2) -> out(2), out(0), out(1)
+    * For inputs (a, b, c), Left by one gives (b, c, a) and Right gives (c, a, b).
     */
-  def apply[T <: Data](in: Vec[T], amount: Int, direction: Direction): Vec[T] = {
+  def apply[T](in: Seq[T], amount: Int, direction: Direction): Seq[T] = {
     require(in.nonEmpty, "Rota input must not be empty")
     require(amount >= 0, "Rota amount must be non-negative")
 
-    val size  = in.length
-    val shift = amount % size
-    direction match {
-      case Left  =>
-        VecInit((0 until size).map(i => in((i + shift) % size)))
-      case Right =>
-        VecInit((0 until size).map(i => in((i - shift + size) % size)))
+    val size             = in.length
+    val shift            = amount % size
+    val split            = direction match {
+      case Left  => shift
+      case Right => size - shift
     }
+    val (prefix, suffix) = in.splitAt(split)
+    suffix ++ prefix
   }
 
+  def apply[T <: Data](in: Vec[T], amount: Int, direction: Direction): Vec[T] = {
+    val elements: Seq[T] = in
+    val rotated          = apply(elements, amount, direction)
+    VecInit(rotated)
+  }
 }
