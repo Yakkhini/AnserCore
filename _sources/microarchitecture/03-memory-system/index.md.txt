@@ -1,3 +1,3 @@
-# 仿存
+# 访存
 
-AnserCore 仿存微架构文档
+AnserCore 访存微架构文档
