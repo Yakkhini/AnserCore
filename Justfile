@@ -65,6 +65,15 @@ _compile target: sv
     cxx_flags=(-g -O3 -flto -DEMU_TRACE_FST -I"{{ PRJ_ROOT }}/rtl-sim")
     ld_flags=(-flto -pthread)
 
+    # Verilator from Nixpkgs is built with GNU tools, which causes minor
+    # flag-compatibility mismatches under Clang (e.g. -Wno-subobject-linkage).
+    # Because this is harmless here and Verilator notes Clang is typically ~10%
+    # faster, we still keep Clang as the default toolchain and silence the
+    # unknown-option warnings.
+    #
+    # See also:
+    # - https://github.com/verilator/verilator/issues/4510
+    # - https://veripool.org/guide/latest/simulating.html#benchmarking-optimization
     if [[ "$CONFIG_SIM_COMPILER" == "clang" ]]; then
         cxx_flags+=(-Wno-unknown-warning-option)
     fi

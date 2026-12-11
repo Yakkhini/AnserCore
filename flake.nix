@@ -81,7 +81,12 @@
             pkgs.clang-tools
             pkgs.cmake
             pkgs.gdb
+            pkgs.gnumake
             pkgs.llvm
+
+            ## Set low priority for GNU toolchain to avoid conflicts with clang
+            ## on `cc` `c++` `ld` `ar` etc. link targets in the devshell.
+            (pkgs.lib.setPrio 20 pkgs.gcc)
 
             # Chisel & Scala Toolchain
             pkgs.circt

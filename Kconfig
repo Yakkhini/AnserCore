@@ -15,23 +15,19 @@ menu "RTL Simulator"
 
 choice
     prompt "C++ toolchain"
-    default SIM_TOOLCHAIN_GNU
+    default SIM_TOOLCHAIN_CLANG
     help
       Select the C++ toolchain used to compile the Verilator RTL simulator.
-
-config SIM_TOOLCHAIN_GNU
-    bool "GNU (gcc / g++ / ar)"
-    help
-      Use the GNU toolchain (gcc, g++, ar). This is the default because
-      Verilator from Nixpkgs is built with GNU tools.
 
 config SIM_TOOLCHAIN_CLANG
     bool "Clang (clang / clang++ / llvm-ar)"
     help
       Use the LLVM/Clang toolchain (clang, clang++, llvm-ar).
-      Note: Verilator from Nixpkgs is built with GNU tools and may not be
-      fully compatible with Clang (see
-      https://github.com/verilator/verilator/issues/4510).
+
+config SIM_TOOLCHAIN_GNU
+    bool "GNU (gcc / g++ / ar)"
+    help
+      Use the GNU toolchain (gcc, g++, ar).
 
 endchoice
 
