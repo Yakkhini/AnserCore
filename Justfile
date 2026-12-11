@@ -12,6 +12,7 @@ INSTALL_DIR := PRJ_ROOT / "install"
 
 BUILD_JOBS := if env("CONFIG_BUILD_JOBS", "0") == "0" { num_cpus() } else { env("CONFIG_BUILD_JOBS") }
 
+# Fetch and build dependencies under install/, then launch menuconfig
 setup:
     #!/usr/bin/env zsh
     set -euo pipefail
@@ -30,9 +31,11 @@ setup:
     cd "{{ PRJ_ROOT }}"
     just menuconfig
 
+# Configure build and simulator options interactively (saved to .config)
 menuconfig:
     menuconfig Kconfig
 
+# Generate SystemVerilog files under out/verilog
 sv:
     #!/usr/bin/env zsh
     set -e
@@ -77,10 +80,13 @@ _compile target: sv
     rm -f "{{ INSTALL_DIR }}/bin/ansercore"
     cp "$obj_dir/ansercore" "{{ INSTALL_DIR }}/bin/ansercore"
 
+# Build the AnserCore RTL simulator
 compile: (_compile "AnserCore")
 
+# Build (if needed) and run the AnserCore RTL simulator
 core-sim: compile
     {{ INSTALL_DIR }}/bin/ansercore ${CONFIG_SIM_ARGS:-}
 
+# Clean build outputs under out
 clean:
     rm -rf out

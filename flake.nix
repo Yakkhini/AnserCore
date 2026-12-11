@@ -54,6 +54,14 @@
             "${inputs.devshell}/extra/language/c.nix"
           ];
 
+          devshell.motd = ''
+            {bold}$(${pkgs.figlet}/bin/figlet -f doom -E AnserCore){reset}
+            {202}🔨 Welcome to ansercore-devshell{reset}
+            $(menu)
+
+            $(recipes)
+          '';
+
           devshell.startup.pre-commit.text = config.pre-commit.installationScript;
 
           packages = [
@@ -101,6 +109,14 @@
               help = "build docs";
               command = "sphinx-build --nitpicky --fail-on-warning docs docs/_build/html";
               category = "docs";
+            }
+            {
+              name = "recipes";
+              help = "list Justfile recipes";
+              command = ''
+                printf '\033[1m[just <recipe>]\033[0m\n\n'
+                just --justfile "$PRJ_ROOT/Justfile" --list --unsorted --list-heading "" --list-prefix "  "
+              '';
             }
           ];
 
