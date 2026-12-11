@@ -6,10 +6,11 @@ set dotenv-load
 set dotenv-filename := ".config"
 
 export PRJ_ROOT := justfile_directory()
-export NIX_BUILD_CORES := num_cpus()
 
 BUILD_DIR := "$PRJ_ROOT/out"
 INSTALL_DIR := "$PRJ_ROOT/install"
+
+BUILD_JOBS := if env("CONFIG_BUILD_JOBS", "0") == "0" { num_cpus() } else { env("CONFIG_BUILD_JOBS") }
 
 setup:
     #!/usr/bin/env zsh
@@ -23,7 +24,7 @@ setup:
     cd "{{ INSTALL_DIR }}/repo/DRAMsim3"
     mkdir -p build && cd build
     cmake -DCOSIM=1 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ..
-    make -j"$NIX_BUILD_CORES"
+    make -j "{{ BUILD_JOBS }}"
     cp -f ../src/cosimulation.h "{{ INSTALL_DIR }}/include/cosimulation.h"
     cp -f libdramsim3.a "{{ INSTALL_DIR }}/lib/libdramsim3.a"
     cd "$PRJ_ROOT"
@@ -69,7 +70,7 @@ _compile target: sv
     fi
 
     verilator $verilator_flags -CFLAGS "${cxx_flags[*]}" -LDFLAGS "${ld_flags[*]}" $csrc $vsrc
-    make -C "$obj_dir" -f VTop.mk -j "$NIX_BUILD_CORES" \
+    make -C "$obj_dir" -f VTop.mk -j "{{ BUILD_JOBS }}" \
         CXX="$CONFIG_SIM_CXX" LINK="$CONFIG_SIM_LINK" AR="$CONFIG_SIM_AR"
     rm -f "{{ INSTALL_DIR }}/bin/ansercore"
     cp "$obj_dir/ansercore" "{{ INSTALL_DIR }}/bin/ansercore"

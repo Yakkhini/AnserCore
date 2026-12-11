@@ -3,6 +3,14 @@
 
 mainmenu "AnserCore Configuration"
 
+config BUILD_JOBS
+    int "Parallel build jobs (0 = auto)"
+    default 0
+    range 0 1024
+    help
+      Number of parallel jobs passed to make (-j). Set to 0 to
+      automatically use all available CPU cores.
+
 menu "RTL Simulator"
 
 choice
