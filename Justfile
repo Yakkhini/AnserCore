@@ -5,18 +5,18 @@
 set dotenv-load
 set dotenv-filename := ".config"
 
-export PRJ_ROOT := justfile_directory()
+PRJ_ROOT := env("PRJ_ROOT", justfile_directory())
 
-BUILD_DIR := "$PRJ_ROOT/out"
-INSTALL_DIR := "$PRJ_ROOT/install"
+BUILD_DIR := PRJ_ROOT / "out"
+INSTALL_DIR := PRJ_ROOT / "install"
 
 BUILD_JOBS := if env("CONFIG_BUILD_JOBS", "0") == "0" { num_cpus() } else { env("CONFIG_BUILD_JOBS") }
 
 setup:
     #!/usr/bin/env zsh
     set -euo pipefail
-    cd "$PRJ_ROOT"
-    mkdir -p "{{ INSTALL_DIR }}/repo" "{{ INSTALL_DIR }}/include" "{{ INSTALL_DIR }}/lib"
+    cd "{{ PRJ_ROOT }}"
+    mkdir -p "{{ INSTALL_DIR }}/bin" "{{ INSTALL_DIR }}/repo" "{{ INSTALL_DIR }}/include" "{{ INSTALL_DIR }}/lib"
     if [[ ! -f .west/config ]]; then
         west init --local deps
     fi
@@ -27,7 +27,7 @@ setup:
     make -j "{{ BUILD_JOBS }}"
     cp -f ../src/cosimulation.h "{{ INSTALL_DIR }}/include/cosimulation.h"
     cp -f libdramsim3.a "{{ INSTALL_DIR }}/lib/libdramsim3.a"
-    cd "$PRJ_ROOT"
+    cd "{{ PRJ_ROOT }}"
     just menuconfig
 
 menuconfig:
@@ -44,10 +44,11 @@ _compile target: sv
     set -euo pipefail
 
     obj_dir={{ BUILD_DIR }}/verilator/{{ target }}/$CONFIG_DRAM_BACKEND
-    mkdir -p "{{ INSTALL_DIR }}/bin" "$obj_dir"
+    mkdir -p "$obj_dir"
 
+    # Zsh recursive glob (**/*) with (N) nullglob qualifier: collect matches into an array.
     vsrc=({{ BUILD_DIR }}/verilog/**/*.sv(N))
-    csrc=($PRJ_ROOT/rtl-sim/**/*.cpp(N))
+    csrc=({{ PRJ_ROOT }}/rtl-sim/**/*.cpp(N))
 
     verilator_flags=(
         --cc -Mdir "$obj_dir" --top-module {{ target }} --prefix VTop
@@ -58,7 +59,7 @@ _compile target: sv
         --trace-fst --exe -o ansercore
     )
 
-    cxx_flags=(-g -O3 -flto -DEMU_TRACE_FST -I"$PRJ_ROOT/rtl-sim")
+    cxx_flags=(-g -O3 -flto -DEMU_TRACE_FST -I"{{ PRJ_ROOT }}/rtl-sim")
     ld_flags=(-flto -pthread)
 
     if [[ "$CONFIG_SIM_COMPILER" == "clang" ]]; then
@@ -69,6 +70,7 @@ _compile target: sv
         ld_flags+=("{{ INSTALL_DIR }}/lib/libdramsim3.a")
     fi
 
+    # Zsh arrays: $arr expands per element; "${arr[*]}" joins elements into one string for -CFLAGS/-LDFLAGS.
     verilator $verilator_flags -CFLAGS "${cxx_flags[*]}" -LDFLAGS "${ld_flags[*]}" $csrc $vsrc
     make -C "$obj_dir" -f VTop.mk -j "{{ BUILD_JOBS }}" \
         CXX="$CONFIG_SIM_CXX" LINK="$CONFIG_SIM_LINK" AR="$CONFIG_SIM_AR"
