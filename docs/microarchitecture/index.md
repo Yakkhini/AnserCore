@@ -4,7 +4,7 @@
 
 - **前端（Frontend）**: 前端负责分支预测、指令取回、指令解码等功能处理。
 - **后端（Backend）**: 后端负责乱序调度、指令执行、数据写回等功能处理。
-- **仿存（Memory System）**: 仿存负责管理内存层级，包括 LSU、MMU 和 L1 DCache。
+- **访存（Memory System）**: 访存负责管理内存层级，包括 LSU、MMU 和 L1 DCache。
 - **缓存子系统（Cache Subsystem）**: 缓存子系统负责 L2 缓存的设计和实现。
 
 ## 文档规范
