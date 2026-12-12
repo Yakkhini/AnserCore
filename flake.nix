@@ -54,6 +54,14 @@
             "${inputs.devshell}/extra/language/c.nix"
           ];
 
+          devshell.motd = ''
+            {bold}$(${pkgs.figlet}/bin/figlet -f doom -E AnserCore){reset}
+            {202}🔨 Welcome to ansercore-devshell{reset}
+            $(menu)
+
+            $(recipes)
+          '';
+
           devshell.startup.pre-commit.text = config.pre-commit.installationScript;
 
           packages = [
@@ -61,7 +69,7 @@
             pkgs.just
             pkgs.reuse
             pkgs.zsh
-            (pkgs.python3.withPackages (ps: with ps; [sphinx myst-parser furo kconfiglib west]))
+            (pkgs.python3.withPackages (ps: with ps; [sphinx myst-parser furo kconfiglib tkinter west]))
 
             # Digital Design Toolchain
             ##
@@ -71,8 +79,14 @@
             # C/C++ Toolchain
             pkgs.bear
             pkgs.clang-tools
+            pkgs.cmake
             pkgs.gdb
+            pkgs.gnumake
             pkgs.llvm
+
+            ## Set low priority for GNU toolchain to avoid conflicts with clang
+            ## on `cc` `c++` `ld` `ar` etc. link targets in the devshell.
+            (pkgs.lib.setPrio 20 pkgs.gcc)
 
             # Chisel & Scala Toolchain
             pkgs.circt
@@ -101,6 +115,14 @@
               command = "sphinx-build --nitpicky --fail-on-warning docs docs/_build/html";
               category = "docs";
             }
+            {
+              name = "recipes";
+              help = "list Justfile recipes";
+              command = ''
+                printf '\033[1m[just <recipe>]\033[0m\n\n'
+                just --justfile "$PRJ_ROOT/Justfile" --list --unsorted --list-heading "" --list-prefix "  "
+              '';
+            }
           ];
 
           env = [
@@ -108,6 +130,14 @@
               # Set Kconfig TUI to monochrome theme for better visibility
               name = "MENUCONFIG_STYLE";
               value = "monochrome";
+            }
+            {
+              name = "CPLUS_INCLUDE_PATH";
+              prefix = "$DEVSHELL_DIR/include";
+            }
+            {
+              name = "PATH";
+              prefix = "$PRJ_ROOT/install/bin";
             }
           ];
         };

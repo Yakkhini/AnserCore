@@ -6,7 +6,7 @@
 
 This project uses the [Nix ecosystem](https://wiki.nixos.org/wiki/Nix_ecosystem) to manage toolchains and dependencies. If you do not have Nix installed (or lack root privileges), you can set up a portable Nix installation with [nix-user-chroot](https://github.com/nix-community/nix-user-chroot). We strongly recommend reading the upstream [nix-user-chroot README](https://github.com/nix-community/nix-user-chroot#readme) for full setup and troubleshooting instructions.
 
-Quick-start example:
+Set up a portable Nix installation:
 
 ```sh
 # Install nix-user-chroot (or download a static binary from its releases page:
@@ -31,20 +31,21 @@ Once Nix is installed (or if you already have Nix available), enter the developm
 nix --extra-experimental-features "nix-command flakes" develop
 ```
 
-### Available Commands and Recipes
+Entering the devshell prints all available commands and `just` recipes; run `menu`, `recipes`, or `just --list` at any time to view them again.
 
-From the Nix devshell:
+### Quick Start
 
-- `menu`: list available commands in the devshell
-- `docs-build`: build Sphinx documentation into `docs/_build/html`
+Inside the development shell, run:
 
-From `Justfile`:
+```sh
+# Fetch and build dependencies (e.g., DRAMsim3) under install/, then configure via menuconfig.
+just setup
 
-- `just menuconfig`: configure build and simulator options interactively (saved to `.config`)
-- `just sv`: generate SystemVerilog files under `out/verilog`
-- `just compile`: build the AnserCore RTL simulator
-- `just core-sim`: build (if needed) and run the AnserCore RTL simulator (pass options via `SIM_ARGS`)
-- `just clean`: clean build outputs under `out`
+# Build and run the AnserCore RTL simulator.
+just core-sim
+```
+
+Note that `just setup` is **required** before the first build or simulation run; rerun it if you run into dependency or configuration issues.
 
 ## LICENSE
 

@@ -3,7 +3,60 @@
 
 mainmenu "AnserCore Configuration"
 
+config BUILD_JOBS
+    int "Parallel build jobs (0 = auto)"
+    default 0
+    range 0 1024
+    help
+      Number of parallel jobs passed to make (-j). Set to 0 to
+      automatically use all available CPU cores.
+
 menu "RTL Simulator"
+
+choice
+    prompt "C++ toolchain"
+    default SIM_TOOLCHAIN_CLANG
+    help
+      Select the C++ toolchain used to compile the Verilator RTL simulator.
+
+config SIM_TOOLCHAIN_CLANG
+    bool "Clang (clang / clang++ / llvm-ar)"
+    help
+      Use the LLVM/Clang toolchain (clang, clang++, llvm-ar).
+
+config SIM_TOOLCHAIN_GNU
+    bool "GNU (gcc / g++ / ar)"
+    help
+      Use the GNU toolchain (gcc, g++, ar).
+
+endchoice
+
+config SIM_COMPILER
+    string
+    default "clang" if SIM_TOOLCHAIN_CLANG
+    default "gcc"
+
+config SIM_CXX
+    string
+    default "clang++" if SIM_TOOLCHAIN_CLANG
+    default "g++"
+
+config SIM_LINK
+    string
+    default "clang++" if SIM_TOOLCHAIN_CLANG
+    default "g++"
+
+config SIM_AR
+    string
+    default "llvm-ar" if SIM_TOOLCHAIN_CLANG
+    default "ar"
+
+config SIM_ARGS
+    string "Default simulator runtime arguments"
+    default ""
+    help
+      Extra command-line arguments passed to the RTL simulator by
+      `just core-sim` (for example: `--reset-cycles 50 --dump-wave`).
 
 choice
     prompt "DRAM backend"
@@ -19,9 +72,9 @@ config DRAM_BACKEND_SIMPLE
 config DRAM_BACKEND_DRAMSIM3
     bool "DRAMsim3 timing model"
     help
-      Build with DRAMsim3 timing simulation (defines EMU_DRAMSIM3). When
-      DRAMSIM3_HOME is empty, West downloads the pinned revision from
-      deps/west.yml.
+      Build with DRAMsim3 timing simulation (defines EMU_DRAMSIM3). Run
+      `just setup` to fetch and build the pinned revision from deps/west.yml
+      into install/.
 
 endchoice
 
@@ -29,13 +82,5 @@ config DRAM_BACKEND
     string
     default "dramsim3" if DRAM_BACKEND_DRAMSIM3
     default "simple"
-
-config DRAMSIM3_HOME
-    string "Local DRAMsim3 checkout path"
-    depends on DRAM_BACKEND_DRAMSIM3
-    default ""
-    help
-      Path to an existing local DRAMsim3 co-simulation checkout. Leave
-      empty to fetch the pinned revision automatically via West.
 
 endmenu
