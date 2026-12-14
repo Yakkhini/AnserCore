@@ -11,4 +11,4 @@ jobs:
     - name: Prepare Nix store
       run: nix develop --verbose --print-build-logs --command true
     - name: Run flake check
-      run: nix flake check --verbose --print-build-logs --keep-going
+      run: nix flake check --print-build-logs --keep-going
