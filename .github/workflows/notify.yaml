@@ -1,0 +1,64 @@
+name: Feishu Notification
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize, closed]
+  pull_request_review:
+    types: [submitted]
+  pull_request_review_comment:
+    types: [created]
+  issue_comment:
+    types: [created]
+  issues:
+    types: [opened, reopened, closed]
+  release:
+    types: [published]
+  workflow_run:
+    workflows: ["Nix Flake Check"]          # ← 改成你实际 CI workflow 的 name
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read                # workflow_run 需要
+  pull-requests: read
+  issues: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name != 'workflow_run' &&
+      (github.event_name != 'pull_request' ||
+       github.event.pull_request.head.repo.full_name == github.repository)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Send to Feishu
+        uses: ./.github/actions/feishu-notify
+        with:
+          webhook:                ${{ secrets.FEISHU_WEBHOOK }}
+          secret:                 ${{ secrets.FEISHU_SECRET }}
+          title:                  '【AnserCore】'
+          mention_user:           ${{ secrets.GITHUB_MENTION_USER }}
+          feishu_open_id:         ${{ secrets.FEISHU_OPEN_ID }}
+          ignore_bots:            'true'
+          notify_workflow_success: 'false'
+
+  notify-workflow-failed:
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.name != 'Feishu Notification'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Send to Feishu
+        uses: ./.github/actions/feishu-notify
+        with:
+          webhook:                ${{ secrets.FEISHU_WEBHOOK }}
+          secret:                 ${{ secrets.FEISHU_SECRET }}
+          title:                  '【AnserCore】'
+          feishu_open_id:         ${{ secrets.FEISHU_OPEN_ID }}
+          notify_workflow_success: 'false'

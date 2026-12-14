@@ -1,0 +1,52 @@
+name: 'Feishu Notify'
+description: '把 GitHub 事件推送到飞书自定义机器人（支持签名、@ 过滤、workflow 失败告警）'
+author: 'you'
+
+inputs:
+  webhook:
+    description: '飞书自定义机器人 webhook 地址'
+    required: true
+  secret:
+    description: '飞书签名密钥；未开启签名校验请留空'
+    required: false
+    default: ''
+  title:
+    description: '消息标题前缀，也可作为飞书自定义关键词'
+    required: false
+    default: 'GitHub'
+  mention_user:
+    description: 'GitHub 用户名（不带 @）。配置后，评论类事件只有正文 @ 该用户才推送'
+    required: false
+    default: ''
+  feishu_open_id:
+    description: '飞书 open_id（ou_xxx）。配置后在飞书消息里真 @ 你'
+    required: false
+    default: ''
+  ignore_bots:
+    description: '忽略 Bot 发的评论，避免循环'
+    required: false
+    default: 'true'
+  notify_workflow_success:
+    description: 'workflow_run 成功时是否也推送'
+    required: false
+    default: 'false'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Build and send message
+      shell: bash
+      env:
+        FEISHU_WEBHOOK:          ${{ inputs.webhook }}
+        FEISHU_SECRET:           ${{ inputs.secret }}
+        MSG_TITLE:               ${{ inputs.title }}
+        MENTION_USER:            ${{ inputs.mention_user }}
+        FEISHU_OPEN_ID:          ${{ inputs.feishu_open_id }}
+        IGNORE_BOTS:             ${{ inputs.ignore_bots }}
+        NOTIFY_WORKFLOW_SUCCESS: ${{ inputs.notify_workflow_success }}
+        EVENT_NAME:              ${{ github.event_name }}
+        EVENT_PATH:              ${{ github.event_path }}
+        REPO:                    ${{ github.repository }}
+        ACTOR:                   ${{ github.actor }}
+        RUN_URL:                 ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: bash "${{ github.action_path }}/notify.sh"
