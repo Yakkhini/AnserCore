@@ -1,0 +1,33 @@
+name: 'Feishu Notify'
+description: '把 GitHub 事件推到飞书自定义机器人，带签名校验'
+author: 'you'
+
+inputs:
+  webhook:
+    description: '飞书机器人 webhook 地址'
+    required: true
+  secret:
+    description: '飞书签名密钥（开了签名校验才填）'
+    required: false
+    default: ''
+  title:
+    description: '消息标题前缀'
+    required: false
+    default: 'GitHub'
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Build and send message
+      shell: bash
+      env:
+        FEISHU_WEBHOOK: ${{ inputs.webhook }}
+        FEISHU_SECRET:  ${{ inputs.secret }}
+        MSG_TITLE:      ${{ inputs.title }}
+        # GitHub 上下文直接透传给脚本
+        EVENT_NAME:     ${{ github.event_name }}
+        EVENT_PATH:     ${{ github.event_path }}
+        REPO:           ${{ github.repository }}
+        ACTOR:          ${{ github.actor }}
+        RUN_URL:        ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: bash ${{ github.action_path }}/notify.sh
