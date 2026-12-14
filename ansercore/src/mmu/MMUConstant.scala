@@ -16,6 +16,6 @@ object SvMode {
 
 object MMUConstant {
   val PageOffsetWidth = 12
-  val LevelVpnWidth   = 9
-  val PpnWidth        = 44
+  val LevelVPNWidth   = 9
+  val PPNWidth        = 44
 }

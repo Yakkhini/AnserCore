@@ -21,7 +21,7 @@ trait HasAnserParameters {
   def coreParams             = p
   def paddrWidth             = p.paddrBits
   def PageOffsetWidth        = MMUConstant.PageOffsetWidth
-  def vpnWidth               = p.mmuParameters.svMode.Levels * MMUConstant.LevelVpnWidth
+  def vpnWidth               = p.mmuParameters.svMode.Levels * MMUConstant.LevelVPNWidth
   def vaddrWidth             = vpnWidth + PageOffsetWidth
   def ppnWidth               = paddrWidth - PageOffsetWidth
 

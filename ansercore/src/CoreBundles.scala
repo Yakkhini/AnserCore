@@ -8,7 +8,7 @@ import chisel3._
 import chisel3.util._
 import ansercore.frontend.ftq.FTQPosition
 import ansercore.frontend.ifu.ibuffer.InstPacket
-import ansercore.mmu.l1Tlb.{ITLBResp, ITlbReq, TLBAccessIO}
+import ansercore.mmu.l1tlb.{ITLBReq, ITLBResp, TLBAccessIO}
 import ansercore.mmu.pmp.PMPQueryIO
 import ansercore.mmu.pma.PMAQueryIO
 import ansercore.frontend.FTQPredQueryIO
@@ -22,7 +22,7 @@ class BackendFrontendIO extends AnserBundle {
 }
 
 class FrontendMMUIO extends AnserBundle {
-  val itlb = new TLBAccessIO(new ITlbReq, new ITLBResp)
+  val itlb = new TLBAccessIO(new ITLBReq, new ITLBResp)
   val pmp  = new PMPQueryIO
   val pma  = new PMAQueryIO
 }

@@ -7,16 +7,16 @@ package ansercore.mmu.pmp
 import ansercore.mmu.MMUBundle
 import chisel3._
 
-abstract class PmpBundle extends MMUBundle
+abstract class PMPBundle extends MMUBundle
 
-class PMPResp extends PmpBundle {
+class PMPResp extends PMPBundle {
   val allowFetch = Bool()
   val allowStore = Bool()
   val allowLoad  = Bool()
 }
 
 // The MMU supplies the effective privilege for this requester.
-class PMPQueryIO extends PmpBundle {
+class PMPQueryIO extends PMPBundle {
   val pAddr = Output(UInt(paddrWidth.W))
   val resp  = Input(new PMPResp)
 }

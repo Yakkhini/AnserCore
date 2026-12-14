@@ -2,31 +2,31 @@
 //
 // SPDX-License-Identifier: MulanPSL-2.0
 
-package ansercore.mmu.l1Tlb
+package ansercore.mmu.l1tlb
 
 import ansercore.mmu.MMUBundle
 import chisel3._
 import chisel3.util.Valid
 
-abstract class L1TlbBundle extends MMUBundle
+abstract class L1TLBBundle extends MMUBundle
 
-abstract class L1TlbReq extends L1TlbBundle {
+abstract class L1TLBReq extends L1TLBBundle {
   val vpn = UInt(vpnWidth.W)
 }
 
-abstract class L1TlbResp extends L1TlbBundle {
+abstract class L1TLBResp extends L1TLBBundle {
   val ppn         = UInt(ppnWidth.W)
   val hit         = Bool()
   val pageFault   = Bool()
   val accessFault = Bool()
 }
 
-class ITlbReq extends L1TlbReq
+class ITLBReq extends L1TLBReq
 
-class ITLBResp extends L1TlbResp
+class ITLBResp extends L1TLBResp
 
 // A valid request updates the response on the next cycle. Idle cycles hold the response.
-class TLBAccessIO[Req <: L1TlbReq, Resp <: L1TlbResp](reqType: Req, respType: Resp) extends L1TlbBundle {
+class TLBAccessIO[Req <: L1TLBReq, Resp <: L1TLBResp](reqType: Req, respType: Resp) extends L1TLBBundle {
   val req  = Valid(reqType)
   val resp = Input(respType)
 }

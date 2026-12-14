@@ -7,5 +7,5 @@ package ansercore.mmu
 import ansercore.AnserBundle
 
 abstract class MMUBundle extends AnserBundle {
-  require(ppnWidth <= MMUConstant.PpnWidth)
+  require(ppnWidth <= MMUConstant.PPNWidth)
 }
