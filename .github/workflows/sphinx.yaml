@@ -1,4 +1,5 @@
 name: "Sphinx: Render docs"
+# 临时测试：故意触发 no-cjk-code-check 失败以验证 CI 告警
 
 on: push
 
