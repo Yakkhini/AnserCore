@@ -27,19 +27,3 @@ jobs:
       with:
         github_token: ${{ secrets.GITHUB_TOKEN }}
         publish_dir: docs/_build/html
-    - name: Notify on failure
-      if: failure()
-      env:
-        APPRISE_URLS: ${{ secrets.APPRISE_URLS }}
-      run: |
-        if [ -z "$APPRISE_URLS" ]; then
-          echo "APPRISE_URLS is not set, skipping notification."
-          exit 0
-        fi
-
-        pipx run --spec apprise==2.4.0 apprise -vv \
-          --interpret-escapes \
-          --input-format markdown \
-          --notification-type failure \
-          --title "CI Failed · $GITHUB_REPOSITORY" \
-          --body "$GITHUB_WORKFLOW · $GITHUB_REF_NAME (${GITHUB_SHA::7} by @$GITHUB_ACTOR)\n[Original GitHub Action Log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
