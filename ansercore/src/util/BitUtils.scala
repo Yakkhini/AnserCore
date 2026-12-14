@@ -137,8 +137,9 @@ object AtMostOneHot {
 
 object XorFold {
   def apply(x: UInt, inWidth: Int, outWidth: Int): UInt = {
-    require(inWidth >= outWidth && outWidth > 0)
     val xWidth = x.getWidth
+    require(xWidth > 0, "XorFold input x must have positive width")
+    require(inWidth > 0 && outWidth > 0)
 
     val useWidth = math.min(xWidth, inWidth)
 
