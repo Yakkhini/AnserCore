@@ -56,12 +56,15 @@ jobs:
           persist-credentials: false
 
       - name: Find shared code
-        run: >-
-          npx --yes jscpd@5.4.3 AnserCore upstream
-          --skip-local --skip-comments --absolute
-          --format scala,verilog,c,cpp --formats-exts verilog:v,vh,sv,svh
-          --min-lines 10 --min-tokens 70
-          --reporters console,json --output reports
+        run: |
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          npx --yes jscpd@5.4.3 AnserCore upstream \
+            --skip-local --skip-comments --absolute --no-colors \
+            --format scala,verilog,c,cpp --formats-exts verilog:v,vh,sv,svh \
+            --min-lines 10 --min-tokens 70 \
+            --reporters console,json --output reports \
+            2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7
         with:
