@@ -24,15 +24,40 @@ jobs:
             --license --copyright --processes 2 \
             --html reports/scancode.html --json-pp reports/scancode.json AnserCore
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: scancode
+          path: reports/
+          if-no-files-found: error
+
+  compare:
+    name: Compare with ${{ matrix.repo }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: XiangShan,   repo: OpenXiangShan/XiangShan }
+          - { name: Utility,     repo: OpenXiangShan/Utility }
+          - { name: XSCache,     repo: OpenXiangShan/XSCache }
+          - { name: difftest,    repo: OpenXiangShan/difftest }
+          - { name: rocket-chip, repo: chipsalliance/rocket-chip }
+
+    steps:
       - uses: actions/checkout@v6
         with:
-          repository: OpenXiangShan/XiangShan
-          path: XiangShan
+          path: AnserCore
           persist-credentials: false
 
-      - name: Find code shared with XiangShan
+      - uses: actions/checkout@v6
+        with:
+          repository: ${{ matrix.repo }}
+          path: upstream
+          persist-credentials: false
+
+      - name: Find shared code
         run: >-
-          npx --yes jscpd@5.4.3 AnserCore XiangShan
+          npx --yes jscpd@5.4.3 AnserCore upstream
           --skip-local --skip-comments --absolute
           --format scala,verilog,c,cpp --formats-exts verilog:v,vh,sv,svh
           --min-lines 10 --min-tokens 70
@@ -40,5 +65,6 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: source-review
-          path: reports
+          name: jscpd-${{ matrix.name }}
+          path: reports/jscpd-report.json
+          if-no-files-found: error
