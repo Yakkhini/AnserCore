@@ -1,0 +1,43 @@
+name: Upstream source review
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: AnserCore
+          persist-credentials: false
+
+      - name: Scan licenses and copyrights
+        run: |
+          mkdir reports
+          pipx run --spec scancode-toolkit==33.0.0 scancode \
+            --license --copyright --processes 2 \
+            --html reports/scancode.html --json-pp reports/scancode.json AnserCore
+
+      - uses: actions/checkout@v6
+        with:
+          repository: OpenXiangShan/XiangShan
+          path: XiangShan
+          persist-credentials: false
+
+      - name: Find code shared with XiangShan
+        run: >-
+          npx --yes jscpd@5.4.3 AnserCore XiangShan
+          --skip-local --skip-comments --absolute
+          --format scala,verilog,c,cpp --formats-exts verilog:v,vh,sv,svh
+          --min-lines 10 --min-tokens 70
+          --reporters console,json --output reports
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: source-review
