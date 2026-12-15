@@ -207,7 +207,20 @@
                 enable = true;
                 excludes = ["flake.lock"];
               };
-              treefmt.enable = true;
+
+              treefmt = {
+                enable = true;
+                # Applied to the whole `pre-commit-run` sandbox to improve CI
+                # log visibility: TERM=dumb disables prek progress bars (whose
+                # repeated lines in `nix flake check`), while PREK_COLOR=always
+                # preserves colored Passed/Failed output.
+                extraPackages = [
+                  (pkgs.writeTextDir "nix-support/setup-hook" ''
+                    export TERM=dumb
+                    export PREK_COLOR=always
+                  '')
+                ];
+              };
             };
           };
         };

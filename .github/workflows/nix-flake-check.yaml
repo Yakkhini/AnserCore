@@ -8,4 +8,7 @@ jobs:
     steps:
     - uses: actions/checkout@v5
     - uses: cachix/install-nix-action@v31
-    - run: nix flake check --verbose --print-build-logs
+    - name: Prepare Nix store
+      run: nix develop --verbose --print-build-logs --command true
+    - name: Run flake check
+      run: nix flake check --print-build-logs --keep-going
