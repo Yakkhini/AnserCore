@@ -42,55 +42,18 @@ sv:
     mill -i ansercore.run
     echo "SystemVerilog files are generated."
 
-_compile target: sv
+# Build the simulator using existing RTL (after just sv)
+sim-build:
     #!/usr/bin/env zsh
     set -euo pipefail
+    build="{{ BUILD_DIR }}/sim/$CONFIG_SIM_COMPILER"
+    cmake -S "{{ PRJ_ROOT }}/rtl-sim" -B "$build" -G Ninja -DCMAKE_CXX_COMPILER="$CONFIG_SIM_CXX"
+    cmake --build "$build" --parallel "{{ BUILD_JOBS }}"
+    mkdir -p "{{ INSTALL_DIR }}/bin"
+    cmake -E copy_if_different "$build/ansercore" "{{ INSTALL_DIR }}/bin/ansercore"
 
-    obj_dir={{ BUILD_DIR }}/verilator/{{ target }}/$CONFIG_DRAM_BACKEND
-    mkdir -p "$obj_dir"
-
-    # Zsh recursive glob (**/*) with (N) nullglob qualifier: collect matches into an array.
-    vsrc=({{ BUILD_DIR }}/verilog/**/*.sv(N))
-    csrc=({{ PRJ_ROOT }}/rtl-sim/**/*.cpp(N))
-
-    verilator_flags=(
-        --cc -Mdir "$obj_dir" --top-module {{ target }} --prefix VTop
-        --timescale 1ns/1ns --no-timing
-        --compiler "$CONFIG_SIM_COMPILER"
-        -O3 --x-assign fast --x-initial fast --noassert --autoflush
-        -Wno-UNUSEDSIGNAL -Wno-DECLFILENAME -Wno-UNOPTFLAT
-        --trace-fst --exe -o ansercore
-    )
-
-    cxx_flags=(-g -O3 -flto -DEMU_TRACE_FST -I"{{ PRJ_ROOT }}/rtl-sim")
-    ld_flags=(-flto -pthread)
-
-    # Verilator from Nixpkgs is built with GNU tools, which causes minor
-    # flag-compatibility mismatches under Clang (e.g. -Wno-subobject-linkage).
-    # Because this is harmless here and Verilator notes Clang is typically ~10%
-    # faster, we still keep Clang as the default toolchain and silence the
-    # unknown-option warnings.
-    #
-    # See also:
-    # - https://github.com/verilator/verilator/issues/4510
-    # - https://veripool.org/guide/latest/simulating.html#benchmarking-optimization
-    if [[ "$CONFIG_SIM_COMPILER" == "clang" ]]; then
-        cxx_flags+=(-Wno-unknown-warning-option)
-    fi
-    if [[ "$CONFIG_DRAM_BACKEND" == "dramsim3" ]]; then
-        cxx_flags+=(-DEMU_DRAMSIM3 -I"{{ INSTALL_DIR }}/include")
-        ld_flags+=("{{ INSTALL_DIR }}/lib/libdramsim3.a")
-    fi
-
-    # Zsh arrays: $arr expands per element; "${arr[*]}" joins elements into one string for -CFLAGS/-LDFLAGS.
-    verilator $verilator_flags -CFLAGS "${cxx_flags[*]}" -LDFLAGS "${ld_flags[*]}" $csrc $vsrc
-    make -C "$obj_dir" -f VTop.mk -j "{{ BUILD_JOBS }}" \
-        CXX="$CONFIG_SIM_CXX" LINK="$CONFIG_SIM_LINK" AR="$CONFIG_SIM_AR"
-    rm -f "{{ INSTALL_DIR }}/bin/ansercore"
-    cp "$obj_dir/ansercore" "{{ INSTALL_DIR }}/bin/ansercore"
-
-# Build the AnserCore RTL simulator
-compile: (_compile "AnserCore")
+# Generate RTL and build the AnserCore simulator
+compile: sv sim-build
 
 # Build (if needed) and run the AnserCore RTL simulator
 core-sim: compile

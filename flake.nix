@@ -80,6 +80,7 @@
             pkgs.bear
             pkgs.clang-tools
             pkgs.cmake
+            pkgs.ninja
             pkgs.gdb
             pkgs.gnumake
             pkgs.llvm
