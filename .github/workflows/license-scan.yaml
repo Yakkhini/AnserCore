@@ -1,4 +1,4 @@
-name: Upstream source review
+name: License & Copyright Scan
 on:
   pull_request:
   push:
@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   scan:
+    name: ScanCode license & copyright report
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
