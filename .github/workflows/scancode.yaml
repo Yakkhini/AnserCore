@@ -31,43 +31,49 @@ jobs:
           if-no-files-found: error
 
   compare:
-    name: Compare with ${{ matrix.repo }}
+    name: Compare with upstream repos
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: XiangShan,   repo: OpenXiangShan/XiangShan }
-          - { name: Utility,     repo: OpenXiangShan/Utility }
-          - { name: XSCache,     repo: OpenXiangShan/XSCache }
-          - { name: difftest,    repo: OpenXiangShan/difftest }
-          - { name: rocket-chip, repo: chipsalliance/rocket-chip }
-
     steps:
       - uses: actions/checkout@v6
         with:
           path: AnserCore
           persist-credentials: false
 
-      - uses: actions/checkout@v6
-        with:
-          repository: ${{ matrix.repo }}
-          path: upstream
-          persist-credentials: false
-
       - name: Find shared code
         run: |
-          echo '```text' >> "$GITHUB_STEP_SUMMARY"
-          npx --yes jscpd@5.4.3 AnserCore upstream \
-            --skip-local --skip-comments --absolute --no-colors \
-            --format scala,verilog,c,cpp --formats-exts verilog:v,vh,sv,svh \
-            --min-lines 10 --min-tokens 70 \
-            --reporters console,json --output reports \
-            2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p upstream reports
+
+          repos=(
+            "XiangShan:OpenXiangShan/XiangShan"
+            "Utility:OpenXiangShan/Utility"
+            "XSCache:OpenXiangShan/XSCache"
+            "difftest:OpenXiangShan/difftest"
+            "rocket-chip:chipsalliance/rocket-chip"
+          )
+
+          for entry in "${repos[@]}"; do
+            name="${entry%%:*}"
+            repo="${entry#*:}"
+            echo "::group::Compare with ${repo}"
+            git clone --depth 1 "https://github.com/${repo}.git" "upstream/${name}"
+            {
+              echo "### ${repo}"
+              echo '```text'
+            } >> "$GITHUB_STEP_SUMMARY"
+            npx --yes jscpd@5.4.3 AnserCore "upstream/${name}" \
+              --skip-local --skip-comments --absolute --no-colors \
+              --format scala,verilog,c,cpp --formats-exts verilog:v,vh,sv,svh \
+              --min-lines 10 --min-tokens 70 \
+              --reporters console,json --output "reports/${name}" \
+              2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            mv "reports/${name}/jscpd-report.json" "reports/jscpd-${name}.json"
+            rm -rf "reports/${name}"
+            echo "::endgroup::"
+          done
 
       - uses: actions/upload-artifact@v7
         with:
-          name: jscpd-${{ matrix.name }}
-          path: reports/jscpd-report.json
+          name: jscpd
+          path: reports/
           if-no-files-found: error
