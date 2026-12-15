@@ -46,6 +46,10 @@ sv:
 sim-build:
     #!/usr/bin/env zsh
     set -euo pipefail
+    if [[ ! -f "{{ PRJ_ROOT }}/.config" ]]; then
+        echo "Missing .config; run \`just menuconfig\` first" >&2
+        exit 1
+    fi
     build="{{ BUILD_DIR }}/sim/$CONFIG_SIM_COMPILER"
     cmake -S "{{ PRJ_ROOT }}/rtl-sim" -B "$build" -G Ninja -DCMAKE_CXX_COMPILER="$CONFIG_SIM_CXX"
     cmake --build "$build" --parallel "{{ BUILD_JOBS }}"

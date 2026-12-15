@@ -88,6 +88,20 @@
             ## Set low priority for GNU toolchain to avoid conflicts with clang
             ## on `cc` `c++` `ld` `ar` etc. link targets in the devshell.
             (pkgs.lib.setPrio 20 pkgs.gcc)
+            ## Expose GCC LTO helpers that cc-wrapper only adds via setup-hook
+            ## (skipped by devshell), pinned to GCC's own GNU binutils.
+            (pkgs.writeShellScriptBin "gcc-ar" ''
+              export PATH="${pkgs.gcc.bintools.bintools_bin}/bin:$PATH"
+              exec "${pkgs.gcc.cc}/bin/gcc-ar" "$@"
+            '')
+            (pkgs.writeShellScriptBin "gcc-nm" ''
+              export PATH="${pkgs.gcc.bintools.bintools_bin}/bin:$PATH"
+              exec "${pkgs.gcc.cc}/bin/gcc-nm" "$@"
+            '')
+            (pkgs.writeShellScriptBin "gcc-ranlib" ''
+              export PATH="${pkgs.gcc.bintools.bintools_bin}/bin:$PATH"
+              exec "${pkgs.gcc.cc}/bin/gcc-ranlib" "$@"
+            '')
 
             # Chisel & Scala Toolchain
             pkgs.circt
