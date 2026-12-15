@@ -88,6 +88,20 @@
             ## on `cc` `c++` `ld` `ar` etc. link targets in the devshell.
             (pkgs.lib.setPrio 20 pkgs.gcc)
 
+            ## Expose GCC LTO helper tools not provided in Nix gcc-wrapper.
+            (pkgs.writeShellScriptBin "gcc-ar" ''
+              export PATH="${pkgs.gcc.bintools.bintools_bin}/bin:$PATH"
+              exec "${pkgs.gcc.cc}/bin/gcc-ar" "$@"
+            '')
+            (pkgs.writeShellScriptBin "gcc-nm" ''
+              export PATH="${pkgs.gcc.bintools.bintools_bin}/bin:$PATH"
+              exec "${pkgs.gcc.cc}/bin/gcc-nm" "$@"
+            '')
+            (pkgs.writeShellScriptBin "gcc-ranlib" ''
+              export PATH="${pkgs.gcc.bintools.bintools_bin}/bin:$PATH"
+              exec "${pkgs.gcc.cc}/bin/gcc-ranlib" "$@"
+            '')
+
             # Chisel & Scala Toolchain
             pkgs.circt
             pkgs.espresso
