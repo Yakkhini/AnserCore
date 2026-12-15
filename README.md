@@ -47,6 +47,18 @@ just core-sim
 
 Note that `just setup` is **required** before the first build or simulation run; rerun it if you run into dependency or configuration issues.
 
+## Acknowledgements
+
+AnserCore is a processor core derived directly from the Kunminghu microarchitecture of [XiangShan](https://github.com/OpenXiangShan/XiangShan), through a combination of design simplification, module rewrites, and partial code reuse. We use the same technology stack as XiangShan. We are deeply grateful to the XiangShan Project and its contributors for making such a high-quality, high-performance processor design openly available for us to study and build upon.
+
+AnserCore is under heavy development. We are still in the process of reviewing and documenting the provenance of our codebase, distinguishing between code inherited from upstream projects, code adapted from existing implementations, and code written independently by our contributors. As a result, some copyright notices and attributions may still be incomplete or inaccurate.
+
+**For those studying, using, or redistributing AnserCore**, please be aware that our copyright notices apply only to our own contributions and do not supersede the original copyright notices of XiangShan or any other upstream projects. You must respect the original copyright holders' rights and comply with the applicable upstream licenses.
+
+We also perform preliminary automated license, copyright, and code similarity checks in our CI pipeline. The results are provided for reference and may not capture all instances of upstream code reuse.
+
+We especially welcome feedback from contributors to XiangShan and other upstream projects. If you identify any missing or incorrect attribution, licensing issues, or other concerns, please feel free to [open an issue](https://github.com/Yakkhini/AnserCore/issues).
+
 ## LICENSE
 
 All source code in this repository is licensed under Mulan PSL v2.
