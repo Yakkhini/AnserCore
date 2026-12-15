@@ -8,7 +8,7 @@ config BUILD_JOBS
     default 0
     range 0 1024
     help
-      Number of parallel jobs passed to make (-j). Set to 0 to
+      Number of parallel jobs for dependency and simulator builds. Set to 0 to
       automatically use all available CPU cores.
 
 menu "RTL Simulator"
@@ -40,16 +40,6 @@ config SIM_CXX
     string
     default "clang++" if SIM_TOOLCHAIN_CLANG
     default "g++"
-
-config SIM_LINK
-    string
-    default "clang++" if SIM_TOOLCHAIN_CLANG
-    default "g++"
-
-config SIM_AR
-    string
-    default "llvm-ar" if SIM_TOOLCHAIN_CLANG
-    default "ar"
 
 config SIM_ARGS
     string "Default simulator runtime arguments"
