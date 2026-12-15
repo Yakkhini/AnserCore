@@ -16,8 +16,7 @@ set_target_properties(ansercore PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
     INTERPROCEDURAL_OPTIMIZATION TRUE)
 target_link_libraries(ansercore PRIVATE rtlsim)
-target_compile_options(ansercore PRIVATE -g -O3
-    $<$<CXX_COMPILER_ID:Clang>:-Wno-unknown-warning-option>)
+target_compile_options(ansercore PRIVATE -g -O3)
 target_compile_definitions(ansercore PRIVATE EMU_TRACE_FST)
 
 file(GLOB_RECURSE sv CONFIGURE_DEPENDS "${rtl}/*.sv")
