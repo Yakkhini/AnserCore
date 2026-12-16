@@ -6,7 +6,7 @@ project(AnserCoreSim LANGUAGES CXX)
 
 set(root "${CMAKE_CURRENT_SOURCE_DIR}/..")
 set(deps "${root}/install")
-include(cmake/Kconfig.cmake)
+include("${root}/cmake/Kconfig.cmake")
 find_package(Threads REQUIRED)
 
 file(GLOB_RECURSE common CONFIGURE_DEPENDS

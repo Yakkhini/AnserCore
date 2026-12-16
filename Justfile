@@ -5,6 +5,9 @@
 set dotenv-load
 set dotenv-filename := ".config"
 
+# Export all variables to the environment for use in sub mods and recipes
+set export
+
 PRJ_ROOT := env("PRJ_ROOT", justfile_directory())
 
 BUILD_DIR := PRJ_ROOT / "out"
@@ -12,24 +15,17 @@ INSTALL_DIR := PRJ_ROOT / "install"
 
 BUILD_JOBS := if env("CONFIG_BUILD_JOBS", "0") == "0" { num_cpus() } else { env("CONFIG_BUILD_JOBS") }
 
-# Fetch and build dependencies under install/, then launch menuconfig
-setup:
+# Refresh pinned sources and build dependencies
+mod deps 'deps/deps-build.just'
+
+# Configure first, then reload .config for the dependency build
+setup: menuconfig
     #!/usr/bin/env zsh
+
     set -euo pipefail
     cd "{{ PRJ_ROOT }}"
     mkdir -p "{{ INSTALL_DIR }}/bin" "{{ INSTALL_DIR }}/repo" "{{ INSTALL_DIR }}/include" "{{ INSTALL_DIR }}/lib"
-    if [[ ! -f .west/config ]]; then
-        west init --local deps
-    fi
-    west update dramsim3
-    cd "{{ INSTALL_DIR }}/repo/DRAMsim3"
-    mkdir -p build && cd build
-    cmake -DCOSIM=1 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ..
-    make -j "{{ BUILD_JOBS }}"
-    cp -f ../src/cosimulation.h "{{ INSTALL_DIR }}/include/cosimulation.h"
-    cp -f libdramsim3.a "{{ INSTALL_DIR }}/lib/libdramsim3.a"
-    cd "{{ PRJ_ROOT }}"
-    just menuconfig
+    just deps build
 
 # Configure build and simulator options interactively (saved to .config)
 menuconfig:
