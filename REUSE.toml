@@ -25,7 +25,7 @@ path = [
     ".gitlint",
     ".scalafix.conf",
     ".scalafmt.conf",
-    "deps/west.yml",
+    "deps/west.yaml",
     "docs/requirements.txt",
     "build.mill",
     "flake.lock",

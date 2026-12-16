@@ -12,27 +12,17 @@ INSTALL_DIR := PRJ_ROOT / "install"
 
 BUILD_JOBS := if env("CONFIG_BUILD_JOBS", "0") == "0" { num_cpus() } else { env("CONFIG_BUILD_JOBS") }
 
+# Refresh pinned sources and build dependencies
+mod deps 'deps/deps-build.just'
+
 # Configure first, then reload .config for the dependency build
 setup: menuconfig
-    just deps
-
-# Refresh pinned sources and build the selected libraries
-deps: _fetch _build-deps
-
-_fetch:
     #!/usr/bin/env zsh
+
     set -euo pipefail
     cd "{{ PRJ_ROOT }}"
-    if [[ ! -f .west/config ]]; then
-        west init --local deps
-    fi
-    west update
-
-_build-deps:
-    cmake -S deps -B "{{ BUILD_DIR }}/deps" -G Ninja \
-        -DCMAKE_INSTALL_PREFIX="{{ INSTALL_DIR }}" -DBUILD_JOBS="{{ BUILD_JOBS }}"
-    # Each upstream build uses the full job budget.
-    cmake --build "{{ BUILD_DIR }}/deps" --parallel 1
+    mkdir -p "{{ INSTALL_DIR }}/bin" "{{ INSTALL_DIR }}/repo" "{{ INSTALL_DIR }}/include" "{{ INSTALL_DIR }}/lib"
+    just deps build
 
 # Configure build and simulator options interactively (saved to .config)
 menuconfig:
@@ -46,7 +36,7 @@ sv:
     echo "SystemVerilog files are generated."
 
 # Build the simulator using existing RTL (after just sv)
-sim-build: _build-deps
+sim-build:
     #!/usr/bin/env zsh
     set -euo pipefail
     build="{{ BUILD_DIR }}/sim/$CONFIG_SIM_COMPILER"
