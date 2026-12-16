@@ -1,0 +1,27 @@
+name: Feishu Notification
+
+on:
+  pull_request:
+    types: [opened, closed, reopened, ready_for_review]
+  issues:
+    types: [opened, closed]
+  release:
+    types: [published]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read        # 收紧：只读代码，不写
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4      # 必须先 checkout，本地 action 才找得到
+
+      - name: Send to Feishu
+        uses: ./.github/actions/feishu-notify   # ← 相对路径引用自己的 action
+        with:
+          webhook: ${{ secrets.FEISHU_WEBHOOK }}
+          secret:  ${{ secrets.FEISHU_SECRET }}
+          title:   '【AnserCore】'
