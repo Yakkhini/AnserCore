@@ -5,6 +5,9 @@
 set dotenv-load
 set dotenv-filename := ".config"
 
+# Export all variables to the environment for use in sub mods and recipes
+set export
+
 PRJ_ROOT := env("PRJ_ROOT", justfile_directory())
 
 BUILD_DIR := PRJ_ROOT / "out"
