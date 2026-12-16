@@ -5,8 +5,7 @@ cmake_minimum_required(VERSION 3.20)
 project(AnserCoreSim LANGUAGES CXX)
 
 set(root "${CMAKE_CURRENT_SOURCE_DIR}/..")
-set(deps "${root}/install")
-include(cmake/Kconfig.cmake)
+include("${root}/cmake/Kconfig.cmake")
 find_package(Threads REQUIRED)
 
 file(GLOB_RECURSE common CONFIGURE_DEPENDS
@@ -20,8 +19,9 @@ target_link_libraries(rtlsim PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
 if(CONFIG_DRAM_BACKEND STREQUAL "dramsim3")
     target_compile_definitions(rtlsim PUBLIC EMU_DRAMSIM3)
-    target_include_directories(rtlsim PRIVATE "${deps}/include")
-    target_link_libraries(rtlsim PRIVATE "${deps}/lib/libdramsim3.a")
+    # Only search the local installation: system builds may lack COSIM.
+    find_package(DRAMsim3 CONFIG REQUIRED PATHS "${root}/install" NO_DEFAULT_PATH)
+    target_link_libraries(rtlsim PRIVATE DRAMsim3::DRAMsim3)
 elseif(NOT CONFIG_DRAM_BACKEND STREQUAL "simple")
     message(FATAL_ERROR "Invalid DRAM backend; check just menuconfig")
 endif()

@@ -12,24 +12,27 @@ INSTALL_DIR := PRJ_ROOT / "install"
 
 BUILD_JOBS := if env("CONFIG_BUILD_JOBS", "0") == "0" { num_cpus() } else { env("CONFIG_BUILD_JOBS") }
 
-# Fetch and build dependencies under install/, then launch menuconfig
-setup:
+# Configure first, then reload .config for the dependency build
+setup: menuconfig
+    just deps
+
+# Refresh pinned sources and build the selected libraries
+deps: _fetch _build-deps
+
+_fetch:
     #!/usr/bin/env zsh
     set -euo pipefail
     cd "{{ PRJ_ROOT }}"
-    mkdir -p "{{ INSTALL_DIR }}/bin" "{{ INSTALL_DIR }}/repo" "{{ INSTALL_DIR }}/include" "{{ INSTALL_DIR }}/lib"
     if [[ ! -f .west/config ]]; then
         west init --local deps
     fi
-    west update dramsim3
-    cd "{{ INSTALL_DIR }}/repo/DRAMsim3"
-    mkdir -p build && cd build
-    cmake -DCOSIM=1 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ..
-    make -j "{{ BUILD_JOBS }}"
-    cp -f ../src/cosimulation.h "{{ INSTALL_DIR }}/include/cosimulation.h"
-    cp -f libdramsim3.a "{{ INSTALL_DIR }}/lib/libdramsim3.a"
-    cd "{{ PRJ_ROOT }}"
-    just menuconfig
+    west update
+
+_build-deps:
+    cmake -S deps -B "{{ BUILD_DIR }}/deps" -G Ninja \
+        -DCMAKE_INSTALL_PREFIX="{{ INSTALL_DIR }}" -DBUILD_JOBS="{{ BUILD_JOBS }}"
+    # Each upstream build uses the full job budget.
+    cmake --build "{{ BUILD_DIR }}/deps" --parallel 1
 
 # Configure build and simulator options interactively (saved to .config)
 menuconfig:
@@ -43,7 +46,7 @@ sv:
     echo "SystemVerilog files are generated."
 
 # Build the simulator using existing RTL (after just sv)
-sim-build:
+sim-build: _build-deps
     #!/usr/bin/env zsh
     set -euo pipefail
     build="{{ BUILD_DIR }}/sim/$CONFIG_SIM_COMPILER"
