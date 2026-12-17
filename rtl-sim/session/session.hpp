@@ -10,6 +10,8 @@
 #include <memory>
 #include <vector>
 
+#include "dpi_c/context.hpp"
+#include "model/models.hpp"
 #include "platform/platform.hpp"
 #include "service/service.hpp"
 
@@ -30,6 +32,9 @@ public:
 private:
   SessionState current_state;
   std::vector<std::unique_ptr<SimService>> services;
+  // Platform reset and teardown can invoke DPI while models are live.
+  Models models;
+  DPIContext dpi;
   std::unique_ptr<Platform> sim_platform;
 };
 

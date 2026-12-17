@@ -4,24 +4,13 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include "model/mmu/mmu.hpp"
-#include "service/memory/memory.hpp"
-#include <cstdio>
-#include <cstdlib>
+#include "dpi_c/context.hpp"
+#include "model/models.hpp"
 
 #include <stdexcept>
 #include <string>
 
 namespace {
-template <typename Callback> auto invoke(const char *name, Callback callback) {
-  try {
-    return callback();
-  } catch (const std::exception &error) {
-    std::fprintf(stderr, "%s: %s\n", name, error.what());
-    std::abort();
-  }
-}
-
 static_assert(MMUParams::PMP_ENTRIES <= 16,
               "MMU DPI supplies only pmpaddr0 through pmpaddr15");
 
@@ -86,13 +75,13 @@ mmu_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t sum, uint8_t mxr,
       pmpaddr12, pmpaddr13, pmpaddr14, pmpaddr15,
   };
 
-  auto result = invoke(__func__, [&]() {
+  auto result = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
     auto ctx = context(privilege, mpp, mprv, pmp_cfg_regs, pmp_addr_regs);
     ctx.sum = decode_bit(sum, "sum");
     ctx.mxr = decode_bit(mxr, "mxr");
     ctx.satp = SATP(satp);
-    return SoftMMU(*current_memory())
-        .translate({virtual_address, decode_access(kind)}, ctx);
+    return dpi.models.mmu.translate({virtual_address, decode_access(kind)},
+                                    ctx);
   });
   *page_fault = result.fault == MMUFault::PAGE;
   *access_fault = result.fault == MMUFault::ACCESS;
@@ -115,7 +104,7 @@ pmp_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t length,
       pmpaddr12, pmpaddr13, pmpaddr14, pmpaddr15,
   };
 
-  return invoke(__func__, [&]() {
+  return DPIContext::invoke(__func__, [&](DPIContext &) {
     if (!length)
       invalid_field("length", length);
     return SoftMMU::check_pmp(
@@ -127,10 +116,10 @@ pmp_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t length,
 extern "C" void pma_req(uint64_t addr, uint8_t length, uint8_t *fetch,
                         uint8_t *load, uint8_t *store, uint8_t *cacheable,
                         uint8_t *memory) {
-  const auto PMA = invoke(__func__, [&]() {
+  const auto PMA = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
     if (!length)
       invalid_field("length", length);
-    return SoftMMU(*current_memory()).check_pma({addr, length});
+    return dpi.models.mmu.check_pma({addr, length});
   });
   *fetch = PMA.fetch;
   *load = PMA.load;
