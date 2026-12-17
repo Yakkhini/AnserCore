@@ -8,11 +8,11 @@
 #define SIM_SESSION_SESSION_HPP
 
 #include <memory>
-#include <vector>
 
-#include "dpi_c/dpi.hpp"
+#include "dpi_c/context.hpp"
+#include "model/models.hpp"
 #include "platform/platform.hpp"
-#include "service/service.hpp"
+#include "service/services.hpp"
 
 enum class SessionState {
   RUNNING,
@@ -30,8 +30,10 @@ public:
 
 private:
   SessionState current_state;
-  std::vector<std::unique_ptr<SimService>> services;
-  std::vector<std::unique_ptr<DPIModule>> dpi_modules;
+  Services services;
+  // Platform reset and teardown can invoke DPI while models are live.
+  Models models;
+  DPIContext dpi;
   std::unique_ptr<Platform> sim_platform;
 };
 

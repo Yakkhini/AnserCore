@@ -23,11 +23,8 @@
 namespace {
 
 MemoryConfig settings;
-MemoryService *active_instance = nullptr;
 
 } // namespace
-
-MemoryService *current_memory() { return active_instance; }
 
 MemoryService::MemoryService(MemoryConfig parsed)
     : config_values(std::move(parsed)) {
@@ -46,7 +43,6 @@ MemoryService::MemoryService(MemoryConfig parsed)
 #else
   dram = create_dram();
 #endif
-  active_instance = this;
 }
 
 void MemoryService::check_config() {
@@ -125,11 +121,7 @@ bool MemoryService::load_image() {
   return true;
 }
 
-MemoryService::~MemoryService() {
-  if (active_instance == this) {
-    active_instance = nullptr;
-  }
-}
+MemoryService::~MemoryService() = default;
 
 bool MemoryService::get_word_index(uint64_t offset, uint64_t *index) const {
   if (words.empty() || offset % 8 != 0) {
@@ -238,6 +230,4 @@ void register_memory_options(OptionSet &options) {
               "raw binary loaded at the start of RAM (required)");
 }
 
-std::unique_ptr<SimService> create_memory() {
-  return std::make_unique<MemoryService>(settings);
-}
+MemoryService create_memory() { return MemoryService(settings); }

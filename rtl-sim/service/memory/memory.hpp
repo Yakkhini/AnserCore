@@ -45,6 +45,7 @@ public:
   const uint8_t *get_image() const {
     return reinterpret_cast<const uint8_t *>(words.data());
   }
+  uint64_t ram_bytes() const { return words.size() * sizeof(uint64_t); }
   uint64_t get_image_bytes() const { return image_bytes; }
 
 private:
@@ -60,9 +61,7 @@ private:
   bool failed = false;
 };
 
-MemoryService *current_memory();
-
 void register_memory_options(OptionSet &options);
-std::unique_ptr<SimService> create_memory();
+MemoryService create_memory();
 
 #endif
