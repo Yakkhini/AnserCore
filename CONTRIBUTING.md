@@ -31,3 +31,5 @@ The entire subject line, including the scope, punctuation, and spaces, must not 
 ## AI Policy
 
 Every contribution and related development venues, including code, documentation, and communication on GitHub or other platforms, must have a responsible person in the loop who is accountable for that contribution and reviews it before submission.
+
+For students and anyone interested in open-source engineering in the LLM era, we highly recommend reading [Go Contributions in the LLM Era](https://go.dev/blog/llm-era) and the [LLVM AI Tool Policy](https://llvm.org/docs/AIToolPolicy.html). While these are not AnserCore's specific AI policy, they offer valuable perspectives worth thinking about regarding real-world engineering challenges.
