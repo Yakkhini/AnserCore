@@ -8,7 +8,6 @@
 
 Session::Session(int argc, char **argv)
     : current_state(SessionState::NORMAL), services(create_services()),
-      dpi_modules(create_dpi_modules()),
       sim_platform(create_platform(argc, argv)) {}
 
 void Session::run() {

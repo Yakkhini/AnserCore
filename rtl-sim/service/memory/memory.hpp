@@ -45,6 +45,7 @@ public:
   const uint8_t *get_image() const {
     return reinterpret_cast<const uint8_t *>(words.data());
   }
+  uint64_t ram_bytes() const { return words.size() * sizeof(uint64_t); }
   uint64_t get_image_bytes() const { return image_bytes; }
 
 private:

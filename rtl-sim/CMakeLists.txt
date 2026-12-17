@@ -10,7 +10,7 @@ include("${root}/cmake/Kconfig.cmake")
 find_package(Threads REQUIRED)
 
 file(GLOB_RECURSE common CONFIGURE_DEPENDS
-    service/*.cpp session/*.cpp)
+    service/*.cpp session/*.cpp model/*.cpp)
 add_library(rtlsim STATIC ${common})
 target_include_directories(rtlsim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(rtlsim PUBLIC cxx_std_17)
