@@ -25,5 +25,6 @@ docs/html
 .config.old
 
 .west/
+.cache/
 install/
 third_party/
