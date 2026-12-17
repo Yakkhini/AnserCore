@@ -13,14 +13,21 @@ void register_service_options(OptionSet &options) {
   register_lightsss_options(options);
 }
 
-Services::Services() : memory(create_memory()), lightsss(create_lightsss()) {}
+Services::Services() : memory(create_memory()), lightsss(create_lightsss()) {
+  active.push_back(&memory);
+  if (lightsss)
+    active.push_back(lightsss.get());
+}
 
 bool Services::on_rising_edge() {
-  return memory.on_rising_edge() && (!lightsss || lightsss->on_rising_edge());
+  for (auto *service : active) {
+    if (!service->on_rising_edge())
+      return false;
+  }
+  return true;
 }
 
 void Services::finish(bool error) {
-  memory.finish(error);
-  if (lightsss)
-    lightsss->finish(error);
+  for (auto *service : active)
+    service->finish(error);
 }

@@ -9,9 +9,15 @@
 #include "service/memory/memory.hpp"
 
 #include <memory>
+#include <vector>
 
 struct Services {
   Services();
+  Services(const Services &) = delete;
+  Services &operator=(const Services &) = delete;
+  Services(Services &&) = delete;
+  Services &operator=(Services &&) = delete;
+
   bool on_rising_edge();
   void finish(bool error);
 
@@ -19,4 +25,6 @@ struct Services {
 
 private:
   std::unique_ptr<SimService> lightsss;
+  // Non-owning pointers in callback order. Services stay at fixed addresses.
+  std::vector<SimService *> active;
 };
