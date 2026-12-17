@@ -6,12 +6,9 @@
 
 #include "session/session.hpp"
 
-#include "service/memory/memory.hpp"
-
 Session::Session(int argc, char **argv)
-    : current_state(SessionState::NORMAL), services(create_services()),
-      models(*current_memory()), dpi(models),
-      sim_platform(create_platform(argc, argv)) {}
+    : current_state(SessionState::NORMAL), services(), models(services.memory),
+      dpi(services.memory, models), sim_platform(create_platform(argc, argv)) {}
 
 void Session::run() {
   current_state = SessionState::RUNNING;
@@ -20,11 +17,9 @@ void Session::run() {
     sim_platform->tick();
     if (dpi.failed())
       break;
-    for (auto &service : services) {
-      if (!service->on_rising_edge()) {
-        current_state = SessionState::ERROR;
-        return;
-      }
+    if (!services.on_rising_edge()) {
+      current_state = SessionState::ERROR;
+      return;
     }
   }
   if (dpi.failed() || sim_platform->has_error()) {
@@ -38,6 +33,5 @@ void Session::finish() {
   sim_platform->finish();
   if (dpi.failed())
     current_state = SessionState::ERROR;
-  for (auto &service : services)
-    service->finish(current_state == SessionState::ERROR);
+  services.finish(current_state == SessionState::ERROR);
 }

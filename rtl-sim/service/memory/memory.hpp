@@ -61,9 +61,7 @@ private:
   bool failed = false;
 };
 
-MemoryService *current_memory();
-
 void register_memory_options(OptionSet &options);
-std::unique_ptr<SimService> create_memory();
+MemoryService create_memory();
 
 #endif

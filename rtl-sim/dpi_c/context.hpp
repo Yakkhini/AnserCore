@@ -11,14 +11,17 @@
 #include <stdexcept>
 #include <type_traits>
 
+class MemoryService;
 struct Models;
 
 // Bind callbacks before platform reset and keep them bound through teardown.
 class DPIContext {
 public:
+  MemoryService &memory;
   Models &models;
 
-  explicit DPIContext(Models &models) : models(models) {
+  DPIContext(MemoryService &memory, Models &models)
+      : memory(memory), models(models) {
     if (active)
       throw std::logic_error("a DPI context is already bound");
     active = this;

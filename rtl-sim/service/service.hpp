@@ -7,9 +7,6 @@
 #ifndef SIM_SERVICE_SERVICE_HPP
 #define SIM_SERVICE_SERVICE_HPP
 
-#include <memory>
-#include <vector>
-
 class OptionSet;
 
 class SimService {
@@ -21,6 +18,5 @@ public:
 };
 
 void register_service_options(OptionSet &options);
-std::vector<std::unique_ptr<SimService>> create_services();
 
 #endif
