@@ -11,8 +11,6 @@
 #include <deque>
 #include <memory>
 
-#include "service/service.hpp"
-
 class OptionSet;
 struct LightSSSShare;
 
@@ -22,14 +20,15 @@ struct LightSSSConfig {
   uint32_t interval = 10;
 };
 
-class LightSSSService final : public SimService {
+class LightSSSService {
 public:
   explicit LightSSSService(const LightSSSConfig &config);
-  ~LightSSSService() override;
+  ~LightSSSService();
+  LightSSSService(const LightSSSService &) = delete;
+  LightSSSService &operator=(const LightSSSService &) = delete;
 
-  const char *name() const override { return "lightsss"; }
-  bool on_rising_edge() override;
-  void finish(bool error) override;
+  bool on_rising_edge();
+  void finish(bool error);
 
 private:
   bool spawn();
@@ -46,7 +45,7 @@ private:
 };
 
 void register_lightsss_options(OptionSet &options);
-std::unique_ptr<SimService> create_lightsss();
+std::unique_ptr<LightSSSService> create_lightsss();
 bool is_lightsss_enabled();
 
 #endif

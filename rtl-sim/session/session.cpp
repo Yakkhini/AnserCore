@@ -17,7 +17,7 @@ void Session::run() {
     sim_platform->tick();
     if (dpi.failed())
       break;
-    if (!services.on_rising_edge()) {
+    if (services.lightsss && !services.lightsss->on_rising_edge()) {
       current_state = SessionState::ERROR;
       return;
     }
@@ -33,5 +33,6 @@ void Session::finish() {
   sim_platform->finish();
   if (dpi.failed())
     current_state = SessionState::ERROR;
-  services.finish(current_state == SessionState::ERROR);
+  if (services.lightsss)
+    services.lightsss->finish(current_state == SessionState::ERROR);
 }

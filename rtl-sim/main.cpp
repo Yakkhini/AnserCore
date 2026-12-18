@@ -8,6 +8,7 @@
 #include <exception>
 
 #include "model/models.hpp"
+#include "service/services.hpp"
 #include "session/options.hpp"
 #include "session/session.hpp"
 

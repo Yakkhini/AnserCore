@@ -12,8 +12,6 @@
 #include <string>
 #include <vector>
 
-#include "service/service.hpp"
-
 class OptionSet;
 
 struct MemoryConfig {
@@ -21,11 +19,9 @@ struct MemoryConfig {
   std::string image_path;
 };
 
-class MemoryService final : public SimService {
+class MemoryService {
 public:
   explicit MemoryService(const MemoryConfig &config);
-
-  const char *name() const override { return "memory"; }
 
   // Byte offsets relative to RAM, with no alignment requirement.
   // Return true on success, false for an out-of-range transfer with no copy.

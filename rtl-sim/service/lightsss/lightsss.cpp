@@ -180,7 +180,7 @@ void register_lightsss_options(OptionSet &options) {
               "seconds between checkpoints (default 10)");
 }
 
-std::unique_ptr<SimService> create_lightsss() {
+std::unique_ptr<LightSSSService> create_lightsss() {
   if (!settings.enabled) {
     return nullptr;
   }
