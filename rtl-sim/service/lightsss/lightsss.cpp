@@ -6,26 +6,18 @@
 
 #include "service/lightsss/lightsss.hpp"
 
-#include <sys/mman.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <atomic>
 #include <cerrno>
-#include <csignal>
+#include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
-#include <new>
 #include <stdexcept>
 
-#include "platform/platform.hpp"
 #include "session/options.hpp"
-
-struct LightSSSShare {
-  std::atomic<uint32_t> flag;
-  std::atomic<int> oldest;
-};
 
 namespace {
 
@@ -43,14 +35,6 @@ void flush_stdio() {
   std::fflush(stderr);
 }
 
-void wait_for_pid(int pid) {
-  while (waitpid(pid, nullptr, 0) < 0) {
-    if (errno != EINTR) {
-      break;
-    }
-  }
-}
-
 } // namespace
 
 LightSSSService::LightSSSService(const LightSSSConfig &config)
@@ -59,132 +43,110 @@ LightSSSService::LightSSSService(const LightSSSConfig &config)
     throw std::invalid_argument("--lightsss-slots must be positive");
   if (config.interval == 0 || config.interval > 24u * 60u * 60u)
     throw std::invalid_argument("--lightsss-interval must be 1..86400 seconds");
-
-  std::setvbuf(stdout, nullptr, _IOLBF, 0);
-  flush_stdio();
-  void *memory = mmap(nullptr, sizeof(LightSSSShare), PROT_READ | PROT_WRITE,
-                      MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-  if (memory == MAP_FAILED) {
-    throw std::runtime_error("LightSSS mmap failed");
-  }
-  share = new (memory) LightSSSShare();
-  share->flag.store(0);
-  share->oldest.store(0);
 }
 
 LightSSSService::~LightSSSService() {
-  if (share != nullptr) {
-    share->~LightSSSShare();
-    munmap(share, sizeof(LightSSSShare));
-    share = nullptr;
-  }
+  // Also reap waiting children if the session exits via an exception.
+  clear_children();
 }
 
-bool LightSSSService::on_rising_edge() {
-  if (is_child) {
-    return true;
-  }
-  uint64_t now = now_milliseconds();
-  if (has_forked && now - last_fork_milliseconds < interval_milliseconds) {
-    return true;
-  }
-  has_forked = true;
-  last_fork_milliseconds = now;
-  return spawn();
+bool LightSSSService::checkpoint_due() const {
+  return !failure_cycle && now_milliseconds() >= next_checkpoint;
 }
 
-bool LightSSSService::spawn() {
-  while (children.size() >= slots) {
-    int oldest = children.back();
-    children.pop_back();
-    kill(oldest, SIGKILL);
-    wait_for_pid(oldest);
+CheckpointRole LightSSSService::checkpoint() {
+  // A cycle number starts replay; EOF discards the checkpoint.
+  int channel[2];
+  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, channel) < 0) {
+    std::perror("LightSSS socketpair");
+    return CheckpointRole::ERROR;
   }
-
   flush_stdio();
   pid_t pid = fork();
   if (pid < 0) {
     std::perror("LightSSS fork");
-    return false;
+    close(channel[0]);
+    close(channel[1]);
+    return CheckpointRole::ERROR;
   }
-  // Parent process.
   if (pid > 0) {
-    children.push_front(pid);
-    flush_stdio();
-    return true;
+    close(channel[1]);
+    children.push_back({pid, channel[0]});
+    if (children.size() > slots) {
+      retire(children.front());
+      children.pop_front();
+    }
+    next_checkpoint = now_milliseconds() + interval_milliseconds;
+    return CheckpointRole::PARENT;
   }
-  // Child process.
-  is_child = true;
+
+  // Only the parent may keep the other checkpoints alive.
+  close(channel[0]);
+  for (auto &child : children)
+    close(child.fd);
   children.clear();
-  // Wait until the child is resumed.
-  while (share->flag.load(std::memory_order_acquire) == 0) {
-    usleep(1000);
-  }
-  if (share->oldest.load(std::memory_order_relaxed) != getpid()) {
-    std::fprintf(stderr, "LightSSS non-oldest child %d woke\n", getpid());
-    _exit(1);
-  }
-  std::printf("LightSSS child %d resumed\n", getpid());
-  flush_stdio();
-  // Verilator keeps only the forking thread.
-  at_clone();
-  open_waveform();
-  return true;
+  uint64_t cycle;
+  ssize_t bytes;
+  do {
+    bytes = recv(channel[1], &cycle, sizeof(cycle), 0);
+  } while (bytes < 0 && errno == EINTR);
+  close(channel[1]);
+  if (bytes != sizeof(cycle))
+    _exit(bytes == 0 ? 0 : 1);
+  failure_cycle = cycle;
+  return CheckpointRole::REPLAY;
 }
 
-void LightSSSService::wake_up() {
-  if (children.empty()) {
-    return;
+void LightSSSService::retire(Checkpoint child) {
+  close(child.fd);
+  while (waitpid(child.pid, nullptr, 0) < 0 && errno == EINTR) {
   }
-  int oldest = children.back();
-  share->oldest.store(oldest, std::memory_order_relaxed);
-  for (int pid : children) {
-    if (pid == oldest) {
-      continue;
-    }
-    kill(pid, SIGKILL);
-    wait_for_pid(pid);
-  }
-  std::printf("LightSSS wakeup oldest %d\n", oldest);
-  flush_stdio();
-  share->flag.store(1, std::memory_order_release);
-  wait_for_pid(oldest);
-  children.clear();
 }
 
 void LightSSSService::clear_children() {
+  // Release the other snapshots before waiting for the oldest to replay.
   while (!children.empty()) {
-    int pid = children.back();
+    retire(children.back());
     children.pop_back();
-    kill(pid, SIGKILL);
-    wait_for_pid(pid);
   }
 }
 
-void LightSSSService::finish(bool error) {
-  if (is_child) {
+void LightSSSService::finish(bool error, uint64_t cycle) {
+  if (failure_cycle) {
+    if (!error)
+      std::fprintf(stderr,
+                   "LightSSS: replay ended at cycle %" PRIu64
+                   " (target %" PRIu64 ") without reporting an error\n",
+                   cycle, *failure_cycle);
     return;
   }
-  if (error) {
-    wake_up();
-    return;
+  if (error && !children.empty()) {
+    auto &oldest = children.front();
+    std::printf("LightSSS: replay checkpoint %d through cycle %" PRIu64 "\n",
+                oldest.pid, cycle);
+    flush_stdio();
+    ssize_t bytes;
+    do {
+      bytes = send(oldest.fd, &cycle, sizeof(cycle), MSG_NOSIGNAL);
+    } while (bytes < 0 && errno == EINTR);
+    if (bytes < 0)
+      std::perror("LightSSS replay");
   }
   clear_children();
 }
 
 void register_lightsss_options(OptionSet &options) {
-  options.add("lightsss", &settings.enabled, "enable LightSSS checkpoints");
+  options.add("lightsss", &settings.enabled,
+              "replay the oldest retained checkpoint on error");
   options.add("lightsss-slots", &settings.slots,
               "number of checkpoint processes (default 2)");
   options.add("lightsss-interval", &settings.interval,
-              "seconds between checkpoints (default 10)");
+              "wall-clock seconds between checkpoints (default 10)");
 }
 
-std::unique_ptr<SimService> create_lightsss() {
+std::unique_ptr<LightSSSService> create_lightsss() {
   if (!settings.enabled) {
     return nullptr;
   }
   return std::make_unique<LightSSSService>(settings);
 }
-
-bool is_lightsss_enabled() { return settings.enabled; }

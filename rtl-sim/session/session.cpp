@@ -8,30 +8,49 @@
 
 Session::Session(int argc, char **argv)
     : current_state(SessionState::NORMAL), services(), models(services.memory),
-      dpi(services.memory, models), sim_platform(create_platform(argc, argv)) {}
+      dpi(services.memory, models), sim_platform(create_platform(argc, argv)) {
+  if (!services.lightsss)
+    sim_platform->open_waveform();
+  sim_platform->reset();
+}
+
+bool Session::checkpoint() {
+  sim_platform->prepare_clone();
+  auto role = services.lightsss->checkpoint();
+  sim_platform->at_clone();
+  if (role == CheckpointRole::REPLAY)
+    sim_platform->open_waveform();
+  return role != CheckpointRole::ERROR;
+}
 
 void Session::run() {
   current_state = SessionState::RUNNING;
-  while (!dpi.failed() && !sim_platform->has_finished() &&
-         current_state == SessionState::RUNNING) {
-    sim_platform->tick();
-    if (dpi.failed())
-      break;
-    if (!services.on_rising_edge()) {
+  auto *lightsss = services.lightsss.get();
+  for (;;) {
+    // A failing tick can also signal finish or reach the replay limit.
+    if (dpi.failed() || sim_platform->has_error()) {
       current_state = SessionState::ERROR;
       return;
     }
-  }
-  if (dpi.failed() || sim_platform->has_error()) {
-    current_state = SessionState::ERROR;
-  } else if (current_state == SessionState::RUNNING) {
-    current_state = SessionState::NORMAL;
+    if (sim_platform->has_finished() ||
+        (lightsss && lightsss->replay_complete(cycle))) {
+      current_state = SessionState::NORMAL;
+      return;
+    }
+    if (lightsss && lightsss->checkpoint_due() && !checkpoint()) {
+      current_state = SessionState::INTERNAL_ERROR;
+      return;
+    }
+    sim_platform->tick();
+    ++cycle;
   }
 }
 
 void Session::finish() {
   sim_platform->finish();
-  if (dpi.failed())
+  if (current_state == SessionState::NORMAL &&
+      (dpi.failed() || sim_platform->has_error()))
     current_state = SessionState::ERROR;
-  services.finish(current_state == SessionState::ERROR);
+  if (services.lightsss)
+    services.lightsss->finish(current_state == SessionState::ERROR, cycle);
 }

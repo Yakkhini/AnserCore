@@ -6,9 +6,7 @@
 
 #include <verilated.h>
 
-#include <cinttypes>
 #include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -16,7 +14,6 @@
 
 #include "VTop.h"
 #include "platform/platform.hpp"
-#include "service/lightsss/lightsss.hpp"
 #include "session/options.hpp"
 
 #if defined(EMU_TRACE_FST)
@@ -40,23 +37,18 @@ struct Config {
 
 Config default_config;
 
-class VerilatorPlatform;
-
-VerilatorPlatform *current_platform = nullptr;
-
 class VerilatorPlatform final : public Platform {
 public:
   VerilatorPlatform(Config parsed, int argc, char **argv);
-  ~VerilatorPlatform() override;
 
+  void reset() override;
   void tick() override;
   bool has_finished() override { return context->gotFinish(); }
   bool has_error() override { return context->gotError(); }
-  void finish() override {
-    std::printf("simulation time: %" PRIu64 "\n", context->time());
-  }
-  void open_requested_waveform();
-  void at_clone() { dut->atClone(); }
+  void finish() override { dut->final(); }
+  void open_waveform() override;
+  void prepare_clone() override { dut->prepareClone(); }
+  void at_clone() override { dut->atClone(); }
 
 private:
   Config config_values;
@@ -71,33 +63,28 @@ VerilatorPlatform::VerilatorPlatform(Config parsed, int argc, char **argv)
     : config_values(std::move(parsed)) {
   context = std::make_unique<VerilatedContext>();
   context->commandArgs(argc, argv);
+  // Let Session handle $stop via gotError() instead of aborting before replay.
+  context->fatalOnError(false);
 #if defined(EMU_HAS_TRACE)
+  // Tracing must be enabled before reset, even if the file opens on replay.
   if (config_values.dump_wave) {
     context->traceEverOn(true);
   }
 #endif
   dut = std::make_unique<VTop>(context.get());
-#if defined(EMU_HAS_TRACE)
-  if (!is_lightsss_enabled()) {
-    open_requested_waveform();
-  }
-#endif
+}
 
+void VerilatorPlatform::reset() {
   dut->reset = 1;
   for (uint32_t cycle = 0; cycle < config_values.reset_cycles; ++cycle) {
     tick();
+    if (has_finished() || has_error())
+      break;
   }
   dut->reset = 0;
-  current_platform = this;
 }
 
-VerilatorPlatform::~VerilatorPlatform() {
-  if (current_platform == this) {
-    current_platform = nullptr;
-  }
-}
-
-void VerilatorPlatform::open_requested_waveform() {
+void VerilatorPlatform::open_waveform() {
 #if defined(EMU_HAS_TRACE)
   if (!config_values.dump_wave || waveform) {
     return;
@@ -140,24 +127,13 @@ void VerilatorPlatform::tick() {
 
 } // namespace
 
-void open_waveform() {
-  if (current_platform != nullptr) {
-    current_platform->open_requested_waveform();
-  }
-}
-
-void at_clone() {
-  if (current_platform != nullptr) {
-    current_platform->at_clone();
-  }
-}
-
 void register_platform_options(OptionSet &options) {
   default_config = Config{};
   options.add("reset-cycles", &default_config.reset_cycles,
               "reset for N cycles before the main loop (default 50)");
-  options.add("dump-wave", &default_config.dump_wave,
-              "enable waveform tracing; records the rising edge");
+  options.add(
+      "dump-wave", &default_config.dump_wave,
+      "record rising edges (with --lightsss, only during error replay)");
   options.add("dump-wave-full", &default_config.dump_wave_full,
               "record both half-cycles; requires --dump-wave");
   options.add("wave-path", &default_config.wave_path, "waveform output path");
