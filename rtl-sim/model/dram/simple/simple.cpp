@@ -4,18 +4,18 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
+#ifndef EMU_DRAMSIM3
+
 #include <cstdint>
 #include <deque>
 #include <memory>
 
-#include "service/memory/dram/dram.hpp"
+#include "model/dram/dram.hpp"
 
 namespace {
 
 class SimpleDRAM final : public DRAMModel {
 public:
-  bool accept(uint64_t, bool) override { return true; }
-
   bool request(uint64_t, bool is_write, uint32_t id) override {
     queue(is_write).push_back(id);
     return true;
@@ -44,7 +44,7 @@ private:
 
 } // namespace
 
-#ifndef EMU_DRAMSIM3
+void register_dram_options(OptionSet &) {}
 
 std::unique_ptr<DRAMModel> create_dram() {
   return std::make_unique<SimpleDRAM>();

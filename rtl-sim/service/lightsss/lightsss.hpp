@@ -24,7 +24,7 @@ struct LightSSSConfig {
 
 class LightSSSService final : public SimService {
 public:
-  explicit LightSSSService(LightSSSConfig settings);
+  explicit LightSSSService(const LightSSSConfig &config);
   ~LightSSSService() override;
 
   const char *name() const override { return "lightsss"; }
@@ -32,17 +32,16 @@ public:
   void finish(bool error) override;
 
 private:
-  void check_config();
   bool spawn();
   void wake_up();
   void clear_children();
 
-  LightSSSConfig config_values;
-  bool is_child;
-  bool has_forked;
+  uint32_t slots;
   uint64_t interval_milliseconds;
-  uint64_t last_fork_milliseconds;
-  LightSSSShare *share;
+  bool is_child = false;
+  bool has_forked = false;
+  uint64_t last_fork_milliseconds = 0;
+  LightSSSShare *share = nullptr;
   std::deque<int> children;
 };
 

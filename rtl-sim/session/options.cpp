@@ -8,11 +8,10 @@
 
 #include <getopt.h>
 
-#include <cerrno>
+#include <charconv>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
-#include <limits>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -29,19 +28,15 @@ bool OptionSet::assign(const RegisteredOption &option,
   case ValueKind::TEXT:
     *static_cast<std::string *>(option.context) = value;
     return true;
-  case ValueKind::NUMBER:
-    if (*value == '\0' || *value == '-') {
+  case ValueKind::NUMBER: {
+    uint32_t parsed;
+    auto [end, error] =
+        std::from_chars(value, value + std::strlen(value), parsed);
+    if (error != std::errc{} || *end != '\0')
       return false;
-    }
-    errno = 0;
-    char *end = nullptr;
-    unsigned long long parsed = std::strtoull(value, &end, 10);
-    if (errno != 0 || end == value || *end != '\0' ||
-        parsed > std::numeric_limits<uint32_t>::max()) {
-      return false;
-    }
-    *static_cast<uint32_t *>(option.context) = static_cast<uint32_t>(parsed);
+    *static_cast<uint32_t *>(option.context) = parsed;
     return true;
+  }
   }
 
   return false;
@@ -49,35 +44,18 @@ bool OptionSet::assign(const RegisteredOption &option,
 
 void OptionSet::add(const char *name, bool *value, const char *help,
                     char short_name) {
-  RegisteredOption option;
-  option.name = name;
-  option.help = help == nullptr ? "" : help;
-  option.short_name = short_name;
-  option.kind = ValueKind::FLAG;
-  option.context = value;
-  items.push_back(option);
+  items.push_back({name, help ? help : "", short_name, ValueKind::FLAG, value});
 }
 
 void OptionSet::add(const char *name, uint32_t *value, const char *help,
                     char short_name) {
-  RegisteredOption option;
-  option.name = name;
-  option.help = help == nullptr ? "" : help;
-  option.short_name = short_name;
-  option.kind = ValueKind::NUMBER;
-  option.context = value;
-  items.push_back(option);
+  items.push_back(
+      {name, help ? help : "", short_name, ValueKind::NUMBER, value});
 }
 
 void OptionSet::add(const char *name, std::string *value, const char *help,
                     char short_name) {
-  RegisteredOption option;
-  option.name = name;
-  option.help = help == nullptr ? "" : help;
-  option.short_name = short_name;
-  option.kind = ValueKind::TEXT;
-  option.context = value;
-  items.push_back(option);
+  items.push_back({name, help ? help : "", short_name, ValueKind::TEXT, value});
 }
 
 void OptionSet::print(const char *program_name) const {
@@ -100,16 +78,8 @@ void OptionSet::print(const char *program_name) const {
 
 ParseStatus OptionSet::parse(int argc, char **argv) {
   // getopt_long permutes argv, so keep the caller's array unchanged.
-  std::vector<std::string> owned;
-  std::vector<char *> pointers;
-  owned.reserve(static_cast<size_t>(argc));
-  pointers.reserve(static_cast<size_t>(argc));
-  for (int index = 0; index < argc; ++index) {
-    owned.emplace_back(argv[index]);
-  }
-  for (std::string &arg : owned) {
-    pointers.push_back(&arg[0]);
-  }
+  std::vector<char *> pointers(argv, argv + argc);
+  pointers.push_back(nullptr);
 
   std::string short_options = ":h";
   std::vector<option> long_options;

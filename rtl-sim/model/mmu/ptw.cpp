@@ -34,8 +34,7 @@ bool SoftMMU::read_pte(const PMP &protection, uint64_t addr,
   const auto PMA = check_pma({addr, 8});
   if (!PMA.memory || !PMA.load)
     return false;
-  *pte = ram.read_word(addr - RAM_BASE);
-  return true;
+  return ram.read(addr - RAM_BASE, sizeof(*pte), pte);
 }
 
 TranslationResponse SoftMMU::walk(TranslationRequest req,

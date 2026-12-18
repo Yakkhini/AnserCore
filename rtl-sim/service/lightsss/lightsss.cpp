@@ -15,12 +15,9 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <ctime>
 #include <new>
 #include <stdexcept>
-#include <string>
-#include <utility>
 
 #include "platform/platform.hpp"
 #include "session/options.hpp"
@@ -56,12 +53,13 @@ void wait_for_pid(int pid) {
 
 } // namespace
 
-LightSSSService::LightSSSService(LightSSSConfig parsed)
-    : config_values(std::move(parsed)), is_child(false), has_forked(false),
-      interval_milliseconds(0), last_fork_milliseconds(0), share(nullptr) {
-  check_config();
-  interval_milliseconds =
-      static_cast<uint64_t>(config_values.interval) * 1000ull;
+LightSSSService::LightSSSService(const LightSSSConfig &config)
+    : slots(config.slots), interval_milliseconds(config.interval * 1000ull) {
+  if (slots == 0)
+    throw std::invalid_argument("--lightsss-slots must be positive");
+  if (config.interval == 0 || config.interval > 24u * 60u * 60u)
+    throw std::invalid_argument("--lightsss-interval must be 1..86400 seconds");
+
   std::setvbuf(stdout, nullptr, _IOLBF, 0);
   flush_stdio();
   void *memory = mmap(nullptr, sizeof(LightSSSShare), PROT_READ | PROT_WRITE,
@@ -82,17 +80,6 @@ LightSSSService::~LightSSSService() {
   }
 }
 
-void LightSSSService::check_config() {
-  if (config_values.slots == 0) {
-    throw std::runtime_error("invalid --lightsss-slots " +
-                             std::to_string(config_values.slots));
-  }
-  if (config_values.interval == 0 || config_values.interval > 24u * 60u * 60u) {
-    throw std::runtime_error("invalid --lightsss-interval " +
-                             std::to_string(config_values.interval));
-  }
-}
-
 bool LightSSSService::on_rising_edge() {
   if (is_child) {
     return true;
@@ -107,7 +94,7 @@ bool LightSSSService::on_rising_edge() {
 }
 
 bool LightSSSService::spawn() {
-  while (children.size() >= config_values.slots) {
+  while (children.size() >= slots) {
     int oldest = children.back();
     children.pop_back();
     kill(oldest, SIGKILL);

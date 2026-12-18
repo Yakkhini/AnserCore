@@ -5,31 +5,38 @@
  */
 
 #include <cstdint>
+#include <stdexcept>
+#include <string>
 
 #include "dpi_c/context.hpp"
 #include "service/memory/memory.hpp"
 
-extern "C" unsigned char memory_request(uint64_t offset, unsigned int id,
-                                        unsigned char is_write) {
-  return DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    return dpi.memory.accept(offset, id, is_write);
-  });
-}
-
+// For both reads and writes, the RTL caller must supply an 8-byte-aligned
+// offset from the start of RAM. Write strobe bit i enables byte offset + i.
 extern "C" void memory_write(uint64_t offset, uint64_t data,
                              unsigned char strobe) {
   DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    dpi.memory.write_word(offset, data, strobe);
+    if (strobe != 0xff) {
+      uint64_t old_data;
+      if (!dpi.memory.read(offset, sizeof(old_data), &old_data))
+        throw std::out_of_range("RAM overrun at " + std::to_string(offset));
+      uint64_t mask = 0;
+      for (unsigned i = 0; i < sizeof(data); ++i) {
+        if (strobe & (1u << i))
+          mask |= 0xffull << (8 * i);
+      }
+      data = (old_data & ~mask) | (data & mask);
+    }
+    if (!dpi.memory.write(offset, sizeof(data), &data))
+      throw std::out_of_range("RAM overrun at " + std::to_string(offset));
   });
 }
 
 extern "C" uint64_t memory_read(uint64_t offset) {
-  return DPIContext::invoke(
-      __func__, [&](DPIContext &dpi) { return dpi.memory.read_word(offset); });
-}
-
-extern "C" uint64_t memory_response(unsigned char is_write) {
   return DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    return dpi.memory.take_response(is_write);
+    uint64_t data;
+    if (!dpi.memory.read(offset, sizeof(data), &data))
+      throw std::out_of_range("RAM overrun at " + std::to_string(offset));
+    return data;
   });
 }
