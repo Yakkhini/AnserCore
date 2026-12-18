@@ -48,7 +48,8 @@ void Session::run() {
 
 void Session::finish() {
   sim_platform->finish();
-  if (dpi.failed())
+  if (current_state == SessionState::NORMAL &&
+      (dpi.failed() || sim_platform->has_error()))
     current_state = SessionState::ERROR;
   if (services.lightsss)
     services.lightsss->finish(current_state == SessionState::ERROR, cycle);

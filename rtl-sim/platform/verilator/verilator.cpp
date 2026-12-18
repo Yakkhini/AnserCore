@@ -6,9 +6,7 @@
 
 #include <verilated.h>
 
-#include <cinttypes>
 #include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -47,9 +45,7 @@ public:
   void tick() override;
   bool has_finished() override { return context->gotFinish(); }
   bool has_error() override { return context->gotError(); }
-  void finish() override {
-    std::printf("simulation time: %" PRIu64 "\n", context->time());
-  }
+  void finish() override { dut->final(); }
   void open_waveform() override;
   void prepare_clone() override { dut->prepareClone(); }
   void at_clone() override { dut->atClone(); }
