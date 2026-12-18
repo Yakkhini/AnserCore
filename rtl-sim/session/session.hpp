@@ -7,6 +7,7 @@
 #ifndef SIM_SESSION_SESSION_HPP
 #define SIM_SESSION_SESSION_HPP
 
+#include <cstdint>
 #include <memory>
 
 #include "dpi_c/context.hpp"
@@ -18,6 +19,7 @@ enum class SessionState {
   RUNNING,
   NORMAL,
   ERROR,
+  CHECKPOINT_ERROR,
 };
 
 class Session {
@@ -29,7 +31,11 @@ public:
   SessionState state() const { return current_state; }
 
 private:
+  bool checkpoint();
+
   SessionState current_state;
+  // Completed ticks since reset, inherited by each checkpoint.
+  uint64_t cycle = 0;
   Services services;
   // Platform reset and teardown can invoke DPI while models are live.
   Models models;

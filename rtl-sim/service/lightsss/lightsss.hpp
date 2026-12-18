@@ -10,9 +10,11 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 
 class OptionSet;
-struct LightSSSShare;
+
+enum class CheckpointRole { PARENT, REPLAY, ERROR };
 
 struct LightSSSConfig {
   bool enabled = false;
@@ -27,25 +29,30 @@ public:
   LightSSSService(const LightSSSService &) = delete;
   LightSSSService &operator=(const LightSSSService &) = delete;
 
-  bool on_rising_edge();
-  void finish(bool error);
+  [[nodiscard]] bool checkpoint_due() const;
+  CheckpointRole checkpoint();
+  bool replay_complete(uint64_t cycle) const {
+    return failure_cycle && cycle >= *failure_cycle;
+  }
+  void finish(bool error, uint64_t cycle);
 
 private:
-  bool spawn();
-  void wake_up();
+  struct Checkpoint {
+    int pid;
+    int fd;
+  };
+  static void retire(Checkpoint child);
   void clear_children();
 
   uint32_t slots;
   uint64_t interval_milliseconds;
-  bool is_child = false;
-  bool has_forked = false;
-  uint64_t last_fork_milliseconds = 0;
-  LightSSSShare *share = nullptr;
-  std::deque<int> children;
+  // The first checkpoint is due before the first post-reset tick.
+  uint64_t next_checkpoint = 0;
+  std::optional<uint64_t> failure_cycle;
+  std::deque<Checkpoint> children;
 };
 
 void register_lightsss_options(OptionSet &options);
 std::unique_ptr<LightSSSService> create_lightsss();
-bool is_lightsss_enabled();
 
 #endif
