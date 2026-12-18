@@ -38,7 +38,7 @@ void Session::run() {
       return;
     }
     if (lightsss && lightsss->checkpoint_due() && !checkpoint()) {
-      current_state = SessionState::CHECKPOINT_ERROR;
+      current_state = SessionState::INTERNAL_ERROR;
       return;
     }
     sim_platform->tick();

@@ -18,8 +18,8 @@
 enum class SessionState {
   RUNNING,
   NORMAL,
-  ERROR,
-  CHECKPOINT_ERROR,
+  ERROR,          // Simulation failure eligible for replay.
+  INTERNAL_ERROR, // Simulator failure; finish without replay.
 };
 
 class Session {
