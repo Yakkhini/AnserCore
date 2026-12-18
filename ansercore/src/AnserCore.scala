@@ -11,6 +11,8 @@ import chisel3.experimental.dataview._
 
 import circt.stage.ChiselStage
 
+import ansercore.mem.MemBlock
+
 class AnserCore extends Module {
   val io = IO(new Bundle {
     val in  = Input(UInt(32.W))
@@ -37,6 +39,16 @@ object Main extends App {
     args        = Array("--target-dir", "out/sta"),
     firtoolOpts = Array(
       "--lowering-options=disallowLocalVariables,disallowExpressionInliningInPorts,disallowPackedArrays",
+      "-disable-layers=Verification",
+    ),
+  )
+
+  // Emit MemBlock as a separate module
+  ChiselStage.emitSystemVerilogFile(
+    gen         = new MemBlock(),
+    args        = Array("--target-dir", "out/mem-rtl"),
+    firtoolOpts = Array(
+      "-preserve-aggregate=1d-vec",
       "-disable-layers=Verification",
     ),
   )
