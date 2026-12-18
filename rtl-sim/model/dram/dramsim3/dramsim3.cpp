@@ -6,15 +6,12 @@
 
 #ifdef EMU_DRAMSIM3
 
-#include <sys/stat.h>
-
-#include <cerrno>
 #include <cstdint>
-#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <utility>
 
 #include "cosimulation.h"
 #include "model/dram/dram.hpp"
@@ -31,7 +28,7 @@ DRAMSim3Config settings;
 
 class DRAMSim3Model final : public DRAMModel {
 public:
-  explicit DRAMSim3Model(DRAMSim3Config config);
+  explicit DRAMSim3Model(const DRAMSim3Config &config);
 
   bool request(uint64_t address, bool is_write, uint32_t id) override;
   void tick() override { model->tick(); }
@@ -45,25 +42,19 @@ struct DRAMMetadata {
   uint32_t id;
 };
 
-DRAMSim3Model::DRAMSim3Model(DRAMSim3Config config) {
-  auto &[ini_path, output_dir] = config;
-  if (ini_path.empty()) {
-    throw std::runtime_error("missing --dramsim3-ini");
-  }
-  FILE *file = std::fopen(ini_path.c_str(), "r");
-  if (file == nullptr) {
-    throw std::runtime_error("cannot open DRAMSim3 config file " + ini_path);
-  }
-  std::fclose(file);
-  if (output_dir.empty()) {
-    throw std::runtime_error("missing --dramsim3-outdir");
-  }
-  if (mkdir(output_dir.c_str(), 0755) != 0 && errno != EEXIST) {
-    throw std::runtime_error("cannot create DRAMSim3 output directory " +
-                             output_dir);
-  }
-  model = std::make_unique<ComplexCoDRAMsim3>(std::move(ini_path),
-                                              std::move(output_dir));
+DRAMSim3Model::DRAMSim3Model(const DRAMSim3Config &config) {
+  if (config.ini_path.empty())
+    throw std::invalid_argument("missing --dramsim3-ini");
+  if (config.output_dir.empty())
+    throw std::invalid_argument("missing --dramsim3-outdir");
+
+  // DRAMsim3 aborts if it cannot load its configuration.
+  if (std::ifstream(config.ini_path).peek() == std::char_traits<char>::eof())
+    throw std::runtime_error("cannot read DRAMSim3 config file " +
+                             config.ini_path);
+  std::filesystem::create_directory(config.output_dir);
+  model =
+      std::make_unique<ComplexCoDRAMsim3>(config.ini_path, config.output_dir);
 }
 
 bool DRAMSim3Model::request(uint64_t address, bool is_write, uint32_t id) {

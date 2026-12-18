@@ -23,10 +23,9 @@ struct MemoryConfig {
 
 class MemoryService final : public SimService {
 public:
-  explicit MemoryService(MemoryConfig settings);
+  explicit MemoryService(const MemoryConfig &config);
 
   const char *name() const override { return "memory"; }
-  bool on_rising_edge() override { return true; }
 
   // Byte offsets relative to RAM, with no alignment requirement.
   // Return true on success, false for an out-of-range transfer with no copy.
@@ -41,11 +40,6 @@ public:
   uint64_t get_image_bytes() const { return image_bytes; }
 
 private:
-  void check_config();
-  bool parse_ram_size(uint64_t *capacity);
-  bool load_image();
-
-  MemoryConfig config_values;
   std::vector<uint8_t> bytes;
   uint64_t image_bytes = 0;
 };

@@ -63,7 +63,6 @@ private:
   std::unique_ptr<VerilatedContext> context;
   std::unique_ptr<VTop> dut;
 #if defined(EMU_HAS_TRACE)
-  bool open_waveform_file();
   std::unique_ptr<TraceFile> waveform;
 #endif
 };
@@ -79,7 +78,7 @@ VerilatorPlatform::VerilatorPlatform(Config parsed, int argc, char **argv)
 #endif
   dut = std::make_unique<VTop>(context.get());
 #if defined(EMU_HAS_TRACE)
-  if (config_values.dump_wave && !is_lightsss_enabled()) {
+  if (!is_lightsss_enabled()) {
     open_requested_waveform();
   }
 #endif
@@ -103,9 +102,19 @@ void VerilatorPlatform::open_requested_waveform() {
   if (!config_values.dump_wave || waveform) {
     return;
   }
-  if (!open_waveform_file()) {
-    throw std::runtime_error("cannot open waveform file");
+  std::string path = config_values.wave_path;
+  if (path.empty()) {
+#if defined(EMU_TRACE_FST)
+    path = "wave.fst";
+#else
+    path = "wave.vcd";
+#endif
   }
+  waveform = std::make_unique<TraceFile>();
+  dut->trace(waveform.get(), 99);
+  waveform->open(path.c_str());
+  if (!waveform->isOpen())
+    throw std::runtime_error("cannot open waveform file: " + path);
 #endif
 }
 
@@ -113,10 +122,8 @@ void VerilatorPlatform::tick() {
   dut->clock = 0;
   dut->eval();
 #if defined(EMU_HAS_TRACE)
-  if (waveform) {
-    if (default_config.dump_wave_full) {
-      waveform->dump(context->time());
-    }
+  if (waveform && config_values.dump_wave_full) {
+    waveform->dump(context->time());
   }
 #endif
   context->timeInc(1);
@@ -130,27 +137,6 @@ void VerilatorPlatform::tick() {
 #endif
   context->timeInc(1);
 }
-
-#if defined(EMU_HAS_TRACE)
-bool VerilatorPlatform::open_waveform_file() {
-  std::string path = config_values.wave_path;
-  if (path.empty()) {
-#if defined(EMU_TRACE_FST)
-    path = "wave.fst";
-#else
-    path = "wave.vcd";
-#endif
-  }
-  waveform = std::make_unique<TraceFile>();
-  dut->trace(waveform.get(), 99);
-  waveform->open(path.c_str());
-  if (waveform->isOpen()) {
-    return true;
-  }
-  std::fprintf(stderr, "cannot open waveform file: %s\n", path.c_str());
-  return false;
-}
-#endif
 
 } // namespace
 

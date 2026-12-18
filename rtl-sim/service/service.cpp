@@ -14,7 +14,6 @@ void register_service_options(OptionSet &options) {
 }
 
 Services::Services() : memory(create_memory()), lightsss(create_lightsss()) {
-  active.push_back(&memory);
   if (lightsss)
     active.push_back(lightsss.get());
 }
