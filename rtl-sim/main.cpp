@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <exception>
 
+#include "model/models.hpp"
 #include "session/options.hpp"
 #include "session/session.hpp"
 
@@ -14,6 +15,7 @@ int main(int argc, char **argv) {
   OptionSet options;
   register_platform_options(options);
   register_service_options(options);
+  register_model_options(options);
 
   ParseStatus parsed = options.parse(argc, argv);
   if (parsed == ParseStatus::HELP) {

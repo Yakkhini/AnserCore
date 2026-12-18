@@ -10,8 +10,8 @@
 
 PMAResponse SoftMMU::check_pma(PhysicalRequest req) const {
   // Only the configured RAM window is mapped on the current platform.
-  if (!req.bytes || req.address < RAM_BASE || req.bytes > ram.ram_bytes() ||
-      req.address - RAM_BASE > ram.ram_bytes() - req.bytes)
+  if (!req.bytes || req.address < RAM_BASE ||
+      !ram.contains(req.address - RAM_BASE, req.bytes))
     return {};
   return {true, true, true, true, true};
 }

@@ -6,10 +6,18 @@
 
 #pragma once
 
+#include <memory>
+
+#include "model/dram/dram.hpp"
 #include "model/mmu/mmu.hpp"
 
+inline void register_model_options(OptionSet &options) {
+  register_dram_options(options);
+}
+
 struct Models {
-  explicit Models(MemoryService &memory) : mmu(memory) {}
+  explicit Models(MemoryService &memory) : mmu(memory), dram(create_dram()) {}
 
   SoftMMU mmu;
+  std::unique_ptr<DRAMModel> dram;
 };
