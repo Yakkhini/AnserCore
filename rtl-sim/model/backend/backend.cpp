@@ -77,7 +77,6 @@ StepResult SoftBackend::step(const StepRequest &req) {
                                 std::to_string(req.pc));
 
   hart.inputs = sample_inputs(clint, plic);
-  uint64_t old_satp = hart.csr.satp;
   uint64_t inhibit = hart.csr.mcountinhibit;
   ExecContext ctx{hart, mem};
   auto result = execute(ctx, req);
@@ -98,8 +97,7 @@ StepResult SoftBackend::step(const StepRequest &req) {
   feedback.branch_target = result.target;
   feedback.taken = result.taken;
   feedback.retired = !result.fault;
-  feedback.flush = result.fault || interrupt || result.flush || result.fencei ||
-                   old_satp != hart.csr.satp;
+  feedback.flush = result.fault || interrupt || result.flush || result.fencei;
   feedback.fencei = result.fencei;
   feedback.mmio = result.mmio;
   return feedback;

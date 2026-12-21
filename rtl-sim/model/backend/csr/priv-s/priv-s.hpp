@@ -43,6 +43,7 @@ inline void write_satp(HartState &hart, const CsrDesc &, CsrWrite update) {
 #ifdef CONFIG_SOFT_BACKEND_SV57
   case SATPMode::SV57:
 #endif
+    update.effects.flush = value != hart.csr.satp;
     hart.csr.satp = value;
     break;
   default:

@@ -16,6 +16,16 @@ constexpr uint64_t INSTRET_BIT = 1u << 2;
 constexpr uint64_t COUNTER_MASK = CYCLE_BIT | TIME_BIT | INSTRET_BIT;
 constexpr uint64_t INHIBIT_MASK = CYCLE_BIT | INSTRET_BIT;
 
+inline void write_cycle(HartState &hart, const CsrDesc &, CsrWrite update) {
+  hart.csr.mcycle = update.apply(hart.csr.mcycle);
+  update.effects.wrote_cycle = true;
+}
+
+inline void write_instret(HartState &hart, const CsrDesc &, CsrWrite update) {
+  hart.csr.minstret = update.apply(hart.csr.minstret);
+  update.effects.wrote_instret = true;
+}
+
 inline bool counter_accessible(const HartState &hart, const CsrDesc &csr) {
   if (hart.priv == 3)
     return true;

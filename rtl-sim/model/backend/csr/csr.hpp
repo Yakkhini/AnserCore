@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 struct IsaState;
 
@@ -29,9 +30,9 @@ enum CsrAddress : unsigned {
 enum class CsrOp { READ, WRITE, SWAP, SET, CLEAR };
 
 void csr_init(HartState &hart);
-// Check permissions before any effect. A pure write does not read the CSR.
-bool csr_access(HartState &hart, unsigned addr, CsrOp op, uint64_t src,
-                uint64_t &old);
+// An illegal access has no effects. A pure write returns zero without reading.
+std::optional<uint64_t> csr_access(HartState &hart, unsigned addr, CsrOp op,
+                                   uint64_t src, ExecResult &effects);
 void update_counters(HartState &hart, uint64_t inhibit,
                      const ExecResult &result);
 // Observe the same CSR values without applying guest access permissions.

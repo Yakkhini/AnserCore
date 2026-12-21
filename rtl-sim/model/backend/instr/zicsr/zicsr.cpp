@@ -14,7 +14,6 @@ namespace {
 
 ExecResult execute_csr(ExecContext &ctx, const CsrOperands &operands,
                        CsrOp op) {
-  unsigned addr = operands.addr;
   // The encoded register number, not its contents, suppresses an access.
   if (op == CsrOp::SWAP && !operands.rd)
     op = CsrOp::WRITE;
@@ -22,18 +21,11 @@ ExecResult execute_csr(ExecContext &ctx, const CsrOperands &operands,
     op = CsrOp::READ;
 
   uint64_t src = operands.immediate ? operands.src : ctx.read(operands.src);
-  uint64_t old = 0;
-  if (!csr_access(ctx.hart, addr, op, src, old))
-    return exec_fault(EXC_ILLEGAL, ctx.inst);
-  ctx.hart.gpr.write(operands.rd, old);
-
   ExecResult result;
-  if (op != CsrOp::READ) {
-    result.flush =
-        addr >= CSR_PMPCFG0 && addr < CSR_PMPADDR0 + MMUParams::PMP_ENTRIES;
-    result.wrote_cycle = addr == CSR_MCYCLE;
-    result.wrote_instret = addr == CSR_MINSTRET;
-  }
+  auto old = csr_access(ctx.hart, operands.addr, op, src, result);
+  if (!old)
+    return exec_fault(EXC_ILLEGAL, ctx.inst);
+  ctx.hart.gpr.write(operands.rd, *old);
   return result;
 }
 

@@ -6,11 +6,11 @@
 
 #include "model/backend/csr/internal.hpp"
 
-#include "model/backend/csr/counters.hpp"
-#include "model/backend/csr/f.hpp"
-#include "model/backend/csr/pmp.hpp"
-#include "model/backend/csr/priv-m.hpp"
-#include "model/backend/csr/priv-s.hpp"
+#include "model/backend/csr/counters/counters.hpp"
+#include "model/backend/csr/f/f.hpp"
+#include "model/backend/csr/pmp/pmp.hpp"
+#include "model/backend/csr/priv-m/priv-m.hpp"
+#include "model/backend/csr/priv-s/priv-s.hpp"
 
 #include <array>
 

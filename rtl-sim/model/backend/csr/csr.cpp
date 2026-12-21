@@ -6,7 +6,7 @@
 
 #include "model/backend/csr/csr.hpp"
 
-#include "model/backend/csr/counters.hpp"
+#include "model/backend/csr/counters/counters.hpp"
 #include "model/backend/csr/internal.hpp"
 #include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
@@ -28,27 +28,26 @@ uint64_t Csr::status() const {
   return (mstatus & ~MSTATUS_SD) | (dirty ? MSTATUS_SD : 0);
 }
 
-bool csr_access(HartState &hart, unsigned addr, CsrOp op, uint64_t src,
-                uint64_t &old) {
+std::optional<uint64_t> csr_access(HartState &hart, unsigned addr, CsrOp op,
+                                   uint64_t src, ExecResult &effects) {
   bool writing = op != CsrOp::READ;
   const auto *desc = csr::lookup(addr);
   if (!desc)
-    return false;
+    return std::nullopt;
   // CSR[9:8] encodes the minimum privilege; CSR[11:10] == 3 is read-only.
   unsigned min_priv = (addr >> 8) & 3;
   bool read_only = (addr >> 10) == 3;
   if (hart.priv < min_priv || (writing && read_only))
-    return false;
+    return std::nullopt;
   if (desc->check && !desc->check(hart, *desc))
-    return false;
+    return std::nullopt;
 
-  if (op != CsrOp::WRITE)
-    old = desc->read_value(hart);
+  uint64_t old = op == CsrOp::WRITE ? 0 : desc->read_value(hart);
   if (writing) {
     uint64_t mask = op == CsrOp::SET || op == CsrOp::CLEAR ? src : csr::ALL;
-    desc->write_value(hart, {op == CsrOp::CLEAR ? 0 : src, mask});
+    desc->write_value(hart, {op == CsrOp::CLEAR ? 0 : src, mask, effects});
   }
-  return true;
+  return old;
 }
 
 } // namespace backend

@@ -7,7 +7,7 @@
 #pragma once
 
 #include "model/backend/csr/csr.hpp"
-#include "model/backend/hart.hpp"
+#include "model/backend/exec.hpp"
 
 namespace backend::csr {
 
@@ -17,6 +17,7 @@ constexpr uint64_t ALL = UINT64_MAX;
 struct CsrWrite {
   uint64_t value;
   uint64_t mask;
+  ExecResult &effects;
 
   uint64_t apply(uint64_t old) const { return (old & ~mask) | (value & mask); }
 };

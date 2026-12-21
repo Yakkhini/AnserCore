@@ -24,13 +24,14 @@ inline uint64_t read_pmpcfg(const HartState &hart, const CsrDesc &csr) {
 }
 
 inline void write_pmpcfg(HartState &hart, const CsrDesc &csr, CsrWrite update) {
+  update.effects.flush = true;
   unsigned first = first_pmpcfg(csr.addr);
+  uint64_t word = update.apply(hart.csr.pmp_word(first / CFG_PER_WORD));
   for (unsigned i = 0; i < CFG_PER_WORD; ++i) {
     auto &cfg = hart.csr.pmp.cfg[first + i];
     if (cfg.locked())
       continue;
-    CsrWrite byte{update.value >> (8 * i), (update.mask >> (8 * i)) & 0xff};
-    cfg = PMPConfig(byte.apply(cfg.bits()));
+    cfg = PMPConfig(word >> (8 * i));
   }
 }
 
@@ -41,6 +42,7 @@ inline uint64_t read_pmpaddr(const HartState &hart, const CsrDesc &csr) {
 
 inline void write_pmpaddr(HartState &hart, const CsrDesc &csr,
                           CsrWrite update) {
+  update.effects.flush = true;
   unsigned i = csr.addr - CSR_PMPADDR0;
   auto &pmp = hart.csr.pmp;
   const auto &cfg = pmp.cfg;
