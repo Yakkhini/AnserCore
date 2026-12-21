@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifdef EMU_DRAMSIM3
+#include <autoconf.h>
+
+#ifdef CONFIG_DRAM_BACKEND_DRAMSIM3
 
 #include <cstdint>
 #include <filesystem>
