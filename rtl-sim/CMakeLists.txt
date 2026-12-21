@@ -14,8 +14,8 @@ file(GLOB_RECURSE common CONFIGURE_DEPENDS
 if(NOT CONFIG_SOFT_BACKEND)
     list(FILTER common EXCLUDE REGEX "/model/backend/")
 endif()
-add_library(rtlsim STATIC ${common} "${kconfig_header}")
-target_include_directories(rtlsim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${kconfig_dir}")
+add_library(rtlsim STATIC ${common})
+target_include_directories(rtlsim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${deps}/include")
 target_compile_features(rtlsim PUBLIC cxx_std_17)
 target_compile_options(rtlsim PRIVATE -g -O3)
 set_property(TARGET rtlsim PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
@@ -31,7 +31,6 @@ if(CONFIG_SOFT_BACKEND)
 endif()
 
 if(CONFIG_DRAM_BACKEND_DRAMSIM3)
-    target_include_directories(rtlsim PRIVATE "${deps}/include")
     target_link_libraries(rtlsim PRIVATE "${deps}/lib/libdramsim3.a")
 endif()
 

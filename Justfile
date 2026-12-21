@@ -27,9 +27,12 @@ setup: menuconfig
     mkdir -p "{{ INSTALL_DIR }}/bin" "{{ INSTALL_DIR }}/repo" "{{ INSTALL_DIR }}/include" "{{ INSTALL_DIR }}/lib"
     just deps build
 
-# Configure build and simulator options interactively (saved to .config)
+# Configure build and simulator options, then generate the C++ config header
 menuconfig:
     menuconfig Kconfig
+    test -f .config
+    mkdir -p "{{ INSTALL_DIR }}/include"
+    genconfig --header-path "{{ INSTALL_DIR }}/include/autoconf.h"
 
 # Generate SystemVerilog files under out/verilog
 sv:
