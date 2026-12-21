@@ -8,6 +8,9 @@
 
 #include <memory>
 
+#include "model/device/clint.hpp"
+#include "model/device/plic.hpp"
+#include "model/device/uart.hpp"
 #include "model/dram/dram.hpp"
 #include "model/mmu/mmu.hpp"
 
@@ -20,4 +23,7 @@ struct Models {
 
   SoftMMU mmu;
   std::unique_ptr<DRAMModel> dram;
+  SoftCLINT clint;
+  SoftPLIC plic;
+  SoftUART uart;
 };
