@@ -7,16 +7,13 @@
 #pragma once
 
 #include "model/backend/hart.hpp"
+#include "model/backend/port.hpp"
 #include "model/backend/types.hpp"
-
-namespace backend {
-class HartPort;
-}
 
 // One hart. Each accepted step clocks the devices once, even on a trap.
 class SoftBackend {
 public:
-  SoftBackend(backend::HartPort &port, uint64_t reset_pc);
+  SoftBackend(backend::HartPort port, uint64_t reset_pc);
 
   // Reset only this hart, preserving RAM and device state.
   void reset(uint64_t reset_pc);
@@ -30,5 +27,5 @@ public:
 
 private:
   backend::HartState hart;
-  backend::HartPort &port;
+  backend::HartPort port;
 };

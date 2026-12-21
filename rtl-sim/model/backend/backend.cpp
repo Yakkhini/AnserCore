@@ -10,7 +10,6 @@
 #include "model/backend/decode.hpp"
 #include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
-#include "model/backend/port.hpp"
 #include "model/backend/trap.hpp"
 
 #include <stdexcept>
@@ -47,7 +46,7 @@ ExecResult execute(ExecContext &ctx, const StepRequest &req) {
 
 } // namespace
 
-SoftBackend::SoftBackend(HartPort &port, uint64_t reset_pc) : port(port) {
+SoftBackend::SoftBackend(HartPort port, uint64_t reset_pc) : port(port) {
   reset(reset_pc);
 }
 
