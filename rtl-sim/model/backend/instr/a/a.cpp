@@ -7,7 +7,7 @@
 #include "model/backend/bits.hpp"
 #include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
-#include "model/backend/mem.hpp"
+#include "model/backend/port.hpp"
 
 namespace backend {
 
@@ -33,10 +33,10 @@ ExecResult amo(ExecContext &ctx, const ROperands &op, unsigned size,
   uint64_t src = ctx.read(op.rs2) & mask_len(size);
   ctx.hart.lr.valid = false;
   uint64_t pa = 0;
-  ExecResult fault = ctx.mem.atomic_address(ctx.hart, addr, size, true, pa);
+  ExecResult fault = ctx.port.atomic_address(ctx.hart, addr, size, true, pa);
   if (fault.fault)
     return fault;
-  uint64_t loaded = ctx.mem.read_ram(pa, size);
+  uint64_t loaded = ctx.port.read_ram(pa, size);
   int64_t signed_old = static_cast<int64_t>(sext(loaded, size * 8));
   int64_t signed_src = static_cast<int64_t>(sext(src, size * 8));
   uint64_t result = 0;
@@ -71,7 +71,7 @@ ExecResult amo(ExecContext &ctx, const ROperands &op, unsigned size,
   default:
     return exec_fault(EXC_ILLEGAL, ctx.inst);
   }
-  ctx.mem.write_ram(pa, size, result & mask_len(size));
+  ctx.port.write_ram(pa, size, result & mask_len(size));
   ctx.hart.gpr.write(op.rd, sext(loaded, size * 8));
   return fault;
 }
@@ -79,10 +79,10 @@ ExecResult amo(ExecContext &ctx, const ROperands &op, unsigned size,
 ExecResult lr(ExecContext &ctx, const UnaryOperands &op, unsigned size) {
   uint64_t addr = ctx.read(op.rs1);
   uint64_t pa = 0;
-  ExecResult fault = ctx.mem.atomic_address(ctx.hart, addr, size, false, pa);
+  ExecResult fault = ctx.port.atomic_address(ctx.hart, addr, size, false, pa);
   if (fault.fault)
     return fault;
-  uint64_t loaded = ctx.mem.read_ram(pa, size);
+  uint64_t loaded = ctx.port.read_ram(pa, size);
   reserve(ctx.hart, pa, size);
   ctx.hart.gpr.write(op.rd, sext(loaded, size * 8));
   return fault;
@@ -91,13 +91,13 @@ ExecResult lr(ExecContext &ctx, const UnaryOperands &op, unsigned size) {
 ExecResult sc(ExecContext &ctx, const ROperands &op, unsigned size) {
   uint64_t addr = ctx.read(op.rs1);
   uint64_t pa = 0;
-  ExecResult fault = ctx.mem.atomic_address(ctx.hart, addr, size, true, pa);
+  ExecResult fault = ctx.port.atomic_address(ctx.hart, addr, size, true, pa);
   bool hit = !fault.fault && reserved(ctx.hart, pa, size);
   ctx.hart.lr.valid = false;
   if (fault.fault)
     return fault;
   if (hit)
-    ctx.mem.write_ram(pa, size, ctx.read(op.rs2));
+    ctx.port.write_ram(pa, size, ctx.read(op.rs2));
   ctx.hart.gpr.write(op.rd, hit ? 0 : 1);
   return fault;
 }

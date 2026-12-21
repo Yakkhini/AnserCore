@@ -16,18 +16,19 @@ class SoftUART;
 
 namespace backend {
 
+struct HartInputs;
 struct HartState;
 struct ExecResult;
 
-// Data port of the software backend. Translation uses the executing hart's
-// current privilege and CSRs. Devices and RAM are shared with the rest of the
-// SoC.
-class MemoryAccess {
+// Connect one hart to the same RAM and devices for data and interrupt inputs.
+// The caller owns the models and advances their clocks independently.
+class HartPort {
 public:
-  MemoryAccess(MemoryService &memory, const SoftMMU &mmu, SoftCLINT &clint,
-               SoftPLIC &plic, SoftUART &uart)
+  HartPort(MemoryService &memory, const SoftMMU &mmu, SoftCLINT &clint,
+           SoftPLIC &plic, SoftUART &uart)
       : memory(memory), mmu(mmu), clint(clint), plic(plic), uart(uart) {}
 
+  HartInputs sample_inputs() const;
   ExecResult load(const HartState &hart, uint64_t addr, unsigned size,
                   uint64_t &value);
   ExecResult store(HartState &hart, uint64_t addr, unsigned size,

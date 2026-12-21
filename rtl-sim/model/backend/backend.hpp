@@ -7,14 +7,16 @@
 #pragma once
 
 #include "model/backend/hart.hpp"
-#include "model/backend/mem.hpp"
 #include "model/backend/types.hpp"
+
+namespace backend {
+class HartPort;
+}
 
 // One hart. The caller supplies instructions and clocks the devices separately.
 class SoftBackend {
 public:
-  SoftBackend(MemoryService &memory, const SoftMMU &mmu, SoftCLINT &clint,
-              SoftPLIC &plic, SoftUART &uart);
+  SoftBackend(backend::HartPort &port, uint64_t reset_pc);
 
   // Reset only this hart, preserving RAM and device state.
   void reset(uint64_t reset_pc);
@@ -28,8 +30,5 @@ public:
 
 private:
   backend::HartState hart;
-  backend::MemoryAccess mem;
-  // The same devices also drive the hart's time and interrupt inputs.
-  const SoftCLINT &clint;
-  const SoftPLIC &plic;
+  backend::HartPort &port;
 };

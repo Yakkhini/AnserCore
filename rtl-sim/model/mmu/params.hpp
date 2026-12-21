@@ -8,7 +8,7 @@
 
 #include <cstdint>
 
-// Physical windows used by PMA checks and the software backend's MMIO path.
+// Platform address windows shared by PMA checks and MMIO routing.
 struct PMAParams {
   struct Window {
     uint64_t base;

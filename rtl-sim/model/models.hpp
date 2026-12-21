@@ -12,6 +12,7 @@
 
 #ifdef CONFIG_SOFT_BACKEND
 #include "model/backend/backend.hpp"
+#include "model/backend/port.hpp"
 #endif
 #include "model/device/clint.hpp"
 #include "model/device/plic.hpp"
@@ -27,12 +28,13 @@ struct Models {
   explicit Models(MemoryService &memory)
       : mmu(memory),
 #ifdef CONFIG_SOFT_BACKEND
-        backend(memory, mmu, clint, plic, uart),
+        backend_port(memory, mmu, clint, plic, uart),
+        backend(backend_port, PMAParams::RAM_BASE),
 #endif
         dram(create_dram()) {
   }
 
-  // The backend keeps references to other members of this instance.
+  // The hart and its port refer to other members of this instance.
   Models(const Models &) = delete;
   Models &operator=(const Models &) = delete;
 
@@ -41,6 +43,7 @@ struct Models {
   SoftPLIC plic;
   SoftUART uart;
 #ifdef CONFIG_SOFT_BACKEND
+  backend::HartPort backend_port;
   SoftBackend backend;
 #endif
   std::unique_ptr<DRAMModel> dram;

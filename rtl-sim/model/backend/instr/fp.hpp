@@ -13,7 +13,7 @@
 #include "model/backend/bits.hpp"
 #include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
-#include "model/backend/mem.hpp"
+#include "model/backend/port.hpp"
 
 extern "C" {
 #include <softfloat.h>
@@ -190,7 +190,7 @@ inline ExecResult load_fp(ExecContext &ctx, const IOperands &op, unsigned size,
   }
   uint64_t addr = ctx.read(op.rs1) + op.imm;
   uint64_t raw = 0;
-  fault = ctx.mem.load(ctx.hart, addr, size, raw);
+  fault = ctx.port.load(ctx.hart, addr, size, raw);
   if (fault.fault)
     return fault;
   if (single) {
@@ -217,7 +217,7 @@ inline ExecResult store_fp(ExecContext &ctx, const SOperands &op, unsigned size,
   if (single) {
     raw = static_cast<uint32_t>(raw);
   }
-  return ctx.mem.store(ctx.hart, addr, size, raw);
+  return ctx.port.store(ctx.hart, addr, size, raw);
 }
 
 template <typename Op>

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include "model/backend/mem.hpp"
+#include "model/backend/port.hpp"
 
 #include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
@@ -18,10 +18,19 @@
 
 namespace backend {
 
+HartInputs HartPort::sample_inputs() const {
+  constexpr unsigned MACHINE_CONTEXT = 0;
+  constexpr unsigned SUPERVISOR_CONTEXT = 1;
+  uint64_t device_mip = (uint64_t{clint.software_pending()} << MSI) |
+                        (uint64_t{clint.timer_pending()} << MTI) |
+                        (uint64_t{plic.irq_pending(MACHINE_CONTEXT)} << MEI) |
+                        (uint64_t{plic.irq_pending(SUPERVISOR_CONTEXT)} << SEI);
+  return {clint.time(), device_mip};
+}
+
 // Translate and check the entire access before allowing any side effects.
-ExecResult MemoryAccess::resolve(const HartState &hart, uint64_t addr,
-                                 unsigned size, bool store,
-                                 uint64_t &pa) const {
+ExecResult HartPort::resolve(const HartState &hart, uint64_t addr,
+                             unsigned size, bool store, uint64_t &pa) const {
   if (addr & (size - 1))
     return exec_fault(store ? EXC_STORE_MISALIGNED : EXC_LOAD_MISALIGNED, addr);
   auto kind = store ? AccessType::STORE : AccessType::LOAD;
@@ -46,8 +55,8 @@ ExecResult MemoryAccess::resolve(const HartState &hart, uint64_t addr,
 }
 
 // Only called for device windows accepted by PMA.
-bool MemoryAccess::access_device(uint64_t pa, unsigned size, bool store,
-                                 uint64_t &data) {
+bool HartPort::access_device(uint64_t pa, unsigned size, bool store,
+                             uint64_t &data) {
   auto access = [&](auto &device, PMAParams::Window window) {
     if (!window.contains(pa, size))
       return false;
@@ -59,20 +68,20 @@ bool MemoryAccess::access_device(uint64_t pa, unsigned size, bool store,
          access(uart, PMAParams::UART);
 }
 
-uint64_t MemoryAccess::read_ram(uint64_t pa, unsigned size) const {
+uint64_t HartPort::read_ram(uint64_t pa, unsigned size) const {
   uint64_t value = 0;
   if (!memory.read(pa - PMAParams::RAM_BASE, size, &value))
     throw std::logic_error("RAM read outside the range accepted by PMA");
   return value;
 }
 
-void MemoryAccess::write_ram(uint64_t pa, unsigned size, uint64_t value) {
+void HartPort::write_ram(uint64_t pa, unsigned size, uint64_t value) {
   if (!memory.write(pa - PMAParams::RAM_BASE, size, &value))
     throw std::logic_error("RAM write outside the range accepted by PMA");
 }
 
-ExecResult MemoryAccess::load(const HartState &hart, uint64_t addr,
-                              unsigned size, uint64_t &value) {
+ExecResult HartPort::load(const HartState &hart, uint64_t addr, unsigned size,
+                          uint64_t &value) {
   uint64_t pa;
   auto result = resolve(hart, addr, size, false, pa);
   if (result.fault)
@@ -84,8 +93,8 @@ ExecResult MemoryAccess::load(const HartState &hart, uint64_t addr,
   return result;
 }
 
-ExecResult MemoryAccess::store(HartState &hart, uint64_t addr, unsigned size,
-                               uint64_t value) {
+ExecResult HartPort::store(HartState &hart, uint64_t addr, unsigned size,
+                           uint64_t value) {
   uint64_t pa;
   auto result = resolve(hart, addr, size, true, pa);
   if (result.fault)
@@ -98,9 +107,9 @@ ExecResult MemoryAccess::store(HartState &hart, uint64_t addr, unsigned size,
   return result;
 }
 
-ExecResult MemoryAccess::atomic_address(const HartState &hart, uint64_t addr,
-                                        unsigned size, bool store,
-                                        uint64_t &pa) const {
+ExecResult HartPort::atomic_address(const HartState &hart, uint64_t addr,
+                                    unsigned size, bool store,
+                                    uint64_t &pa) const {
   auto result = resolve(hart, addr, size, store, pa);
   if (result.mmio)
     return exec_fault(store ? EXC_STORE_ACCESS : EXC_LOAD_ACCESS, addr);

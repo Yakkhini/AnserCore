@@ -11,7 +11,7 @@
 
 namespace backend {
 
-class MemoryAccess;
+class HartPort;
 
 // What one instruction did. step() applies it: a fault becomes the trap,
 // taken selects target as the next pc, and mmio means a device was touched.
@@ -46,7 +46,7 @@ inline ExecResult exec_branch(bool taken, uint64_t target) {
 // Inputs for one instruction. inst is the original encoding. len is 2 or 4.
 struct ExecContext {
   HartState &hart;
-  MemoryAccess &mem;
+  HartPort &port;
   uint32_t inst = 0;
   unsigned len = 0;
 

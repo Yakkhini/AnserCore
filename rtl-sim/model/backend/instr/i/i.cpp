@@ -7,7 +7,7 @@
 #include "model/backend/bits.hpp"
 #include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
-#include "model/backend/mem.hpp"
+#include "model/backend/port.hpp"
 
 namespace backend {
 
@@ -27,7 +27,7 @@ ExecResult load_ext(ExecContext &ctx, const IOperands &op, unsigned size,
                     bool sign) {
   uint64_t raw = 0;
   uint64_t addr = ctx.read(op.rs1) + op.imm;
-  ExecResult result = ctx.mem.load(ctx.hart, addr, size, raw);
+  ExecResult result = ctx.port.load(ctx.hart, addr, size, raw);
   if (result.fault)
     return result;
   if (sign)
@@ -38,7 +38,7 @@ ExecResult load_ext(ExecContext &ctx, const IOperands &op, unsigned size,
 
 ExecResult store_len(ExecContext &ctx, const SOperands &op, unsigned size) {
   uint64_t addr = ctx.read(op.rs1) + op.imm;
-  return ctx.mem.store(ctx.hart, addr, size, ctx.read(op.rs2));
+  return ctx.port.store(ctx.hart, addr, size, ctx.read(op.rs2));
 }
 
 ExecResult branch(ExecContext &ctx, const BOperands &op, bool taken) {

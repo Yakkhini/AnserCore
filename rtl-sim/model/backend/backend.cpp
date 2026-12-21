@@ -10,9 +10,8 @@
 #include "model/backend/decode.hpp"
 #include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
+#include "model/backend/port.hpp"
 #include "model/backend/trap.hpp"
-#include "model/device/clint.hpp"
-#include "model/device/plic.hpp"
 
 #include <stdexcept>
 #include <string>
@@ -32,16 +31,6 @@ MMUContext make_mmu_context(PrivilegeMode privilege, uint64_t mstatus,
           pmp};
 }
 
-HartInputs sample_inputs(const SoftCLINT &clint, const SoftPLIC &plic) {
-  constexpr unsigned MACHINE_CONTEXT = 0;
-  constexpr unsigned SUPERVISOR_CONTEXT = 1;
-  uint64_t device_mip = (uint64_t{clint.software_pending()} << MSI) |
-                        (uint64_t{clint.timer_pending()} << MTI) |
-                        (uint64_t{plic.irq_pending(MACHINE_CONTEXT)} << MEI) |
-                        (uint64_t{plic.irq_pending(SUPERVISOR_CONTEXT)} << SEI);
-  return {clint.time(), device_mip};
-}
-
 ExecResult execute(ExecContext &ctx, const StepRequest &req) {
   if (req.fetch_fault == MMUFault::PAGE)
     return exec_fault(EXC_INST_PAGE, req.fault_addr);
@@ -58,10 +47,8 @@ ExecResult execute(ExecContext &ctx, const StepRequest &req) {
 
 } // namespace
 
-SoftBackend::SoftBackend(MemoryService &memory, const SoftMMU &mmu,
-                         SoftCLINT &clint, SoftPLIC &plic, SoftUART &uart)
-    : mem(memory, mmu, clint, plic, uart), clint(clint), plic(plic) {
-  reset(PMAParams::RAM_BASE);
+SoftBackend::SoftBackend(HartPort &port, uint64_t reset_pc) : port(port) {
+  reset(reset_pc);
 }
 
 void SoftBackend::reset(uint64_t reset_pc) {
@@ -76,9 +63,9 @@ StepResult SoftBackend::step(const StepRequest &req) {
                                 std::to_string(hart.pc) + ", got " +
                                 std::to_string(req.pc));
 
-  hart.inputs = sample_inputs(clint, plic);
+  hart.inputs = port.sample_inputs();
   uint64_t inhibit = hart.csr.mcountinhibit;
-  ExecContext ctx{hart, mem};
+  ExecContext ctx{hart, port};
   auto result = execute(ctx, req);
   update_counters(hart, inhibit, result);
 
