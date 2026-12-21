@@ -33,13 +33,11 @@ struct StepResult {
   bool mmio;
 };
 
-// Packed CSR snapshot for the frontend. context() decodes a saved snapshot.
+// Packed CSR snapshot for the frontend.
 struct MMUControl {
   PrivilegeMode privilege;
   uint64_t mstatus;
   uint64_t satp;
   std::array<uint64_t, MMUParams::PMP_ENTRIES / 8> pmpcfg;
   std::array<uint64_t, MMUParams::PMP_ENTRIES> pmpaddr;
-
-  MMUContext context() const;
 };

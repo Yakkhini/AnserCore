@@ -19,17 +19,6 @@ using namespace backend;
 
 namespace {
 
-MMUContext make_mmu_context(PrivilegeMode privilege, uint64_t mstatus,
-                            uint64_t satp, const PMP &pmp) {
-  return {privilege,
-          static_cast<PrivilegeMode>((mstatus & MSTATUS_MPP) >> 11),
-          bool(mstatus & MSTATUS_MPRV),
-          bool(mstatus & MSTATUS_SUM),
-          bool(mstatus & MSTATUS_MXR),
-          SATP(satp),
-          pmp};
-}
-
 ExecResult execute(ExecContext &ctx, const StepRequest &req) {
   if (req.fetch_fault == MMUFault::PAGE)
     return exec_fault(EXC_INST_PAGE, req.fault_addr.value_or(req.pc));
@@ -100,13 +89,13 @@ MMUControl HartState::mmu_control() const {
 }
 
 MMUContext HartState::mmu_context() const {
-  return make_mmu_context(static_cast<PrivilegeMode>(priv), csr.mstatus,
-                          csr.satp, csr.pmp);
-}
-
-MMUContext MMUControl::context() const {
-  return make_mmu_context(privilege, mstatus, satp,
-                          PMP(pmpcfg.data(), pmpaddr.data()));
+  return {static_cast<PrivilegeMode>(priv),
+          static_cast<PrivilegeMode>((csr.mstatus & MSTATUS_MPP) >> 11),
+          bool(csr.mstatus & MSTATUS_MPRV),
+          bool(csr.mstatus & MSTATUS_SUM),
+          bool(csr.mstatus & MSTATUS_MXR),
+          SATP(csr.satp),
+          csr.pmp};
 }
 
 IsaState SoftBackend::isa_state() const {
