@@ -33,9 +33,9 @@ MMUContext make_mmu_context(PrivilegeMode privilege, uint64_t mstatus,
 
 ExecResult execute(ExecContext &ctx, const StepRequest &req) {
   if (req.fetch_fault == MMUFault::PAGE)
-    return exec_fault(EXC_INST_PAGE, req.fault_addr);
+    return exec_fault(EXC_INST_PAGE, req.fault_addr.value_or(req.pc));
   if (req.fetch_fault == MMUFault::ACCESS)
-    return exec_fault(EXC_INST_ACCESS, req.fault_addr);
+    return exec_fault(EXC_INST_ACCESS, req.fault_addr.value_or(req.pc));
   if (req.pc & 1)
     return exec_fault(EXC_INST_MISALIGNED, req.pc);
 

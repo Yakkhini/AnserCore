@@ -11,12 +11,14 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 struct StepRequest {
   uint64_t pc = 0;
   uint32_t inst = 0; // Raw encoding; only the low half is valid for RVC.
   MMUFault fetch_fault = MMUFault::NONE;
-  uint64_t fault_addr = pc; // Override for a fault on the second halfword.
+  // Defaults to the current PC; override for a fault on the second halfword.
+  std::optional<uint64_t> fault_addr{};
 };
 
 struct StepResult {

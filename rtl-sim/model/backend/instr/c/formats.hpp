@@ -53,6 +53,7 @@ constexpr bool decode_cs_d(uint32_t inst, SOperands &op) {
   return true;
 }
 
+// HINTs use the normal executors: writes to x0 and zero shifts preserve GPRs.
 constexpr bool decode_ci(uint32_t inst, IOperands &op) {
   op = {rd(inst), rd(inst), sext(ci_imm(inst), 6)};
   return true;
@@ -74,12 +75,12 @@ constexpr bool decode_ci_addi16sp(uint32_t inst, IOperands &op) {
 }
 constexpr bool decode_ci_lui(uint32_t inst, UOperands &op) {
   op = {rd(inst), sext(ci_imm(inst), 6) << 12};
-  return op.rd != 0 && op.imm != 0;
+  return op.imm != 0;
 }
 
 constexpr bool decode_cb_shift(uint32_t inst, ShiftOperands &op) {
   op = {crs1(inst), crs1(inst), ci_imm(inst)};
-  return op.shamt != 0;
+  return true;
 }
 constexpr bool decode_cb_andi(uint32_t inst, IOperands &op) {
   op = {crs1(inst), crs1(inst), sext(ci_imm(inst), 6)};
@@ -108,7 +109,7 @@ constexpr bool decode_cb(uint32_t inst, BOperands &op) {
 
 constexpr bool decode_ci_shift(uint32_t inst, ShiftOperands &op) {
   op = {rd(inst), rd(inst), ci_imm(inst)};
-  return op.shamt != 0;
+  return true;
 }
 constexpr bool decode_ci_lwsp(uint32_t inst, IOperands &op) {
   uint32_t imm =
@@ -133,11 +134,11 @@ constexpr bool decode_cr_jump(uint32_t inst, IOperands &op) {
 }
 constexpr bool decode_cr_mv(uint32_t inst, ROperands &op) {
   op = {rd(inst), 0, cr_rs2(inst)};
-  return op.rd != 0 && op.rs2 != 0;
+  return op.rs2 != 0;
 }
 constexpr bool decode_cr_add(uint32_t inst, ROperands &op) {
   op = {rd(inst), rd(inst), cr_rs2(inst)};
-  return op.rd != 0 && op.rs2 != 0;
+  return op.rs2 != 0;
 }
 
 constexpr bool decode_css_w(uint32_t inst, SOperands &op) {

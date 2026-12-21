@@ -182,12 +182,8 @@ inline bool f64_less(uint64_t lhs, uint64_t rhs) {
 inline ExecResult load_fp(ExecContext &ctx, const IOperands &op, unsigned size,
                           bool single) {
   ExecResult fault = fp_require(ctx);
-  if (fault.fault) {
-    // Preserve the expanded FLD in tval for C.FLD and C.FLDSP.
-    if (ctx.len == 2)
-      fault.tval = (op.imm << 20) | (op.rs1 << 15) | (op.rd << 7) | 0x3007;
+  if (fault.fault)
     return fault;
-  }
   uint64_t addr = ctx.read(op.rs1) + op.imm;
   uint64_t raw = 0;
   fault = ctx.port.load(ctx.hart, addr, size, raw);
@@ -205,13 +201,8 @@ inline ExecResult load_fp(ExecContext &ctx, const IOperands &op, unsigned size,
 inline ExecResult store_fp(ExecContext &ctx, const SOperands &op, unsigned size,
                            bool single) {
   ExecResult fault = fp_require(ctx);
-  if (fault.fault) {
-    // Preserve the expanded FSD in tval for C.FSD and C.FSDSP.
-    if (ctx.len == 2)
-      fault.tval = ((op.imm >> 5) << 25) | (op.rs2 << 20) | (op.rs1 << 15) |
-                   ((op.imm & 31) << 7) | 0x3027;
+  if (fault.fault)
     return fault;
-  }
   uint64_t addr = ctx.read(op.rs1) + op.imm;
   uint64_t raw = ctx.hart.fpr[op.rs2];
   if (single) {
