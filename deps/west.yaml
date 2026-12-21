@@ -4,3 +4,7 @@ manifest:
       url: https://github.com/OpenXiangShan/DRAMsim3
       revision: 1d2a9bf6da8e050d975ef2669c42faa93943f489
       path: install/repo/DRAMsim3
+    - name: softfloat
+      url: https://github.com/ucb-bar/berkeley-softfloat-3
+      revision: a0c6494cdc11865811dec815d5c0049fba9d82a8
+      path: install/repo/berkeley-softfloat-3

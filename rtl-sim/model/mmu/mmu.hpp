@@ -23,7 +23,7 @@ public:
   PMAResponse check_pma(PhysicalRequest req) const;
 
 private:
-  static constexpr uint64_t RAM_BASE = 0x80000000;
+  static constexpr uint64_t RAM_BASE = PMAParams::RAM_BASE;
   static bool valid_pa(uint64_t addr) {
     return (addr >> MMUParams::PA_BITS) == 0;
   }

@@ -41,6 +41,24 @@ config SIM_CXX
     default "clang++" if SIM_TOOLCHAIN_CLANG
     default "g++"
 
+menuconfig SOFT_BACKEND
+    bool "Build the RISC-V software backend model"
+    help
+      Build the RV64GC software execution model with M/S/U, Bare and Sv39.
+      Run `just deps build` to install SoftFloat when first enabling it.
+      These options do not change the generated RTL.
+
+if SOFT_BACKEND
+
+config SOFT_BACKEND_SV48
+    bool "Sv48: four-level paging"
+
+config SOFT_BACKEND_SV57
+    bool "Sv57: five-level paging"
+    depends on SOFT_BACKEND_SV48
+
+endif
+
 config SIM_ARGS
     string "Default simulator runtime arguments"
     default ""

@@ -32,23 +32,16 @@ bool is_canonical(uint64_t virtual_address, int address_bits) {
 
 SATP::SATP() : mode(SATPMode::BARE), ppn(0), asid(0) {}
 
-SATP::SATP(uint64_t raw) {
-  switch (extract_bits<60, 63>(raw)) {
-  case static_cast<unsigned>(SATPMode::BARE):
-    mode = SATPMode::BARE;
-    break;
-  case static_cast<unsigned>(SATPMode::SV39):
-    mode = SATPMode::SV39;
-    break;
-  case static_cast<unsigned>(SATPMode::SV48):
-    mode = SATPMode::SV48;
-    break;
-  case static_cast<unsigned>(SATPMode::SV57):
-    mode = SATPMode::SV57;
+SATP::SATP(uint64_t raw) : mode(decode_mode(raw)) {
+  switch (mode) {
+  case SATPMode::BARE:
+  case SATPMode::SV39:
+  case SATPMode::SV48:
+  case SATPMode::SV57:
     break;
   default:
     throw std::invalid_argument("unsupported satp.MODE: " +
-                                std::to_string(extract_bits<60, 63>(raw)));
+                                std::to_string(static_cast<unsigned>(mode)));
   }
   ppn = extract_bits<0, 43>(raw);
   asid = static_cast<uint16_t>(extract_bits<44, 59>(raw));

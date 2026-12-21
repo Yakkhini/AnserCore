@@ -11,12 +11,24 @@ find_package(Threads REQUIRED)
 
 file(GLOB_RECURSE common CONFIGURE_DEPENDS
     service/*.cpp session/*.cpp model/*.cpp)
+if(NOT CONFIG_SOFT_BACKEND)
+    list(FILTER common EXCLUDE REGEX "/model/backend/")
+endif()
 add_library(rtlsim STATIC ${common} "${kconfig_header}")
 target_include_directories(rtlsim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${kconfig_dir}")
 target_compile_features(rtlsim PUBLIC cxx_std_17)
 target_compile_options(rtlsim PRIVATE -g -O3)
 set_property(TARGET rtlsim PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 target_link_libraries(rtlsim PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+
+if(CONFIG_SOFT_BACKEND)
+    if(NOT EXISTS "${deps}/include/softfloat/softfloat.h" OR
+       NOT EXISTS "${deps}/lib/libsoftfloat.a")
+        message(FATAL_ERROR "Missing SoftFloat; run just deps build")
+    endif()
+    target_include_directories(rtlsim SYSTEM PRIVATE "${deps}/include/softfloat")
+    target_link_libraries(rtlsim PRIVATE "${deps}/lib/libsoftfloat.a")
+endif()
 
 if(CONFIG_DRAM_BACKEND_DRAMSIM3)
     target_include_directories(rtlsim PRIVATE "${deps}/include")

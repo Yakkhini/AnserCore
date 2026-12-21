@@ -1,0 +1,10 @@
+// SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+//
+// SPDX-License-Identifier: MulanPSL-2.0
+
+CSR(MCYCLE, 0xb00, &Csr::mcycle)
+CSR(MINSTRET, 0xb02, &Csr::minstret)
+CSR(CYCLE, 0xc00, &Csr::mcycle, ALL, 0, nullptr, nullptr, counter_accessible)
+CSR(TIME, 0xc01, nullptr, ALL, 0, read_time, nullptr, counter_accessible)
+CSR(INSTRET, 0xc02, &Csr::minstret, ALL, 0, nullptr, nullptr,
+    counter_accessible)

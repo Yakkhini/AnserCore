@@ -1,0 +1,12 @@
+// SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+//
+// SPDX-License-Identifier: MulanPSL-2.0
+
+INSTR(wfi,        "0001000 00101 00000 000 00000 1110011", none,      wfi)
+INSTR(sret,       "0001000 00010 00000 000 00000 1110011", none,      sret)
+INSTR(sfence_vma, "0001001 ????? ????? 000 00000 1110011", none,      sfence_vma)
+INSTR(fence_i,    "??????? ????? ????? 001 ????? 0001111", none,      fence_i)
+
+INSTR(ecall,      "0000000 00000 00000 000 00000 1110011", none,      ecall)
+INSTR(ebreak,     "0000000 00001 00000 000 00000 1110011", none,      ebreak)
+INSTR(mret,       "0011000 00010 00000 000 00000 1110011", none,      mret)
