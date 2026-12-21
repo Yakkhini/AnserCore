@@ -18,9 +18,17 @@
 
 namespace backend {
 
-HartInputs HartPort::sample_inputs() const {
+HartInputs HartPort::tick() {
+  constexpr unsigned UART_SOURCE = 10;
   constexpr unsigned MACHINE_CONTEXT = 0;
   constexpr unsigned SUPERVISOR_CONTEXT = 1;
+
+  clint.tick();
+  uart.tick();
+  if (uart.irq_pending())
+    plic.set_source(UART_SOURCE);
+  plic.tick();
+
   uint64_t device_mip = (uint64_t{clint.software_pending()} << MSI) |
                         (uint64_t{clint.timer_pending()} << MTI) |
                         (uint64_t{plic.irq_pending(MACHINE_CONTEXT)} << MEI) |

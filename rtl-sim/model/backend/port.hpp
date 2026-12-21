@@ -21,14 +21,15 @@ struct HartState;
 struct ExecResult;
 
 // Connect one hart to the same RAM and devices for data and interrupt inputs.
-// The caller owns the models and advances their clocks independently.
+// The caller owns the models.
 class HartPort {
 public:
   HartPort(MemoryService &memory, const SoftMMU &mmu, SoftCLINT &clint,
            SoftPLIC &plic, SoftUART &uart)
       : memory(memory), mmu(mmu), clint(clint), plic(plic), uart(uart) {}
 
-  HartInputs sample_inputs() const;
+  // Advance the devices, then sample inputs before this step's MMIO accesses.
+  HartInputs tick();
   ExecResult load(const HartState &hart, uint64_t addr, unsigned size,
                   uint64_t &value);
   ExecResult store(HartState &hart, uint64_t addr, unsigned size,

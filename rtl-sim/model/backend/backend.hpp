@@ -13,7 +13,7 @@ namespace backend {
 class HartPort;
 }
 
-// One hart. The caller supplies instructions and clocks the devices separately.
+// One hart. Each accepted step clocks the devices once, even on a trap.
 class SoftBackend {
 public:
   SoftBackend(backend::HartPort &port, uint64_t reset_pc);

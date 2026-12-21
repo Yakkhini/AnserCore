@@ -63,7 +63,7 @@ StepResult SoftBackend::step(const StepRequest &req) {
                                 std::to_string(hart.pc) + ", got " +
                                 std::to_string(req.pc));
 
-  hart.inputs = port.sample_inputs();
+  hart.inputs = port.tick();
   uint64_t inhibit = hart.csr.mcountinhibit;
   ExecContext ctx{hart, port};
   auto result = execute(ctx, req);
