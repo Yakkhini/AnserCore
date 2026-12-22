@@ -26,12 +26,10 @@ setup: menuconfig
     mkdir -p "{{ INSTALL_DIR }}/bin" "{{ INSTALL_DIR }}/repo" "{{ INSTALL_DIR }}/include" "{{ INSTALL_DIR }}/lib"
     just deps build
 
-# Configure build and simulator options, then generate the C++ config header
+# Configure build and simulator options interactively (saved to .config)
 menuconfig:
     menuconfig Kconfig
     test -f .config
-    mkdir -p "{{ INSTALL_DIR }}/include"
-    genconfig --header-path "{{ INSTALL_DIR }}/include/autoconf.h"
 
 # Generate SystemVerilog files under out/verilog
 sv:
@@ -44,6 +42,10 @@ sv:
 sim-build:
     #!/usr/bin/env zsh
     set -euo pipefail
+    cd "{{ PRJ_ROOT }}"
+    test -f .config
+    mkdir -p "{{ BUILD_DIR }}/include"
+    genconfig --header-path "{{ BUILD_DIR }}/include/autoconf.h"
     build="{{ BUILD_DIR }}/sim/$CONFIG_SIM_COMPILER"
     cmake -S "{{ PRJ_ROOT }}/rtl-sim" -B "$build" -G Ninja -DCMAKE_CXX_COMPILER="$CONFIG_SIM_CXX"
     cmake --build "$build" --parallel "{{ BUILD_JOBS }}"
