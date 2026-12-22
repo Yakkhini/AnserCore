@@ -1,0 +1,10 @@
+// SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+//
+// SPDX-License-Identifier: MulanPSL-2.0
+
+CSR(FFLAGS, 0x001, &Csr::fflags, FLAGS_MASK, FLAGS_MASK, nullptr,
+    write_fp_field, fp_enabled)
+CSR(FRM, 0x002, &Csr::frm, ROUNDING_MASK, ROUNDING_MASK, nullptr,
+    write_fp_field, fp_enabled)
+STATE_CSR(FCSR, 0x003, fcsr, nullptr, 0xff, 0xff, read_fcsr, write_fcsr,
+          fp_enabled)

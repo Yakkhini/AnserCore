@@ -1,0 +1,11 @@
+// SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+//
+// SPDX-License-Identifier: MulanPSL-2.0
+
+// CSR(id, address, field, read mask, write mask, read, write, check, reset)
+// STATE_CSR also names the IsaState member that observes the same read value.
+
+#include "f/f.def"
+#include "priv-s/priv-s.def"
+#include "priv-m/priv-m.def"
+#include "counters/counters.def"

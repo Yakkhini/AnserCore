@@ -6,8 +6,13 @@
 
 #pragma once
 
+#include <autoconf.h>
+
 #include <memory>
 
+#ifdef CONFIG_SOFT_BACKEND
+#include "model/backend/backend.hpp"
+#endif
 #include "model/device/clint.hpp"
 #include "model/device/plic.hpp"
 #include "model/device/uart.hpp"
@@ -19,11 +24,24 @@ inline void register_model_options(OptionSet &options) {
 }
 
 struct Models {
-  explicit Models(MemoryService &memory) : mmu(memory), dram(create_dram()) {}
+  explicit Models(MemoryService &memory)
+      : mmu(memory),
+#ifdef CONFIG_SOFT_BACKEND
+        backend({memory, mmu, clint, plic, uart}, PMAParams::RAM_BASE),
+#endif
+        dram(create_dram()) {
+  }
+
+  // The backend's port refers to this instance's MMU and devices.
+  Models(const Models &) = delete;
+  Models &operator=(const Models &) = delete;
 
   SoftMMU mmu;
-  std::unique_ptr<DRAMModel> dram;
   SoftCLINT clint;
   SoftPLIC plic;
   SoftUART uart;
+#ifdef CONFIG_SOFT_BACKEND
+  SoftBackend backend;
+#endif
+  std::unique_ptr<DRAMModel> dram;
 };

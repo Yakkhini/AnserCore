@@ -41,6 +41,23 @@ config SIM_CXX
     default "clang++" if SIM_TOOLCHAIN_CLANG
     default "g++"
 
+menuconfig SOFT_BACKEND
+    bool "Build the RISC-V software backend model"
+    help
+      Build the RV64GC software execution model with M/S/U, Bare and Sv39.
+      Run `just deps build` to refresh the pinned sources and build the library.
+
+if SOFT_BACKEND
+
+config SOFT_BACKEND_SV48
+    bool "Sv48: four-level paging"
+
+config SOFT_BACKEND_SV57
+    bool "Sv57: five-level paging"
+    depends on SOFT_BACKEND_SV48
+
+endif
+
 config SIM_ARGS
     string "Default simulator runtime arguments"
     default ""
@@ -62,14 +79,9 @@ config DRAM_BACKEND_SIMPLE
 config DRAM_BACKEND_DRAMSIM3
     bool "DRAMsim3 timing model"
     help
-      Build with DRAMsim3 timing simulation (defines EMU_DRAMSIM3).
-      Run `just deps` to refresh the pinned sources and build the library.
+      Build with DRAMsim3 timing simulation.
+      Run `just deps build` to refresh the pinned sources and build the library.
 
 endchoice
-
-config DRAM_BACKEND
-    string
-    default "dramsim3" if DRAM_BACKEND_DRAMSIM3
-    default "simple"
 
 endmenu

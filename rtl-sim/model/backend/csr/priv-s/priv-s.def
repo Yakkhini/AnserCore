@@ -1,0 +1,17 @@
+// SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+//
+// SPDX-License-Identifier: MulanPSL-2.0
+
+STATE_CSR(SSTATUS, 0x100, sstatus, &Csr::mstatus,
+          SSTATUS_WRITE | MSTATUS_UXL | MSTATUS_SD, SSTATUS_WRITE,
+          read_status)
+CSR(SIE, 0x104, &Csr::mie, SIE_MASK, SIE_MASK, read_sie, write_delegated)
+STATE_CSR(STVEC, 0x105, stvec, &Csr::stvec, ALL, ALL, nullptr, write_tvec)
+CSR(SCOUNTEREN, 0x106, &Csr::scounteren, COUNTER_MASK, COUNTER_MASK)
+STATE_CSR(SSCRATCH, 0x140, sscratch, &Csr::sscratch)
+STATE_CSR(SEPC, 0x141, sepc, &Csr::sepc, EPC_MASK, EPC_MASK)
+STATE_CSR(SCAUSE, 0x142, scause, &Csr::scause)
+STATE_CSR(STVAL, 0x143, stval, &Csr::stval)
+CSR(SIP, 0x144, &Csr::mip, SIE_MASK, 1ull << SSI, read_sip, write_delegated)
+STATE_CSR(SATP, 0x180, satp, &Csr::satp, ALL, ALL, nullptr, write_satp,
+          satp_accessible)

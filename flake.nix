@@ -182,13 +182,19 @@
                 entry = "Use .hpp for C++ header files under rtl-sim.";
               };
 
-              clang-tidy-check = {
+              clang-tidy-check = let
+                # Generate a independent config only used for clang-tidy to add autoconf.h into include path.
+                defaults = pkgs.runCommand "rtlsim-default-config" {} ''
+                  mkdir -p "$out"
+                  ${pkgs.python3Packages.kconfiglib}/bin/genconfig --header-path "$out/autoconf.h" ${./Kconfig}
+                '';
+              in {
                 enable = true;
                 name = "clang-tidy-check";
                 language = "system";
                 files = "^rtl-sim/.*[.](cpp|hpp)$";
                 excludes = ["^rtl-sim/platform/verilator/verilator[.]cpp$"]; # Needs generated VTop.h.
-                entry = ''sh -c 'exec ${pkgs.clang-tools}/bin/clang-tidy --quiet "$@" -- -Irtl-sim' --'';
+                entry = ''sh -c 'exec ${pkgs.clang-tools}/bin/clang-tidy --quiet "$@" -- -Irtl-sim -I${defaults}' --'';
               };
 
               # prek runs `uv python find --python-preference managed` for pygrep hooks; provide uv, python3, and UV_LIBC=gnu

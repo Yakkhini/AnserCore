@@ -1,0 +1,13 @@
+// SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+//
+// SPDX-License-Identifier: MulanPSL-2.0
+
+// INSTR(name, pattern, operand decoder, executor). First match wins.
+#include "a/a.def"
+#include "c/c.def"
+#include "d/d.def"
+#include "f/f.def"
+#include "i/i.def"
+#include "m/m.def"
+#include "priv/priv.def"
+#include "zicsr/zicsr.def"
