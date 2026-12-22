@@ -21,7 +21,6 @@ mod deps 'deps/deps-build.just'
 # Configure first, then reload .config for the dependency build
 setup: menuconfig
     #!/usr/bin/env zsh
-
     set -euo pipefail
     cd "{{ PRJ_ROOT }}"
     mkdir -p "{{ INSTALL_DIR }}/bin" "{{ INSTALL_DIR }}/repo" "{{ INSTALL_DIR }}/include" "{{ INSTALL_DIR }}/lib"

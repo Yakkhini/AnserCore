@@ -45,8 +45,7 @@ menuconfig SOFT_BACKEND
     bool "Build the RISC-V software backend model"
     help
       Build the RV64GC software execution model with M/S/U, Bare and Sv39.
-      Run `just deps build` to install SoftFloat when first enabling it.
-      These options do not change the generated RTL.
+      Run `just deps build` to refresh the pinned sources and build the library.
 
 if SOFT_BACKEND
 

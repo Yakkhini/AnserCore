@@ -11,7 +11,7 @@ build:
 
     rm -rf .west
     west init --local --manifest-file west.yaml deps
-    west update dramsim3
+    west update
 
     # DRAMsim3 is a C++ library for simulating DRAM memory systems.
     cd "$INSTALL_DIR/repo/DRAMsim3"
@@ -22,12 +22,11 @@ build:
     cp -f libdramsim3.a "$INSTALL_DIR/lib/libdramsim3.a"
     cd "$PRJ_ROOT"
 
-    if [[ "${CONFIG_SOFT_BACKEND:-n}" == y ]]; then
-        west update softfloat
-        softfloat="$INSTALL_DIR/repo/berkeley-softfloat-3"
-        build="$softfloat/build/Linux-x86_64-GCC"
-        make -C "$build" -j "$BUILD_JOBS" SPECIALIZE_TYPE=RISCV
-        mkdir -p "$INSTALL_DIR/include/softfloat"
-        cp -f "$softfloat"/source/include/{softfloat,softfloat_types}.h "$INSTALL_DIR/include/softfloat/"
-        cp -f "$build/softfloat.a" "$INSTALL_DIR/lib/libsoftfloat.a"
-    fi
+    # Berkeley SoftFloat is a software implementation of binary floating-point that conforms to the
+    # IEEE Standard for Floating-Point Arithmetic. It is used in our functional model.
+    softfloat="$INSTALL_DIR/repo/berkeley-softfloat-3"
+    build="$softfloat/build/Linux-x86_64-GCC"
+    make -C "$build" -j "$BUILD_JOBS" SPECIALIZE_TYPE=RISCV
+    mkdir -p "$INSTALL_DIR/include/softfloat"
+    cp -f "$softfloat"/source/include/{softfloat,softfloat_types}.h "$INSTALL_DIR/include/softfloat/"
+    cp -f "$build/softfloat.a" "$INSTALL_DIR/lib/libsoftfloat.a"
