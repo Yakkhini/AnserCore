@@ -7,6 +7,7 @@ package ansercore
 import chisel3.util.log2Ceil
 import ansercore.frontend.FrontendParameters
 import ansercore.mmu.{MMUConstant, MMUParameters}
+import ansercore.cache.dcache.DCacheParameters
 
 case class Parameters(
   paddrBits:          Int                = 56,
@@ -14,6 +15,8 @@ case class Parameters(
   numPredQueryPorts:  Int                = 1,
   frontendParameters: FrontendParameters = FrontendParameters(),
   mmuParameters:      MMUParameters      = MMUParameters(),
+  dcacheParameters:   DCacheParameters   = DCacheParameters(),
+  enWPU:              Boolean            = false, // wpu not implemented yet.
 )
 
 trait HasAnserParameters {
@@ -42,4 +45,11 @@ trait HasAnserParameters {
   def ICacheToL2BeatAddrWidth   = paddrWidth - ICacheToL2AddrOffsetWidth
   def ICacheToL2BeatsPerLine    = CachelineBits / ICacheToL2DataWidth
   def ICacheToL2BeatWidth       = log2Ceil(ICacheToL2BeatsPerLine)
+
+  def DCacheToL2DataWidth       = 256
+  def DCacheToL2DataBytes       = DCacheToL2DataWidth / 8
+  def DCacheToL2AddrOffsetWidth = log2Ceil(DCacheToL2DataBytes)
+  def DCacheToL2BeatAddrWidth   = paddrWidth - DCacheToL2AddrOffsetWidth
+  def DCacheToL2BeatsPerLine    = CachelineBits / DCacheToL2DataWidth
+  def DCacheToL2BeatWidth       = log2Ceil(DCacheToL2BeatsPerLine)
 }
