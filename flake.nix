@@ -182,8 +182,8 @@
                 entry = "Use .hpp for C++ header files under rtl-sim.";
               };
 
-              # The standalone lint hook runs before menuconfig or CMake.
               clang-tidy-check = let
+                # Generate a independent config only used for clang-tidy to add autoconf.h into include path.
                 defaults = pkgs.runCommand "rtlsim-default-config" {} ''
                   mkdir -p "$out"
                   ${pkgs.python3Packages.kconfiglib}/bin/genconfig --header-path "$out/autoconf.h" ${./Kconfig}
