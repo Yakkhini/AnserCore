@@ -8,6 +8,7 @@
 
 #include "service/lightsss/lightsss.hpp"
 #include "service/memory/memory.hpp"
+#include "service/watchdog/watchdog.hpp"
 
 #include <memory>
 
@@ -22,6 +23,7 @@ struct Services {
   Services(Services &&) = delete;
   Services &operator=(Services &&) = delete;
 
-  MemoryService memory;
-  std::unique_ptr<LightSSSService> lightsss;
+  Memory memory;
+  std::unique_ptr<LightSSS> lightsss;
+  Watchdog watchdog;
 };

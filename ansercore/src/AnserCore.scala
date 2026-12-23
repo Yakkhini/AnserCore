@@ -10,6 +10,7 @@ import chisel3._
 import chisel3.experimental.dataview._
 
 import circt.stage.ChiselStage
+import ansercore.sim.probe.Probe
 
 class AnserCore extends Module {
   val io = IO(new Bundle {
@@ -23,15 +24,18 @@ class AnserCore extends Module {
 object Main extends App {
   println("Generating the AnserCore hardware design...")
 
-  val hybrid         = args.contains("--soft-backend")
-  ChiselStage.emitSystemVerilogFile(
-    gen         = if (hybrid) new soc.SoC else new AnserCore(),
-    args        = Array("--target-dir", if (hybrid) "out/soc" else "out/verilog"),
-    firtoolOpts = Array(
-      "-preserve-aggregate=1d-vec",
-      "-disable-layers=Verification",
-    ),
-  )
+  val hybrid = args.contains("--soft-backend")
+  val rtl    = if (hybrid) "out/soc" else "out/verilog"
+  Probe.emit(rtl) {
+    ChiselStage.emitSystemVerilogFile(
+      gen         = if (hybrid) new soc.SoC else new AnserCore(),
+      args        = Array("--target-dir", rtl),
+      firtoolOpts = Array(
+        "-preserve-aggregate=1d-vec",
+        "-disable-layers=Verification",
+      ),
+    )
+  }
 
   ChiselStage.emitSystemVerilogFile(
     gen         = new AnserCore(),

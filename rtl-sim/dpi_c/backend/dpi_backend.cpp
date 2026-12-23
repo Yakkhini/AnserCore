@@ -10,6 +10,7 @@
 
 #include "dpi_c/context.hpp"
 #include "model/models.hpp"
+#include "service/services.hpp"
 
 #include <stdexcept>
 #include <string>
@@ -39,21 +40,19 @@ extern "C" void backend_reset(DpiLong reset_pc) {
 // on a fetch fault, fault_addr identifies the faulting halfword.
 extern "C" void backend_step(DpiLong pc, unsigned int inst,
                              unsigned char fetch_fault, DpiLong fault_addr,
-                             DpiLong *next_pc, DpiLong *branch_target,
-                             unsigned char *taken, unsigned char *retired,
-                             unsigned char *flush, unsigned char *fencei,
-                             unsigned char *mmio) {
+                             DpiLong *next_pc, unsigned char *taken,
+                             unsigned char *flush, unsigned char *fencei) {
   auto result = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    return dpi.models.backend.step(
+    auto step = dpi.models.backend.step(
         {pc, inst, decode_fault(fetch_fault), fault_addr});
+    if (step.retired)
+      dpi.services.watchdog.on_retire(pc);
+    return step;
   });
   *next_pc = result.next_pc;
-  *branch_target = result.branch_target;
   *taken = result.taken;
-  *retired = result.retired;
   *flush = result.flush;
   *fencei = result.fencei;
-  *mmio = result.mmio;
 }
 
 // Fixed-size unpacked arrays in mmu_req order: pmpcfg0, pmpcfg2 and

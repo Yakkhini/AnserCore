@@ -10,7 +10,7 @@
 
 Session::Session(int argc, char **argv)
     : current_state(SessionState::NORMAL), services(), models(services.memory),
-      dpi(services.memory, models), sim_platform(create_platform(argc, argv)) {
+      dpi(services, models), sim_platform(create_platform(argc, argv)) {
   models.uart.set_output([](uint8_t byte) {
     std::putchar(byte);
     std::fflush(stdout);
@@ -30,11 +30,11 @@ bool Session::checkpoint() {
 }
 
 void Session::run() {
-  current_state = SessionState::RUNNING;
   auto *lightsss = services.lightsss.get();
   for (;;) {
     // A failing tick can also signal finish or reach the replay limit.
-    if (dpi.failed() || sim_platform->has_error()) {
+    if (dpi.failed() || sim_platform->has_error() ||
+        services.watchdog.check_timeout(cycle)) {
       current_state = SessionState::ERROR;
       return;
     }

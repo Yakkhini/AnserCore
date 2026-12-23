@@ -37,7 +37,7 @@ void flush_stdio() {
 
 } // namespace
 
-LightSSSService::LightSSSService(const LightSSSConfig &config)
+LightSSS::LightSSS(const LightSSSConfig &config)
     : slots(config.slots), interval_milliseconds(config.interval * 1000ull) {
   if (slots == 0)
     throw std::invalid_argument("--lightsss-slots must be positive");
@@ -45,16 +45,16 @@ LightSSSService::LightSSSService(const LightSSSConfig &config)
     throw std::invalid_argument("--lightsss-interval must be 1..86400 seconds");
 }
 
-LightSSSService::~LightSSSService() {
+LightSSS::~LightSSS() {
   // Also reap waiting children if the session exits via an exception.
   clear_children();
 }
 
-bool LightSSSService::checkpoint_due() const {
+bool LightSSS::checkpoint_due() const {
   return !failure_cycle && now_milliseconds() >= next_checkpoint;
 }
 
-CheckpointRole LightSSSService::checkpoint() {
+CheckpointRole LightSSS::checkpoint() {
   // A cycle number starts replay; EOF discards the checkpoint.
   int channel[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, channel) < 0) {
@@ -97,13 +97,13 @@ CheckpointRole LightSSSService::checkpoint() {
   return CheckpointRole::REPLAY;
 }
 
-void LightSSSService::retire(Checkpoint child) {
+void LightSSS::retire(Checkpoint child) {
   close(child.fd);
   while (waitpid(child.pid, nullptr, 0) < 0 && errno == EINTR) {
   }
 }
 
-void LightSSSService::clear_children() {
+void LightSSS::clear_children() {
   // Release the other snapshots before waiting for the oldest to replay.
   while (!children.empty()) {
     retire(children.back());
@@ -111,7 +111,7 @@ void LightSSSService::clear_children() {
   }
 }
 
-void LightSSSService::finish(bool error, uint64_t cycle) {
+void LightSSS::finish(bool error, uint64_t cycle) {
   if (failure_cycle) {
     if (!error)
       std::fprintf(stderr,
@@ -144,9 +144,9 @@ void register_lightsss_options(OptionSet &options) {
               "wall-clock seconds between checkpoints (default 10)");
 }
 
-std::unique_ptr<LightSSSService> create_lightsss() {
+std::unique_ptr<LightSSS> create_lightsss() {
   if (!settings.enabled) {
     return nullptr;
   }
-  return std::make_unique<LightSSSService>(settings);
+  return std::make_unique<LightSSS>(settings);
 }

@@ -16,16 +16,16 @@ module SoftBackendDpi(
   import "DPI-C" function void backend_step(
     input longint unsigned pc, input int unsigned inst,
     input byte unsigned fault, input longint unsigned fault_addr,
-    output longint unsigned next_pc, branch_target,
-    output bit taken, retired, flush, fencei, mmio);
+    output longint unsigned next_pc,
+    output bit taken, flush, fencei);
   import "DPI-C" function void backend_mmu_control(
     output byte unsigned privilege, output longint unsigned mstatus, satp,
     output longint unsigned pmpcfg[2], pmpaddr[16]);
 
   always @(posedge clock) begin
-    longint unsigned npc, target, status, translation, cfg[2], addr[16];
+    longint unsigned npc, status, translation, cfg[2], addr[16];
     byte unsigned priv;
-    bit branch, retired, refetch, invalidate, mmio;
+    bit branch, refetch, invalidate;
     if (reset) begin
       backend_reset(resetPC);
       nextPC <= resetPC;
@@ -33,7 +33,7 @@ module SoftBackendDpi(
       flush <= 0;
       fencei <= 0;
     end else if (enable) begin
-      backend_step(pc, inst, fault, faultAddr, npc, target, branch, retired, refetch, invalidate, mmio);
+      backend_step(pc, inst, fault, faultAddr, npc, branch, refetch, invalidate);
       nextPC <= npc;
       taken <= branch;
       flush <= refetch;
