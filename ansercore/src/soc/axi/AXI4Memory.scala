@@ -7,17 +7,8 @@ package ansercore.soc.axi
 import chisel3._
 import chisel3.util._
 
-// One rising edge, one timing call. memory_request and memory_response only move an id.
-// memory_read and memory_write still move 8 bytes. A wider beat calls them once per
-// 8-byte lane in that same edge. A combinational call would run again every time
-// Verilator re-evaluates the cone.
-class AXI4MemoryDpi(dataBits: Int) extends ExtModule {
+class AXI4MemoryDpi(dataBits: Int) extends ExtModule(Map("DATA_BITS" -> dataBits)) {
   require(dataBits >= 64 && dataBits % 64 == 0, "DPI beat must be a positive multiple of 8 bytes")
-
-  val words    = dataBits / 64
-  val strbBits = dataBits / 8
-
-  override def desiredName = s"AXI4MemoryDpi_$dataBits"
 
   val clock = IO(Input(Clock()))
   val reset = IO(Input(Bool()))
@@ -44,103 +35,9 @@ class AXI4MemoryDpi(dataBits: Int) extends ExtModule {
   val writeEn     = IO(Input(Bool()))
   val writeOffset = IO(Input(UInt(64.W)))
   val writeData   = IO(Input(UInt(dataBits.W)))
-  val writeStrb   = IO(Input(UInt(strbBits.W)))
+  val writeStrb   = IO(Input(UInt((dataBits / 8).W)))
 
-  setInline(
-    s"$desiredName.sv",
-    s"""import "DPI-C" function void dram_tick();
-       |import "DPI-C" function byte unsigned memory_request(
-       |  input longint unsigned offset,
-       |  input int unsigned id,
-       |  input byte unsigned is_write
-       |);
-       |import "DPI-C" function void memory_write(
-       |  input longint unsigned offset,
-       |  input longint unsigned data,
-       |  input byte unsigned strobe
-       |);
-       |import "DPI-C" function longint unsigned memory_read(
-       |  input longint unsigned offset
-       |);
-       |import "DPI-C" function longint unsigned memory_response(
-       |  input byte unsigned is_write
-       |);
-       |
-       |module $desiredName(
-       |  input         clock,
-       |  input         reset,
-       |  input         readReqValid,
-       |  input  [63:0] readReqOffset,
-       |  input  [31:0] readReqId,
-       |  output reg    readReqAccept,
-       |  input         writeReqValid,
-       |  input  [63:0] writeReqOffset,
-       |  input  [31:0] writeReqId,
-       |  output reg    writeReqAccept,
-       |  input         readRespEnable,
-       |  input         readRespTake,
-       |  output reg    readRespValid,
-       |  output reg [31:0] readRespId,
-       |  input         readEn,
-       |  input  [63:0] readOffset,
-       |  output reg [${dataBits - 1}:0] readData,
-       |  input         writeEn,
-       |  input  [63:0] writeOffset,
-       |  input  [${dataBits - 1}:0] writeData,
-       |  input  [${strbBits - 1}:0] writeStrb
-       |);
-       |  longint unsigned read_resp;
-       |  longint unsigned write_resp;
-       |  integer word;
-       |
-       |  always @(posedge clock) begin
-       |    if (reset) begin
-       |      readReqAccept <= 1'b0;
-       |      writeReqAccept <= 1'b0;
-       |      readRespValid <= 1'b0;
-       |      readRespId <= 32'h0;
-       |      readData <= '0;
-       |    end else begin
-       |      dram_tick();
-       |      // Hold the request until the registered accept is consumed. A reject
-       |      // stays valid and is retried on the next edge.
-       |      if (readReqValid && !readReqAccept)
-       |        readReqAccept <= memory_request(readReqOffset, readReqId, 8'd0) != 8'd0;
-       |      else if (!readReqValid)
-       |        readReqAccept <= 1'b0;
-       |
-       |      if (writeReqValid && !writeReqAccept)
-       |        writeReqAccept <= memory_request(writeReqOffset, writeReqId, 8'd1) != 8'd0;
-       |      else if (!writeReqValid)
-       |        writeReqAccept <= 1'b0;
-       |
-       |      if (readRespValid) begin
-       |        if (readRespTake)
-       |          readRespValid <= 1'b0;
-       |      end else if (readRespEnable) begin
-       |        read_resp = memory_response(8'd0);
-       |        readRespValid <= read_resp[32];
-       |        readRespId <= read_resp[31:0];
-       |      end
-       |
-       |      // B is returned when the bytes are written. Pop the timing response
-       |      // so DRAMSim3 does not keep it forever.
-       |      write_resp = memory_response(8'd1);
-       |
-       |      // One timing response covers the burst. The beat itself is several 8-byte calls.
-       |      if (readEn) begin
-       |        for (word = 0; word < $words; word = word + 1)
-       |          readData[word*64 +: 64] <= memory_read(readOffset + word*8);
-       |      end
-       |      if (writeEn) begin
-       |        for (word = 0; word < $words; word = word + 1)
-       |          memory_write(writeOffset + word*8, writeData[word*64 +: 64], writeStrb[word*8 +: 8]);
-       |      end
-       |    end
-       |  end
-       |endmodule
-       |""".stripMargin,
-  )
+  addResource("/sim/AXI4MemoryDpi.sv")
 }
 
 // Simulation RAM. Bytes live in MemoryService; this slave only
