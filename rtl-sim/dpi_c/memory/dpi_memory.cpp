@@ -13,7 +13,7 @@
 
 // For both reads and writes, the RTL caller must supply an 8-byte-aligned
 // offset from the start of RAM. Write strobe bit i enables byte offset + i.
-extern "C" void memory_write(uint64_t offset, uint64_t data,
+extern "C" void memory_write(DpiLong offset, DpiLong data,
                              unsigned char strobe) {
   DPIContext::invoke(__func__, [&](DPIContext &dpi) {
     if (strobe != 0xff) {
@@ -32,7 +32,7 @@ extern "C" void memory_write(uint64_t offset, uint64_t data,
   });
 }
 
-extern "C" uint64_t memory_read(uint64_t offset) {
+extern "C" DpiLong memory_read(DpiLong offset) {
   return DPIContext::invoke(__func__, [&](DPIContext &dpi) {
     uint64_t data;
     if (!dpi.memory.read(offset, sizeof(data), &data))
