@@ -25,6 +25,10 @@ class ITLBReq extends L1TLBReq
 
 class ITLBResp extends L1TLBResp
 
+class DTLBReq extends L1TLBReq
+
+class DTLBResp extends L1TLBResp
+
 // A valid request updates the response on the next cycle. Idle cycles hold the response.
 class TLBAccessIO[Req <: L1TLBReq, Resp <: L1TLBResp](reqType: Req, respType: Resp) extends L1TLBBundle {
   val req  = Valid(reqType)
