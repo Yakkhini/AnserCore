@@ -6,6 +6,11 @@
 
 #pragma once
 
+#include <autoconf.h>
+
+#ifdef CONFIG_DIFFTEST_RVISS
+#include "service/difftest/difftest.hpp"
+#endif
 #include "service/lightsss/lightsss.hpp"
 #include "service/memory/memory.hpp"
 #include "service/watchdog/watchdog.hpp"
@@ -26,4 +31,7 @@ struct Services {
   Memory memory;
   std::unique_ptr<LightSSS> lightsss;
   Watchdog watchdog;
+#ifdef CONFIG_DIFFTEST_RVISS
+  std::unique_ptr<DiffTest> difftest;
+#endif
 };

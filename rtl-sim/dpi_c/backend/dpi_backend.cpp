@@ -35,13 +35,28 @@ extern "C" void backend_reset(DpiLong reset_pc) {
   DPIContext::invoke(__func__, [&](DPIContext &dpi) {
     auto &backend = dpi.models.backend;
     backend.reset(reset_pc);
+#ifdef CONFIG_DIFFTEST_RVISS
+    if (auto &diff = dpi.services.difftest)
+      diff->reset(reset_pc, backend.isa_state());
+#endif
   });
 }
 
 // A wakeup sample belongs to the next step: it can trap or resume execution.
 extern "C" unsigned char backend_tick_wfi() {
-  return DPIContext::invoke(
-      __func__, [](DPIContext &dpi) { return dpi.models.backend.tick_wfi(); });
+  return DPIContext::invoke(__func__, [](DPIContext &dpi) {
+    auto &backend = dpi.models.backend;
+    bool waiting = backend.tick_wfi();
+#ifdef CONFIG_DIFFTEST_RVISS
+    if (waiting && dpi.services.difftest) {
+      auto inputs = backend.last_inputs();
+      auto state = backend.isa_state();
+      dpi.services.difftest->check({inputs.time, inputs.device_mip},
+                                   {state.pc, StepEvent::WAITING, {}}, state);
+    }
+#endif
+    return waiting;
+  });
 }
 
 // Call once per accepted frontend slot. Both addresses are byte addresses;
@@ -56,6 +71,14 @@ extern "C" void backend_step(DpiLong pc, unsigned int inst,
     auto step = backend.step({pc, inst, decode_fault(fetch_fault), fault_addr});
     if (step.event == StepEvent::RETIRED)
       dpi.services.watchdog.on_retire(pc);
+#ifdef CONFIG_DIFFTEST_RVISS
+    if (auto &diff = dpi.services.difftest) {
+      auto inputs = backend.last_inputs();
+      diff->check({inputs.time, inputs.device_mip},
+                  {pc, step.event, backend.last_access(), inst},
+                  backend.isa_state());
+    }
+#endif
     return step;
   });
   *next_pc = result.next_pc;
