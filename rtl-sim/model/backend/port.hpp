@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include "model/data_access.hpp"
+
 #include <cstdint>
 
 class Memory;
@@ -30,6 +32,8 @@ public:
 
   // Advance the devices, then sample inputs before this step's MMIO accesses.
   HartInputs tick();
+  void clear_access() { access = {}; }
+  const DataAccess &last_access() const { return access; }
   ExecResult load(const HartState &hart, uint64_t addr, unsigned size,
                   uint64_t &value);
   ExecResult store(HartState &hart, uint64_t addr, unsigned size,
@@ -51,6 +55,7 @@ private:
   SoftCLINT &clint;
   SoftPLIC &plic;
   SoftUART &uart;
+  DataAccess access;
 };
 
 } // namespace backend

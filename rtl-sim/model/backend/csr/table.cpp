@@ -29,6 +29,9 @@ constexpr CsrDesc CSRS[] = {
 };
 
 constexpr auto PMP_CSRS = make_pmp_csrs();
+// Firmware probes the full RV64 PMP and machine counter CSR ranges.
+// Unimplemented entries read zero and ignore writes, with no backing state.
+constexpr CsrDesc RAZ_WI{0};
 constexpr auto CSR_MAP = [] {
   std::array<const CsrDesc *, ADDRESS_COUNT> map{};
   auto add = [&](const CsrDesc &csr) {
@@ -40,6 +43,16 @@ constexpr auto CSR_MAP = [] {
     add(csr);
   for (const auto &csr : PMP_CSRS)
     add(csr);
+  for (unsigned i = PMP_ADDR_WORDS; i < 64; ++i)
+    map[CSR_PMPADDR0 + i] = &RAZ_WI;
+  for (unsigned i = PMP_CFG_WORDS; i < 8; ++i)
+    map[CSR_PMPCFG0 + 2 * i] = &RAZ_WI;
+  for (unsigned i = 3; i < 32; ++i) {
+    if (!map[CSR_MCYCLE + i])
+      map[CSR_MCYCLE + i] = &RAZ_WI; // mhpmcounter
+    if (!map[CSR_MCOUNTINHIBIT + i])
+      map[CSR_MCOUNTINHIBIT + i] = &RAZ_WI; // mhpmevent
+  }
   return map;
 }();
 

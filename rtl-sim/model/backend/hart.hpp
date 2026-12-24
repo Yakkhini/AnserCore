@@ -43,11 +43,13 @@ struct Csr {
   uint64_t mcause;
   uint64_t mtval;
   uint64_t mcounteren;
+  uint64_t menvcfg;
   uint64_t mcountinhibit;
   uint64_t mcycle;
   uint64_t minstret;
   uint64_t stvec;
   uint64_t scounteren;
+  uint64_t senvcfg;
   uint64_t sscratch;
   uint64_t sepc;
   uint64_t scause;
@@ -75,6 +77,9 @@ struct HartInputs {
   uint64_t device_mip;
 };
 
+// WOKEN holds a pending interrupt sample until the next frontend slot.
+enum class WfiState { RUNNING, SLEEPING, WOKEN };
+
 // Architectural state of one hart.
 struct HartState {
   Gpr gpr{};
@@ -82,6 +87,9 @@ struct HartState {
   Csr csr{};
   HartInputs inputs{};
   uint64_t mip() const { return csr.mip | inputs.device_mip; }
+  uint64_t pending_irqs() const { return mip() & csr.mie; }
+  WfiState wfi = WfiState::RUNNING;
+  bool sleeping() const { return wfi == WfiState::SLEEPING; }
   uint64_t pc = 0;
   unsigned char priv = 3;
   Reservation lr{};

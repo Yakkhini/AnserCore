@@ -23,6 +23,7 @@ HartInputs HartPort::tick() {
   constexpr unsigned MACHINE_CONTEXT = 0;
   constexpr unsigned SUPERVISOR_CONTEXT = 1;
 
+  clear_access();
   clint.tick();
   uart.tick();
   if (uart.irq_pending())
@@ -65,15 +66,19 @@ ExecResult HartPort::resolve(const HartState &hart, uint64_t addr,
 // Only called for device windows accepted by PMA.
 bool HartPort::access_device(uint64_t pa, unsigned size, bool store,
                              uint64_t &data) {
-  auto access = [&](auto &device, PMAParams::Window window) {
+  auto transfer = [&](auto &device, PMAParams::Window window) {
     if (!window.contains(pa, size))
       return false;
     uint64_t offset = pa - window.base;
     return store ? device.write(offset, size, data)
                  : device.read(offset, size, data);
   };
-  return access(clint, PMAParams::CLINT) || access(plic, PMAParams::PLIC) ||
-         access(uart, PMAParams::UART);
+  bool ok = transfer(clint, PMAParams::CLINT) ||
+            transfer(plic, PMAParams::PLIC) || transfer(uart, PMAParams::UART);
+  // A rejected read has no data. Never read a device again for observation.
+  access = {store ? DataAccess::Kind::MMIO_WRITE : DataAccess::Kind::MMIO_READ,
+            pa, size, (store || ok) ? data : 0, ok};
+  return ok;
 }
 
 uint64_t HartPort::read_ram(uint64_t pa, unsigned size) const {
@@ -86,6 +91,7 @@ uint64_t HartPort::read_ram(uint64_t pa, unsigned size) const {
 void HartPort::write_ram(uint64_t pa, unsigned size, uint64_t value) {
   if (!memory.write(pa - PMAParams::RAM_BASE, size, &value))
     throw std::logic_error("RAM write outside the range accepted by PMA");
+  access = {DataAccess::Kind::STORE, pa, size, value, true};
 }
 
 ExecResult HartPort::load(const HartState &hart, uint64_t addr, unsigned size,

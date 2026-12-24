@@ -32,20 +32,29 @@ MMUFault decode_fault(unsigned char raw) {
 } // namespace
 
 extern "C" void backend_reset(DpiLong reset_pc) {
-  DPIContext::invoke(
-      __func__, [&](DPIContext &dpi) { dpi.models.backend.reset(reset_pc); });
+  DPIContext::invoke(__func__, [&](DPIContext &dpi) {
+    auto &backend = dpi.models.backend;
+    backend.reset(reset_pc);
+  });
 }
 
-// Call once per accepted instruction. Both addresses are byte addresses;
+// A wakeup sample belongs to the next step: it can trap or resume execution.
+extern "C" unsigned char backend_tick_wfi() {
+  return DPIContext::invoke(
+      __func__, [](DPIContext &dpi) { return dpi.models.backend.tick_wfi(); });
+}
+
+// Call once per accepted frontend slot. Both addresses are byte addresses;
 // on a fetch fault, fault_addr identifies the faulting halfword.
 extern "C" void backend_step(DpiLong pc, unsigned int inst,
                              unsigned char fetch_fault, DpiLong fault_addr,
                              DpiLong *next_pc, unsigned char *taken,
-                             unsigned char *flush, unsigned char *fencei) {
+                             unsigned char *flush, unsigned char *fencei,
+                             unsigned char *sleeping) {
   auto result = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    auto step = dpi.models.backend.step(
-        {pc, inst, decode_fault(fetch_fault), fault_addr});
-    if (step.retired)
+    auto &backend = dpi.models.backend;
+    auto step = backend.step({pc, inst, decode_fault(fetch_fault), fault_addr});
+    if (step.event == StepEvent::RETIRED)
       dpi.services.watchdog.on_retire(pc);
     return step;
   });
@@ -53,6 +62,7 @@ extern "C" void backend_step(DpiLong pc, unsigned int inst,
   *taken = result.taken;
   *flush = result.flush;
   *fencei = result.fencei;
+  *sleeping = result.sleeping;
 }
 
 // Fixed-size unpacked arrays in mmu_req order: pmpcfg0, pmpcfg2 and
