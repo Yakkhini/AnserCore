@@ -60,6 +60,13 @@ config SOFT_BACKEND_SV57
 
 endif
 
+config DIFFTEST_RVISS
+    bool "Build the RVISS differential checker"
+    depends on SOFT_BACKEND && !SOFT_BACKEND_SV48
+    help
+      Compare the hybrid hart against an independent RV64GC/Sv39 reference.
+      Pass --difftest to enable checking at runtime.
+
 config SIM_ARGS
     string "Default simulator runtime arguments"
     default ""
