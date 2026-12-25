@@ -5,9 +5,11 @@
 package ansercore.mem
 
 import chisel3._
-import chisel3.util.{Decoupled, RegEnable, Valid}
+import chisel3.util.{Cat, Decoupled, Fill, MuxLookup, RegEnable, Valid}
 
-import ansercore.cache.dcache.{DCacheWordReq, DCacheWordResp}
+import ansercore.CoreConstant.XLEN
+import ansercore.cache.dcache.{DCacheWordReq, DCacheWordResp, LQPtr, MemoryOpConstants}
+import ansercore.mmu.MMUHelpers
 import ansercore.mmu.l1tlb.{DTLBReq, DTLBResp}
 
 /** Handle Load Instruction
@@ -18,17 +20,19 @@ import ansercore.mmu.l1tlb.{DTLBReq, DTLBResp}
   *
   * In Load Unit every stage in pipeline wrapped into a independent submodule for better verification and debugging.
   *
-  *   - [[LoadUnitS0]]: Generate address then send request to MMU L1 TLB and VIPT DCache
-  *   - [[LoadUnitS1]]: Get physical address from TLB response and send to DCache
-  *   - [[LoadUnitS2]]: Get data from DCache response then send to backend module
-  *
   * ==Interface==
   *
   * ==Transactions==
   *
   * ==Pipeline Design==
   *
+  *   - [[LoadUnitS0]]: Generate address then send request to MMU L1 TLB and VIPT DCache
+  *   - [[LoadUnitS1]]: Get physical address from TLB response and send to DCache
+  *   - [[LoadUnitS2]]: Get data from DCache response then send to backend module
+  *
   * ==State Machine==
+  *
+  * There is no explicit state machine management in Loud Unit since it's a non-blocking implementation.
   */
 class LoadUnit extends MemModule {
   val io = IO(new LoadUnitIO)
@@ -38,7 +42,9 @@ class LoadUnit extends MemModule {
   val s2 = Module(new LoadUnitS2)
 
   // S0 connections
+  /// Input
   s0.io.issue        <> io.issue
+  /// Output
   io.dtlb.req        <> s0.io.dtlbReq
   io.dcache.req      <> s0.io.dcacheReq
   io.dcache.s0_pc    := s0.io.dcachePC
@@ -49,7 +55,9 @@ class LoadUnit extends MemModule {
   s1.io.in.bits  := RegEnable(s0.io.out.bits, s0.io.out.valid)
 
   // S1 connections
+  /// Input
   s1.io.dtlbResp     := io.dtlb.resp
+  /// Output
   io.dcache.s1_paddr := s1.io.dcachePaddr
   io.dcache.s1_kill  := s1.io.dcacheKill
 
@@ -58,38 +66,109 @@ class LoadUnit extends MemModule {
   s2.io.in.bits  := RegEnable(s1.io.out.bits, s1.io.out.valid)
 
   // S2 connections
-  io.dcache.s2_kill := s2.io.dcacheKill
+  /// Input
   s2.io.dcacheResp  <> io.dcache.resp
-  io.wb             <> s2.io.wb
+  /// Output
+  io.dcache.s2_kill := s2.io.dcacheKill
+
+  io.wb <> s2.io.wb
 }
 
-class LoadUnitS0 extends MemModule {
+class LoadUnitS0 extends MemModule with MMUHelpers with MemoryOpConstants {
   val io = IO(new LoadUnitS0IO)
 
-  // TODO: implement S0 address generation and DTLB/DCache request logic
-  io.issue.ready := false.B
-  io.dtlbReq     := 0.U.asTypeOf(chiselTypeOf(io.dtlbReq))
-  io.dcacheReq.noenq()
-  io.dcachePC    := 0.U
-  io.out         := 0.U.asTypeOf(chiselTypeOf(io.out))
+  // Address Generation Unit: Immediate number value + source register value
+  // Sign-extend 12-bit offset and add to 64-bit base register
+  val fullVaddr = (io.issue.bits.src.asSInt + io.issue.bits.imm).asUInt
+  val vaddr     = fullVaddr(vaddrWidth - 1, 0)
+
+  // TODO: check Sv48/Sv39 canonical upper bits fullVaddr(XLEN - 1, vaddrWidth) and misalignment
+
+  // Only start pipeline and send TLB request when DCache is ready to accept request, otherwise stall and backpressure
+  // issue stage.
+  io.dcacheReq.valid := io.issue.valid
+  io.issue.ready     := io.dcacheReq.ready
+  val s0Fire = io.issue.fire
+
+  // TLB request bits
+  io.dtlbReq.valid    := s0Fire
+  io.dtlbReq.bits.vpn := getVPN(vaddr)
+
+  // DCache request bits
+  io.dcacheReq.bits.cmd   := M_XRD
+  io.dcacheReq.bits.vaddr := vaddr
+  io.dcacheReq.bits.id    := 0.U                     // TODO: populate from lqIdx.value once lqIdx is added
+  io.dcacheReq.bits.lqIdx := 0.U.asTypeOf(new LQPtr) // TODO: populate from io.issue.bits.lqIdx
+  io.dcachePC             := io.issue.bits.pc
+
+  // Output to S1 stage
+  io.out.valid              := s0Fire
+  io.out.bits               := 0.U.asTypeOf(new LoadUnitStageBundle)
+  io.out.bits.pc            := io.issue.bits.pc
+  io.out.bits.signed        := io.issue.bits.signed
+  io.out.bits.size          := io.issue.bits.size
+  io.out.bits.robIdx        := io.issue.bits.robIdx
+  io.out.bits.prdIdx        := io.issue.bits.prdIdx
+  io.out.bits.rfWriteEnable := io.issue.bits.rfWriteEnable
+  io.out.bits.vaddr         := vaddr
+  io.out.bits.is128Req      := false.B // TODO: set for unaligned loads crossing an 8-byte bank boundary
 }
 
 class LoadUnitS1 extends MemModule {
   val io = IO(new LoadUnitS1IO)
 
-  // TODO: implement S1 TLB response handling and DCache physical address / kill logic
-  io.dcachePaddr := 0.U
-  io.dcacheKill  := false.B
-  io.out         := 0.U.asTypeOf(chiselTypeOf(io.out))
+  // Receive TLB response and generate physical address
+  val paddr    = Cat(io.dtlbResp.ppn, io.in.bits.vaddr(PageOffsetWidth - 1, 0))
+  val tlbMiss  = !io.dtlbResp.hit
+  val tlbFault = io.dtlbResp.pageFault || io.dtlbResp.accessFault
+
+  // Send physical address to DCache for tag lookup, or cancel this operation if TLB miss or fault occurs.
+  // Canceled operations will be sent to Replay Queue to replay it later.
+  io.dcachePaddr := paddr
+  io.dcacheKill  := io.in.valid && (tlbMiss || tlbFault)
+
+  // Ouput to S2 stage
+  /// TODO: propagate pageFault/accessFault to S2 once exception writeback is added
+  io.out.valid        := io.in.valid && !tlbFault
+  io.out.bits         := io.in.bits
+  io.out.bits.paddr   := paddr
+  io.out.bits.tlbMiss := tlbMiss
 }
 
 class LoadUnitS2 extends MemModule {
   val io = IO(new LoadUnitS2IO)
 
-  // TODO: implement S2 DCache response handling, data alignment/extension, and write-back logic
+  // Receive DCache response and check status.
+  // DCache.LoadPipe S2 must never be backpressured
+  // TODO: assert dcacheKill on PMP/PMA access fault, MMIO, or pipeline flush
   io.dcacheKill       := false.B
   io.dcacheResp.ready := true.B
-  io.wb.noenq()
+  val dcacheHit = io.dcacheResp.valid && !io.dcacheResp.bits.miss && !io.dcacheResp.bits.replay
+  val rawData   = io.dcacheResp.bits.data
+
+  // Align load data when it's not 128-bit load request.
+  val byteOffset  = io.in.bits.vaddr(2, 0)
+  val alignedData = Mux(io.in.bits.is128Req, rawData, rawData >> Cat(byteOffset, 0.U(3.W)))
+
+  // Truncate and sign/zero-extend data according to load size and signedness
+  val loadData = MuxLookup(io.in.bits.size, alignedData)(
+    Seq(
+      LoadSize.byte  -> Cat(Fill(XLEN - 8, io.in.bits.signed && alignedData(7)), alignedData(7, 0)),
+      LoadSize.half  -> Cat(Fill(XLEN - 16, io.in.bits.signed && alignedData(15)), alignedData(15, 0)),
+      LoadSize.word  -> Cat(Fill(XLEN - 32, io.in.bits.signed && alignedData(31)), alignedData(31, 0)),
+      LoadSize.dword -> alignedData,
+    )
+  )
+
+  // TODO: report to ReplayQueue on tlbMiss, dcache miss/replay, or !io.wb.ready
+
+  // Send write back signals
+  val canWriteBack = io.in.valid && !io.in.bits.tlbMiss && !io.dcacheKill && dcacheHit
+  io.wb.valid              := canWriteBack
+  io.wb.bits.data          := loadData
+  io.wb.bits.robIdx        := io.in.bits.robIdx
+  io.wb.bits.prdIdx        := io.in.bits.prdIdx
+  io.wb.bits.rfWriteEnable := io.in.bits.rfWriteEnable
 }
 
 /** Pipeline stage payload carried across [[LoadUnitS0]], [[LoadUnitS1]], and [[LoadUnitS2]]. */
