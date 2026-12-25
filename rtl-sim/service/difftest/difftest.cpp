@@ -39,15 +39,25 @@ const HartEvent &DiffTest::step_ref(const HartInputs &inputs,
   return port.finish_step();
 }
 
-void DiffTest::check(const DutSample &sample, const IsaState &after) {
-  const auto &trace = sample.trace;
-  if (!trace.valid)
-    return;
-  HartEvent dut{trace.pc_rdata, trace.pc_wdata, trace.event(after),
-                sample.access};
-  difftest::Comparator compare{++events, dut.pc, trace.insn};
-  compare.compare_event(dut, step_ref(sample.inputs, sample.access));
-  compare.compare_state(after, ref.get_state());
+void DiffTest::check(const DutSample *slots, std::size_t count,
+                     const IsaState &after) {
+  while (count && !slots[count - 1].trace.valid)
+    --count;
+  for (std::size_t i = 0; i < count; ++i) {
+    const auto &sample = slots[i];
+    const auto &trace = sample.trace;
+    if (!trace.valid)
+      continue;
+    if (trace.trap && i + 1 != count)
+      throw std::invalid_argument("DiffTest: a trap must end the group");
+
+    HartEvent dut{trace.pc_rdata, trace.pc_wdata, trace.event(after),
+                  sample.access};
+    difftest::Comparator compare{++events, dut.pc, trace.insn};
+    compare.compare_event(dut, step_ref(sample.inputs, sample.access));
+    if (i + 1 == count)
+      compare.compare_state(after, ref.get_state());
+  }
 }
 
 void DiffTest::check_wait(const HartInputs &inputs, const IsaState &dut) {

@@ -21,7 +21,8 @@ public:
   explicit DiffTest(const Memory &memory) : ref(memory, port) {}
 
   void reset(uint64_t reset_pc, const IsaState &dut);
-  void check(const DutSample &sample, const IsaState &after);
+  // Borrow slots in program order and the state after the last valid slot.
+  void check(const DutSample *slots, std::size_t count, const IsaState &after);
   // Explicit WFI sleep samples only. An idle pipeline does not step the REF.
   void check_wait(const HartInputs &inputs, const IsaState &dut);
 

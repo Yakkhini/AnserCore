@@ -83,7 +83,7 @@ extern "C" void backend_step(DpiLong pc, unsigned int inst,
       if (trace.event(state) != step.event)
         throw std::logic_error("SoftBackend: trap disagrees with cause");
       DutSample sample{trace, backend.last_inputs(), backend.last_access()};
-      diff->check(sample, state);
+      diff->check(&sample, 1, state);
     }
 #endif
     return step;
