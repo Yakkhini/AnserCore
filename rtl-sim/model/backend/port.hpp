@@ -7,6 +7,7 @@
 #pragma once
 
 #include "model/data_access.hpp"
+#include "model/hart_inputs.hpp"
 
 #include <cstdint>
 
@@ -18,7 +19,6 @@ class SoftUART;
 
 namespace backend {
 
-struct HartInputs;
 struct HartState;
 struct ExecResult;
 

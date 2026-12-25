@@ -29,7 +29,7 @@ void DiffTest::reset(uint64_t reset_pc, const IsaState &dut) {
   difftest::compare(steps, reset, reset, dut, ref.get_state());
 }
 
-void DiffTest::check(DiffInputs inputs, const DiffEvent &event,
+void DiffTest::check(HartInputs inputs, const DiffEvent &event,
                      const IsaState &dut) {
   auto expected = ref.step(inputs, event.access);
   difftest::compare(++steps, event, expected, dut, ref.get_state());

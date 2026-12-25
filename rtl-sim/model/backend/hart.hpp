@@ -7,6 +7,7 @@
 #pragma once
 
 #include "model/backend/types.hpp"
+#include "model/hart_inputs.hpp"
 
 namespace backend {
 
@@ -69,12 +70,6 @@ struct Reservation {
   bool valid;
   uint64_t addr;
   uint8_t len;
-};
-
-// Sampled once before each instruction, including steps that take a trap.
-struct HartInputs {
-  uint64_t time;
-  uint64_t device_mip;
 };
 
 // WOKEN holds a pending interrupt sample until the next frontend slot.

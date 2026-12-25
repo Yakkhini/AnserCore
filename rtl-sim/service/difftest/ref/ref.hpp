@@ -7,16 +7,12 @@
 #pragma once
 
 #include "model/data_access.hpp"
+#include "model/hart_inputs.hpp"
 #include "model/isa_state.hpp"
 
 #include <memory>
 
 class Memory;
-
-struct DiffInputs {
-  uint64_t time;
-  uint64_t device_mip; // External levels only, excluding software-pending bits.
-};
 
 struct DiffEvent {
   uint64_t pc;
@@ -33,7 +29,7 @@ public:
   ~Ref();
 
   void reset(uint64_t reset_pc);
-  DiffEvent step(DiffInputs inputs, const DataAccess &access);
+  DiffEvent step(HartInputs inputs, const DataAccess &access);
   IsaState get_state() const;
 
 private:

@@ -149,7 +149,7 @@ static StepEvent step_event(rviss::StepEvent event) {
   throw std::logic_error("RVISS: unknown step event");
 }
 
-DiffEvent Ref::step(DiffInputs inputs, const DataAccess &access) {
+DiffEvent Ref::step(HartInputs inputs, const DataAccess &access) {
   auto &cpu = impl->cpu;
   auto line = [&](unsigned bit) { return (inputs.device_mip >> bit) & 1; };
   cpu.inputs = {inputs.time, bool(line(3)), bool(line(7)), bool(line(11)),

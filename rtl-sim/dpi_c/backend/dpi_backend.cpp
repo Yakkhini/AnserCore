@@ -49,9 +49,8 @@ extern "C" unsigned char backend_tick_wfi() {
     bool waiting = backend.tick_wfi();
 #ifdef CONFIG_DIFFTEST_RVISS
     if (waiting && dpi.services.difftest) {
-      auto inputs = backend.last_inputs();
       auto state = backend.isa_state();
-      dpi.services.difftest->check({inputs.time, inputs.device_mip},
+      dpi.services.difftest->check(backend.last_inputs(),
                                    {state.pc, StepEvent::WAITING, {}}, state);
     }
 #endif
@@ -73,8 +72,7 @@ extern "C" void backend_step(DpiLong pc, unsigned int inst,
       dpi.services.watchdog.on_retire(pc);
 #ifdef CONFIG_DIFFTEST_RVISS
     if (auto &diff = dpi.services.difftest) {
-      auto inputs = backend.last_inputs();
-      diff->check({inputs.time, inputs.device_mip},
+      diff->check(backend.last_inputs(),
                   {pc, step.event, backend.last_access(), inst},
                   backend.isa_state());
     }

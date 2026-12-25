@@ -17,7 +17,7 @@ public:
   void reset(uint64_t reset_pc, const IsaState &dut);
   // Check each hart event, including traps and WFI waits.
   // A mismatch stops the run via the caller's existing error boundary.
-  void check(DiffInputs inputs, const DiffEvent &event, const IsaState &dut);
+  void check(HartInputs inputs, const DiffEvent &event, const IsaState &dut);
 
 private:
   Ref ref;
