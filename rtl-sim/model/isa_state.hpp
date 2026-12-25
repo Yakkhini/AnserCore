@@ -6,20 +6,19 @@
 
 #pragma once
 
-#include <cstdint>
+#include "model/mmu/params.hpp"
 
-// One outcome per hart step. A trap or a WFI wait does not retire an
-// instruction.
-enum class StepEvent { RETIRED, EXCEPTION, INTERRUPT, WAITING };
+#include <array>
+#include <cstdint>
 
 // Snapshot of the architecturally visible state used by observers.
 struct IsaState {
   uint64_t gpr[32];
   uint64_t fpr[32];
   uint64_t pc;
-  uint64_t priv;
   bool wfi_sleep;
   uint64_t mcycle;
+  uint64_t priv;
   uint64_t minstret;
   uint64_t mcounteren;
   uint64_t scounteren;
@@ -44,4 +43,6 @@ struct IsaState {
   uint64_t mideleg;
   uint64_t medeleg;
   uint64_t fcsr;
+  std::array<uint64_t, MMUParams::PMP_ENTRIES / 8> pmpcfg;
+  std::array<uint64_t, MMUParams::PMP_ENTRIES> pmpaddr;
 };

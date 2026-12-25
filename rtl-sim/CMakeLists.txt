@@ -15,9 +15,7 @@ file(GLOB_RECURSE common CONFIGURE_DEPENDS
 if(NOT CONFIG_SOFT_BACKEND)
     list(FILTER common EXCLUDE REGEX "/model/backend/")
 endif()
-if(NOT CONFIG_DIFFTEST_RVISS)
-    list(FILTER common EXCLUDE REGEX "/service/difftest/")
-endif()
+list(FILTER common EXCLUDE REGEX "/service/difftest/")
 add_library(rtlsim STATIC ${common})
 target_include_directories(rtlsim PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${out}/include")
 target_compile_features(rtlsim PUBLIC cxx_std_17)
@@ -25,25 +23,45 @@ target_compile_options(rtlsim PRIVATE -g -O3)
 set_property(TARGET rtlsim PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 target_link_libraries(rtlsim PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
+if(CONFIG_SOFT_BACKEND OR CONFIG_DIFFTEST_RVISS)
+    if(NOT EXISTS "${deps}/include/softfloat/softfloat.h" OR
+       NOT EXISTS "${deps}/lib/libsoftfloat.a")
+        message(FATAL_ERROR "Missing SoftFloat; run just deps build")
+    endif()
+    add_library(softfloat STATIC IMPORTED)
+    set_target_properties(softfloat PROPERTIES
+        IMPORTED_LOCATION "${deps}/lib/libsoftfloat.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${deps}/include/softfloat")
+endif()
+
+if(CONFIG_SOFT_BACKEND)
+    target_link_libraries(rtlsim PRIVATE softfloat)
+endif()
+
 if(CONFIG_DIFFTEST_RVISS)
     if(NOT EXISTS "${deps}/include/rviss/autoconf.h" OR
        NOT EXISTS "${deps}/include/rviss/cpu/step.h" OR
        NOT EXISTS "${deps}/lib/librviss_core.a")
         message(FATAL_ERROR "Missing RVISS; run just deps build")
     endif()
+    add_library(rviss_core STATIC IMPORTED)
+    set_target_properties(rviss_core PROPERTIES
+        IMPORTED_LOCATION "${deps}/lib/librviss_core.a")
+    target_link_libraries(rviss_core INTERFACE softfloat m)
+
+    add_library(difftest STATIC
+        service/difftest/difftest.cpp
+        service/difftest/comparator.cpp
+        service/difftest/ref/rviss.cpp)
+    target_include_directories(difftest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_features(difftest PRIVATE cxx_std_17)
+    target_compile_options(difftest PRIVATE -g -O3)
+    set_property(TARGET difftest PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
     # Only the adapter sees RVISS headers, including its own autoconf.h.
     set_source_files_properties(service/difftest/ref/rviss.cpp PROPERTIES
-        INCLUDE_DIRECTORIES "${out}/include;${deps}/include;${deps}/include/rviss")
-    target_link_libraries(rtlsim PRIVATE "${deps}/lib/librviss_core.a" m)
-endif()
-
-if(CONFIG_SOFT_BACKEND)
-    if(NOT EXISTS "${deps}/include/softfloat/softfloat.h" OR
-       NOT EXISTS "${deps}/lib/libsoftfloat.a")
-        message(FATAL_ERROR "Missing SoftFloat; run just deps build")
-    endif()
-    target_include_directories(rtlsim SYSTEM PRIVATE "${deps}/include/softfloat")
-    target_link_libraries(rtlsim PRIVATE "${deps}/lib/libsoftfloat.a")
+        INCLUDE_DIRECTORIES "${deps}/include;${deps}/include/rviss")
+    target_link_libraries(difftest PRIVATE rviss_core)
+    target_link_libraries(rtlsim PRIVATE difftest)
 endif()
 
 if(CONFIG_DRAM_BACKEND_DRAMSIM3)

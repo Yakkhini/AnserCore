@@ -78,6 +78,10 @@ void snapshot_csrs(const HartState &hart, IsaState &state) {
 #include "all.def"
 #undef STATE_CSR
 #undef CSR
+  for (unsigned i = 0; i < state.pmpcfg.size(); ++i)
+    state.pmpcfg[i] = hart.csr.pmp.read_cfg(i);
+  for (unsigned i = 0; i < state.pmpaddr.size(); ++i)
+    state.pmpaddr[i] = hart.csr.pmp.read_addr(i);
 }
 
 } // namespace backend

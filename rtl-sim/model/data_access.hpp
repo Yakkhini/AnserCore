@@ -6,9 +6,9 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 
-// A single RV64GC step can perform at most one RAM write or MMIO transfer.
 // Keep the actual device response, including rejected accesses, for observers.
 struct DataAccess {
   enum class Kind { NONE, STORE, MMIO_READ, MMIO_WRITE };
@@ -19,3 +19,6 @@ struct DataAccess {
   uint64_t data = 0; // Only the low 'bytes' bytes are significant.
   bool success = false;
 };
+
+// One MMIO transfer or up to two RAM fragments in virtual address order.
+using DataAccesses = std::array<DataAccess, 2>;

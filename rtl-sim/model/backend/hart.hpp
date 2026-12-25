@@ -57,13 +57,6 @@ struct Csr {
   uint64_t stval;
   uint64_t satp;
   PMP pmp;
-
-  uint64_t pmp_word(unsigned word) const {
-    uint64_t value = 0;
-    for (unsigned i = 0; i < 8; ++i)
-      value |= uint64_t{pmp.cfg[8 * word + i].bits()} << (8 * i);
-    return value;
-  }
 };
 
 struct Reservation {

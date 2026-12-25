@@ -6,19 +6,14 @@
 
 #include "service/difftest/ref/ref.hpp"
 
-#include <autoconf.h>
-
-#ifdef CONFIG_DIFFTEST_RVISS
-#include "model/mmu/params.hpp"
 #include "service/difftest/ref/port.hpp"
-#include "service/memory/memory.hpp"
 
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
+#include <vector>
 
-// RVISS has its own generated configuration and C types. They are private
-// to this adapter; in particular, its StepResult is not the DUT's.
+// Keep RVISS configuration and C types private to this adapter.
 namespace rviss {
 extern "C" {
 #include <rviss/autoconf.h>
@@ -29,31 +24,33 @@ extern "C" {
 }
 } // namespace rviss
 
-static_assert(rviss::CPU_PMP_ENTRIES == MMUParams::PMP_ENTRIES);
-static_assert(sizeof(rviss::CsrState::pmp.pmpcfg) == MMUParams::PMP_ENTRIES);
+static_assert(rviss::CPU_PMP_ENTRIES == difftest::ArchState::PMP_ENTRIES,
+              "RVISS and DiffTest must expose the same number of PMP entries");
+static_assert(sizeof(rviss::CsrState::pmp.pmpcfg) == rviss::CPU_PMP_ENTRIES,
+              "RVISS must expose one configuration byte per PMP entry");
 
 struct Ref::Impl {
-  explicit Impl(RefPort &port) : port(port) {}
+  Impl(RefPort &port, uint64_t ram_base) : port(port), ram_base(ram_base) {}
 
+  // RVISS uses a process-wide region table, even for disjoint RAM ranges.
+  inline static bool active = false;
   RefPort &port;
+  uint64_t ram_base;
   rviss::CpuState cpu{};
   rviss::Ram ram{};
   rviss::MemObject storage{};
 
-  // The pinned core has one process-wide region table. Each MMIO window
-  // needs its own base because RVISS passes offsets to device callbacks.
   struct Device {
     RefPort &port;
-    PMAParams::Window window;
+    uint64_t base;
   };
-  Device devices[3]{{port, PMAParams::CLINT},
-                    {port, PMAParams::PLIC},
-                    {port, PMAParams::UART}};
+  std::vector<Device> devices;
 
   ~Impl() {
     if (ram.data) {
       rviss::mem_region_reset();
       rviss::ram_destroy(&ram);
+      active = false;
     }
   }
 
@@ -62,7 +59,7 @@ struct Ref::Impl {
     return mem.read(mem.ctx, offset, len, data);
   }
 
-  // RefPort reports invalid widths after the C callback returns.
+  // Keep malformed transfers from overrunning the scalar staging word.
   static uint64_t write_data(const uint8_t *data, size_t len) {
     return len <= sizeof(uint64_t) ? rviss::load_le_word(data, len) : 0;
   }
@@ -71,15 +68,15 @@ struct Ref::Impl {
                         const uint8_t *data) {
     auto &ref = *static_cast<Impl *>(ctx);
     bool ok = ref.storage.write(ref.storage.ctx, offset, len, data);
-    ref.port.on_store(PMAParams::RAM_BASE + offset, len, write_data(data, len),
-                      ok);
+    if (ok)
+      ref.port.on_store(ref.ram_base + offset, len, write_data(data, len));
     return ok;
   }
 
   static bool read_device(void *ctx, size_t offset, size_t len, uint8_t *data) {
     auto &device = *static_cast<Device *>(ctx);
     uint64_t value;
-    if (!device.port.mmio_read(device.window.base + offset, len, value))
+    if (!device.port.mmio_read(device.base + offset, len, value))
       return false;
     rviss::store_le_word(data, len, value);
     return true;
@@ -88,29 +85,38 @@ struct Ref::Impl {
   static bool write_device(void *ctx, size_t offset, size_t len,
                            const uint8_t *data) {
     auto &device = *static_cast<Device *>(ctx);
-    return device.port.mmio_write(device.window.base + offset, len,
+    return device.port.mmio_write(device.base + offset, len,
                                   write_data(data, len));
   }
 };
 
-Ref::Ref(const Memory &memory, RefPort &port)
-    : impl(std::make_unique<Impl>(port)) {
-  if (rviss::mem_region_find(rviss::paddr_from_bits(PMAParams::RAM_BASE), 1))
+Ref::Ref(const difftest::RefConfig &config, RefPort &port)
+    : impl(std::make_unique<Impl>(port, config.ram.base)) {
+  if (Impl::active)
     throw std::logic_error("RVISS reference already active");
-  if (!rviss::ram_init(&impl->ram, memory.ram_bytes()))
+  if (!config.ram.size || config.image_bytes > config.ram.size ||
+      (config.image_bytes && !config.image))
+    throw std::invalid_argument("invalid RVISS RAM size or initial image");
+  if (!rviss::ram_init(&impl->ram, config.ram.size))
     throw std::runtime_error("cannot allocate RVISS RAM");
-  std::memcpy(impl->ram.data, memory.get_image(), memory.get_image_bytes());
+  Impl::active = true;
+  if (config.image_bytes)
+    std::memcpy(impl->ram.data, config.image, config.image_bytes);
   impl->storage = rviss::ram_object(&impl->ram);
   rviss::MemObject ram{"ram", impl.get(), Impl::read_ram, Impl::read_ram,
                        Impl::write_ram};
-  if (!rviss::mem_region_add(rviss::paddr_from_bits(PMAParams::RAM_BASE),
-                             impl->ram.size, rviss::PMA_MEMORY, &ram))
+  if (!rviss::mem_region_add(rviss::paddr_from_bits(config.ram.base),
+                             config.ram.size, rviss::PMA_MEMORY, &ram))
     throw std::runtime_error("cannot map RVISS RAM");
-  for (auto &device : impl->devices) {
-    rviss::MemObject mmio{"mmio", &device, Impl::read_device, nullptr,
-                          Impl::write_device};
-    if (!rviss::mem_region_add(rviss::paddr_from_bits(device.window.base),
-                               device.window.size, rviss::PMA_MMIO, &mmio))
+
+  // Registered callbacks retain the address of each device.
+  impl->devices.reserve(config.mmio.size());
+  for (auto region : config.mmio) {
+    impl->devices.push_back({port, region.base});
+    rviss::MemObject mmio{"mmio", &impl->devices.back(), Impl::read_device,
+                          nullptr, Impl::write_device};
+    if (!rviss::mem_region_add(rviss::paddr_from_bits(region.base), region.size,
+                               rviss::PMA_MMIO, &mmio))
       throw std::runtime_error("cannot map RVISS MMIO");
   }
 }
@@ -121,43 +127,26 @@ void Ref::reset(uint64_t reset_pc) {
   rviss::cpu_reset(&impl->cpu, 0, rviss::vaddr_from_bits(reset_pc));
 }
 
-static StepEvent step_event(rviss::StepEvent event) {
-  switch (event) {
-  case rviss::STEP_RETIRED:
-    return StepEvent::RETIRED;
-  case rviss::STEP_EXCEPTION:
-    return StepEvent::EXCEPTION;
-  case rviss::STEP_INTERRUPT:
-    return StepEvent::INTERRUPT;
-  case rviss::STEP_WAITING:
-    return StepEvent::WAITING;
-  }
-  throw std::logic_error("RVISS: unknown step event");
-}
-
-void Ref::set_inputs(const HartInputs &inputs) {
-  auto line = [&](unsigned bit) { return (inputs.device_mip >> bit) & 1; };
-  impl->cpu.inputs = {inputs.time, bool(line(3)), bool(line(7)), bool(line(11)),
-                      bool(line(9))};
+void Ref::set_inputs(const difftest::ExternalInputs &inputs) {
+  impl->cpu.inputs = {inputs.time, inputs.msip, inputs.mtip, inputs.meip,
+                      inputs.seip};
 }
 
 void Ref::step() {
-  auto &cpu = impl->cpu;
-  uint64_t pc = rviss::vaddr_bits(cpu.pc);
-  auto step = rviss::riscv_step(&cpu);
-  impl->port.on_event(pc, rviss::vaddr_bits(cpu.pc), step_event(step.event));
+  if (rviss::riscv_step(&impl->cpu).event == rviss::STEP_WAITING)
+    throw std::runtime_error("DiffTest: RVISS still waiting in WFI");
 }
 
-IsaState Ref::get_state() const {
+uint64_t Ref::pc() const { return rviss::vaddr_bits(impl->cpu.pc); }
+
+difftest::ArchState Ref::get_state() const {
   const auto &cpu = impl->cpu;
   const auto &csr = cpu.csr;
-  IsaState state{};
-  std::copy_n(cpu.gpr, 32, state.gpr);
-  std::copy_n(cpu.fpr, 32, state.fpr);
-  state.pc = rviss::vaddr_bits(cpu.pc);
+  difftest::ArchState state{};
+  std::copy_n(cpu.gpr, state.gpr.size(), state.gpr.begin());
+  std::copy_n(cpu.fpr, state.fpr.size(), state.fpr.begin());
+  state.pc = pc();
   state.priv = cpu.priv;
-  state.wfi_sleep = cpu.wfi_sleep;
-  state.mcycle = csr.mcycle;
   state.minstret = csr.minstret;
   state.mcounteren = csr.mcounteren;
   state.scounteren = csr.scounteren;
@@ -186,6 +175,8 @@ IsaState Ref::get_state() const {
   state.mideleg = csr.mideleg;
   state.medeleg = csr.medeleg;
   state.fcsr = csr.fcsr;
+  for (unsigned i = 0; i < state.pmpcfg.size(); ++i)
+    state.pmpcfg[i] = rviss::load_le_word(&csr.pmp.pmpcfg[8 * i], 8);
+  std::copy_n(csr.pmp.pmpaddr, state.pmpaddr.size(), state.pmpaddr.begin());
   return state;
 }
-#endif

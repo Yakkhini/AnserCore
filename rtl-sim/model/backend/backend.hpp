@@ -25,9 +25,10 @@ public:
 
   // The inputs seen by the last step, before any of its MMIO side effects.
   HartInputs last_inputs() const { return hart.inputs; }
-  const DataAccess &last_access() const { return port.last_access(); }
+  const DataAccesses &last_accesses() const { return port.last_accesses(); }
   IsaState isa_state() const;
   MMUControl mmu_control() const { return hart.mmu_control(); }
+  // Borrows this hart's PMP. Consume before the next step or reset.
   MMUContext mmu_context() const { return hart.mmu_context(); }
 
 private:

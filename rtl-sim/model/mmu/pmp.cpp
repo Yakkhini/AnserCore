@@ -34,6 +34,23 @@ PMP::PMP(const uint64_t *pmp_cfg_regs, const uint64_t *pmp_addr_regs) {
     cfg[i] = PMPConfig(pmp_cfg_regs[i / 8] >> (8 * (i % 8)));
     addr[i] = pmp_addr_regs[i] & ADDR_MASK;
   }
+  rebuild();
+}
+
+uint64_t PMP::read_cfg(unsigned word) const {
+  uint64_t value = 0;
+  for (unsigned i = 0; i < 8; ++i)
+    value |= uint64_t{cfg[8 * word + i].bits()} << (8 * i);
+  return value;
+}
+
+void PMP::write_cfg(unsigned word, uint64_t value) {
+  for (unsigned i = 0; i < 8; ++i) {
+    auto &entry = cfg[8 * word + i];
+    if (!entry.locked())
+      entry = PMPConfig(value >> (8 * i));
+  }
+  rebuild();
 }
 
 uint64_t PMP::read_addr(unsigned index) const {
@@ -42,16 +59,21 @@ uint64_t PMP::read_addr(unsigned index) const {
   return addr[index] & ~GRAIN_MASK;
 }
 
-bool PMP::check(uint64_t start, unsigned length, AccessType access_kind,
-                PrivilegeMode privilege) const {
-  if (length == 0 || start > ~uint64_t{0} - length) {
-    return false;
-  }
-  if (cfg.empty()) {
-    return true;
-  }
+void PMP::write_addr(unsigned index, uint64_t value, uint64_t mask) {
+  if (cfg[index].locked())
+    return;
+  // A locked TOR entry also locks the address supplying its lower bound.
+  if (index + 1 < cfg.size() && cfg[index + 1].locked() &&
+      cfg[index + 1].match() == PMPMatch::TOR)
+    return;
+  mask &= ADDR_MASK;
+  addr[index] = (addr[index] & ~mask) | (value & mask);
+  rebuild();
+}
 
-  uint64_t end = start + length;
+// Rebuild in priority order. Even an OFF entry can supply the next TOR bound.
+void PMP::rebuild() {
+  count = 0;
   for (unsigned i = 0; i < cfg.size(); ++i) {
     PMPMatch match = cfg[i].match();
     uint64_t low = 0;
@@ -82,16 +104,26 @@ bool PMP::check(uint64_t start, unsigned length, AccessType access_kind,
     }
     }
 
-    if (end <= low || start >= high) {
+    regions[count++] = {low, high, cfg[i]};
+  }
+}
+
+bool PMP::check(uint64_t start, unsigned length, AccessType access_kind,
+                PrivilegeMode privilege) const {
+  if (!length || start > UINT64_MAX - length)
+    return false;
+  if (cfg.empty())
+    return true;
+
+  uint64_t end = start + length;
+  for (unsigned i = 0; i < count; ++i) {
+    const auto &region = regions[i];
+    if (end <= region.low || start >= region.high)
       continue;
-    }
-    if (start < low || end > high) {
+    if (start < region.low || end > region.high)
       return false;
-    }
-    if (privilege == PrivilegeMode::MACHINE && !cfg[i].locked()) {
-      return true;
-    }
-    return cfg[i].allows(access_kind);
+    return (privilege == PrivilegeMode::MACHINE && !region.config.locked()) ||
+           region.config.allows(access_kind);
   }
 
   return privilege == PrivilegeMode::MACHINE;

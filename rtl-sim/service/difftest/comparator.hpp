@@ -6,8 +6,9 @@
 
 #pragma once
 
-#include "service/difftest/trace.hpp"
+#include "service/difftest/types.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -17,10 +18,13 @@ namespace difftest {
 struct Comparator {
   uint64_t step;
   uint64_t pc;
-  std::optional<uint32_t> insn;
+  std::optional<uint32_t> insn{};
+  std::optional<std::size_t> slot{};
 
-  void compare_event(const HartEvent &dut, const HartEvent &ref) const;
-  void compare_state(const IsaState &dut, const IsaState &ref) const;
+  void compare_pc(uint64_t expected) const { check("pc", pc, expected); }
+  void compare_trap(const ArchEvent &event, const ArchState &ref) const;
+  static void compare_store(const StoreEvent &dut, const StoreEvent &ref);
+  void compare_state(const ArchState &dut, const ArchState &ref) const;
 
 private:
   void check(const char *name, uint64_t actual, uint64_t expected,

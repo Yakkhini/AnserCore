@@ -80,10 +80,12 @@ StepResult SoftBackend::step(const StepRequest &req) {
     feedback.event = StepEvent::INTERRUPT;
     feedback.next_pc = hart.pc;
     feedback.flush = true;
+    feedback.refresh_mmu = true;
     return feedback;
   }
 
   uint64_t inhibit = hart.csr.mcountinhibit;
+  uint64_t old_status = hart.csr.mstatus;
   ExecContext ctx{hart, port};
   auto result = execute(ctx, req);
 
@@ -100,6 +102,10 @@ StepResult SoftBackend::step(const StepRequest &req) {
   feedback.event = result.fault ? StepEvent::EXCEPTION : StepEvent::RETIRED;
   feedback.sleeping = hart.sleeping();
   feedback.flush = result.fault || result.flush || result.fencei;
+  // Privilege, satp and PMP changes already refetch. Status writes (including
+  // sstatus and FP dirty state) can change the snapshot without a refetch.
+  feedback.refresh_mmu =
+      result.fault || result.flush || hart.csr.mstatus != old_status;
   feedback.fencei = result.fencei;
   feedback.mmio = result.mmio;
   return feedback;
@@ -109,7 +115,7 @@ MMUControl HartState::mmu_control() const {
   MMUControl control{
       static_cast<PrivilegeMode>(priv), csr.status(), csr.satp, {}, {}};
   for (unsigned i = 0; i < control.pmpcfg.size(); ++i)
-    control.pmpcfg[i] = csr.pmp_word(i);
+    control.pmpcfg[i] = csr.pmp.read_cfg(i);
   for (unsigned i = 0; i < control.pmpaddr.size(); ++i)
     control.pmpaddr[i] = csr.pmp.read_addr(i);
   return control;

@@ -16,9 +16,8 @@ PMAResponse SoftMMU::check_pma(PhysicalRequest req) const {
     return {true, true, true, true, true};
 
   // Devices check register offsets and access widths within each window.
-  if (PMAParams::CLINT.contains(req.address, req.bytes) ||
-      PMAParams::PLIC.contains(req.address, req.bytes) ||
-      PMAParams::UART.contains(req.address, req.bytes))
-    return {false, true, true, false, false};
+  for (auto window : PMAParams::MMIO)
+    if (window.contains(req.address, req.bytes))
+      return {false, true, true, false, false};
   return {};
 }

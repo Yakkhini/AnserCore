@@ -13,6 +13,10 @@
 #include <cstdint>
 #include <optional>
 
+// One outcome per hart step. A trap or a WFI wait does not retire an
+// instruction.
+enum class StepEvent { RETIRED, EXCEPTION, INTERRUPT, WAITING };
+
 struct StepRequest {
   uint64_t pc = 0;
   uint32_t inst = 0; // Raw encoding; only the low half is valid for RVC.
@@ -28,8 +32,9 @@ struct StepResult {
   uint64_t branch_target;
   bool taken;
   StepEvent event;
-  bool sleeping; // WFI retired; hold the next frontend slot until wakeup.
-  bool flush;    // Refetch even if the predicted PC was correct.
+  bool sleeping;    // WFI retired; hold the next frontend slot until wakeup.
+  bool flush;       // Refetch even if the predicted PC was correct.
+  bool refresh_mmu; // The previous MMU control snapshot may be stale.
   bool fencei;
   bool mmio;
 };

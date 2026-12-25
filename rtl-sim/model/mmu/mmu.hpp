@@ -7,6 +7,7 @@
 #pragma once
 
 #include "model/mmu/types.hpp"
+#include "soc.hpp"
 
 class Memory;
 

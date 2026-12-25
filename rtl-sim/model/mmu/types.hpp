@@ -77,21 +77,34 @@ private:
   uint16_t asid;
 };
 
-struct PMP {
+class PMP {
+public:
   static constexpr uint64_t ADDR_MASK = (1ull << MMUParams::PMP_ADDR_BITS) - 1;
 
   PMP() = default;
   // One packed RV64 configuration word per eight entries, one address per
   // entry.
   explicit PMP(const uint64_t *pmp_cfg_regs, const uint64_t *pmp_addr_regs);
+  uint64_t read_cfg(unsigned word) const;
+  void write_cfg(unsigned word, uint64_t value);
   // Changing the match mode changes address readback, not the stored bits.
   uint64_t read_addr(unsigned index) const;
+  void write_addr(unsigned index, uint64_t value, uint64_t mask);
   // True when [start, start + length) may do this access.
   bool check(uint64_t start, unsigned length, AccessType access_kind,
              PrivilegeMode privilege) const;
 
+private:
+  struct Region {
+    uint64_t low, high; // [low, high)
+    PMPConfig config;
+  };
+  void rebuild();
+
   std::array<PMPConfig, MMUParams::PMP_ENTRIES> cfg{};
   std::array<uint64_t, MMUParams::PMP_ENTRIES> addr{};
+  std::array<Region, MMUParams::PMP_ENTRIES> regions{};
+  unsigned count = 0;
 };
 
 struct MMUContext {
@@ -101,7 +114,8 @@ struct MMUContext {
   bool sum;
   bool mxr;
   SATP satp;
-  PMP protection;
+  // Borrow the decoded PMP for this request only.
+  const PMP &protection;
 
   PrivilegeMode effective(AccessType kind) const;
 };

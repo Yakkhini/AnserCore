@@ -6,79 +6,71 @@
 
 #pragma once
 
-#include "service/difftest/trace.hpp"
+#include "service/difftest/types.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <stdexcept>
+#include <optional>
 
-// One synchronous reference step. Record callback errors here and report them
-// only after returning from the reference C library.
-class RefPort {
-public:
-  void begin_step(const DataAccess &access) {
-    observed = {};
-    reported = false;
-    error = nullptr;
-    response = access.kind == Kind::MMIO_READ || access.kind == Kind::MMIO_WRITE
-                   ? access
-                   : DataAccess{};
-  }
+// Synchronous memory callbacks from a scalar REF. Report protocol errors
+// after returning from the C library; never touch real devices here.
+struct RefPort {
+  using Mmio = difftest::MmioAccess;
 
-  void on_event(uint64_t pc, uint64_t next_pc, StepEvent event) {
-    if (reported)
-      error = "multiple reference events";
-    reported = true;
-    observed.pc = pc;
-    observed.next_pc = next_pc;
-    observed.event = event;
-  }
+  std::optional<Mmio> response;
+  std::array<difftest::StoreEvent, 2> stores{};
+  std::size_t store_count = 0;
+  bool used_mmio = false;
+  const char *error = nullptr;
 
-  void on_store(uint64_t pa, std::size_t bytes, uint64_t data, bool success) {
-    record(Kind::STORE, pa, bytes, data, success);
+  void on_store(uint64_t pa, std::size_t bytes, uint64_t data) {
+    if (used_mmio || store_count == stores.size()) {
+      error = "too many reference transfers";
+      return;
+    }
+    std::array<difftest::StoreEvent, 2> beats{};
+    auto count = difftest::StoreEvent::split_write(pa, bytes, data, beats);
+    if (!count || store_count + count > stores.size()) {
+      error = "too many reference store beats";
+      return;
+    }
+    for (std::size_t i = 0; i < count; ++i)
+      stores[store_count++] = beats[i];
   }
 
   bool mmio_read(uint64_t pa, std::size_t bytes, uint64_t &data) {
-    bool ok = matches(Kind::MMIO_READ, pa, bytes);
-    data = ok ? response.data : 0;
-    return record(Kind::MMIO_READ, pa, bytes, data, ok);
+    if (!match(Mmio::Kind::READ, pa, bytes))
+      return false;
+    data = response->data;
+    return response->success;
   }
 
   bool mmio_write(uint64_t pa, std::size_t bytes, uint64_t data) {
-    return record(Kind::MMIO_WRITE, pa, bytes, data,
-                  matches(Kind::MMIO_WRITE, pa, bytes));
-  }
-
-  const HartEvent &finish_step() const {
-    if (error)
-      throw std::runtime_error(error);
-    if (!reported)
-      throw std::runtime_error("missing reference event");
-    return observed;
+    if (!match(Mmio::Kind::WRITE, pa, bytes))
+      return false;
+    // Bits above the transfer width are not part of the write.
+    uint64_t mask = bytes == 8 ? UINT64_MAX : (uint64_t{1} << (8 * bytes)) - 1;
+    if ((data & mask) != (response->data & mask)) {
+      error = "MMIO write data mismatch";
+      return false;
+    }
+    return response->success;
   }
 
 private:
-  using Kind = DataAccess::Kind;
-
-  // Always record the actual request. The comparator checks kind, address and
-  // width even for a rejected transfer or an unconsumed response.
-  bool matches(Kind kind, uint64_t pa, std::size_t bytes) const {
-    return response.kind == kind && response.address == pa &&
-           response.bytes == bytes && response.success;
-  }
-
-  bool record(Kind kind, uint64_t pa, std::size_t bytes, uint64_t data,
-              bool success) {
-    if (observed.access.kind != Kind::NONE || !bytes || bytes > sizeof(data)) {
-      error = "invalid RV64GC reference memory transfer sequence";
+  bool match(Mmio::Kind kind, uint64_t pa, std::size_t bytes) {
+    if (used_mmio || store_count || !response)
+      error = "unexpected reference MMIO request";
+    else if (response->kind != kind)
+      error = "MMIO direction mismatch";
+    else if (response->addr != pa)
+      error = "MMIO address mismatch";
+    else if (response->bytes != bytes)
+      error = "MMIO width mismatch";
+    if (error)
       return false;
-    }
-    observed.access = {kind, pa, static_cast<unsigned>(bytes), data, success};
-    return success;
+    used_mmio = true;
+    return true;
   }
-
-  HartEvent observed{};
-  DataAccess response{};
-  bool reported = false;
-  const char *error = nullptr;
 };
