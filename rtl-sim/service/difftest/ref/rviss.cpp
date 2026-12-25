@@ -10,6 +10,7 @@
 
 #ifdef CONFIG_DIFFTEST_RVISS
 #include "model/mmu/params.hpp"
+#include "service/difftest/ref/port.hpp"
 #include "service/memory/memory.hpp"
 
 #include <algorithm>
@@ -30,25 +31,24 @@ extern "C" {
 
 static_assert(rviss::CPU_PMP_ENTRIES == MMUParams::PMP_ENTRIES);
 static_assert(sizeof(rviss::CsrState::pmp.pmpcfg) == MMUParams::PMP_ENTRIES);
-using Kind = DataAccess::Kind;
 
 struct Ref::Impl {
+  explicit Impl(RefPort &port) : port(port) {}
+
+  RefPort &port;
   rviss::CpuState cpu{};
   rviss::Ram ram{};
   rviss::MemObject storage{};
-  DataAccess response{};
-  DataAccess access{};
-  bool multiple = false;
 
   // The pinned core has one process-wide region table. Each MMIO window
   // needs its own base because RVISS passes offsets to device callbacks.
   struct Device {
-    Impl &ref;
+    RefPort &port;
     PMAParams::Window window;
   };
-  Device devices[3]{{*this, PMAParams::CLINT},
-                    {*this, PMAParams::PLIC},
-                    {*this, PMAParams::UART}};
+  Device devices[3]{{port, PMAParams::CLINT},
+                    {port, PMAParams::PLIC},
+                    {port, PMAParams::UART}};
 
   ~Impl() {
     if (ram.data) {
@@ -62,53 +62,39 @@ struct Ref::Impl {
     return mem.read(mem.ctx, offset, len, data);
   }
 
+  // RefPort reports invalid widths after the C callback returns.
+  static uint64_t write_data(const uint8_t *data, size_t len) {
+    return len <= sizeof(uint64_t) ? rviss::load_le_word(data, len) : 0;
+  }
+
   static bool write_ram(void *ctx, size_t offset, size_t len,
                         const uint8_t *data) {
     auto &ref = *static_cast<Impl *>(ctx);
     bool ok = ref.storage.write(ref.storage.ctx, offset, len, data);
-    ref.record(Kind::STORE, PMAParams::RAM_BASE + offset, len, data, ok);
+    ref.port.on_store(PMAParams::RAM_BASE + offset, len, write_data(data, len),
+                      ok);
     return ok;
-  }
-
-  void record(Kind kind, uint64_t pa, size_t len, const uint8_t *data,
-              bool ok) {
-    if (access.kind != Kind::NONE || !len || len > sizeof(uint64_t)) {
-      multiple = true;
-      return;
-    }
-    access = {kind, pa, static_cast<unsigned>(len),
-              data ? rviss::load_le_word(data, len) : 0, ok};
   }
 
   static bool read_device(void *ctx, size_t offset, size_t len, uint8_t *data) {
     auto &device = *static_cast<Device *>(ctx);
-    auto &ref = device.ref;
-    uint64_t pa = device.window.base + offset;
-    bool ok = ref.matches(Kind::MMIO_READ, pa, len);
-    if (ok)
-      rviss::store_le_word(data, len, ref.response.data);
-    ref.record(Kind::MMIO_READ, pa, len, ok ? data : nullptr, ok);
-    return ok;
+    uint64_t value;
+    if (!device.port.mmio_read(device.window.base + offset, len, value))
+      return false;
+    rviss::store_le_word(data, len, value);
+    return true;
   }
 
   static bool write_device(void *ctx, size_t offset, size_t len,
                            const uint8_t *data) {
     auto &device = *static_cast<Device *>(ctx);
-    auto &ref = device.ref;
-    uint64_t pa = device.window.base + offset;
-    bool ok = ref.matches(Kind::MMIO_WRITE, pa, len);
-    ref.record(Kind::MMIO_WRITE, pa, len, data, ok);
-    return ok;
-  }
-
-  bool matches(Kind kind, uint64_t pa, size_t len) const {
-    return response.kind == kind && response.address == pa &&
-           response.bytes == len && len <= sizeof(response.data) &&
-           response.success;
+    return device.port.mmio_write(device.window.base + offset, len,
+                                  write_data(data, len));
   }
 };
 
-Ref::Ref(const Memory &memory) : impl(std::make_unique<Impl>()) {
+Ref::Ref(const Memory &memory, RefPort &port)
+    : impl(std::make_unique<Impl>(port)) {
   if (rviss::mem_region_find(rviss::paddr_from_bits(PMAParams::RAM_BASE), 1))
     throw std::logic_error("RVISS reference already active");
   if (!rviss::ram_init(&impl->ram, memory.ram_bytes()))
@@ -149,20 +135,17 @@ static StepEvent step_event(rviss::StepEvent event) {
   throw std::logic_error("RVISS: unknown step event");
 }
 
-DiffEvent Ref::step(HartInputs inputs, const DataAccess &access) {
-  auto &cpu = impl->cpu;
+void Ref::set_inputs(const HartInputs &inputs) {
   auto line = [&](unsigned bit) { return (inputs.device_mip >> bit) & 1; };
-  cpu.inputs = {inputs.time, bool(line(3)), bool(line(7)), bool(line(11)),
-                bool(line(9))};
-  impl->response = access;
-  impl->access = {};
-  impl->multiple = false;
+  impl->cpu.inputs = {inputs.time, bool(line(3)), bool(line(7)), bool(line(11)),
+                      bool(line(9))};
+}
 
+void Ref::step() {
+  auto &cpu = impl->cpu;
   uint64_t pc = rviss::vaddr_bits(cpu.pc);
   auto step = rviss::riscv_step(&cpu);
-  if (impl->multiple)
-    throw std::runtime_error("RVISS: invalid RV64GC memory transfer sequence");
-  return {pc, step_event(step.event), impl->access};
+  impl->port.on_event(pc, rviss::vaddr_bits(cpu.pc), step_event(step.event));
 }
 
 IsaState Ref::get_state() const {

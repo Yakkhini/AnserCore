@@ -12,6 +12,7 @@
 #include "model/models.hpp"
 #include "service/services.hpp"
 
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -48,11 +49,9 @@ extern "C" unsigned char backend_tick_wfi() {
     auto &backend = dpi.models.backend;
     bool waiting = backend.tick_wfi();
 #ifdef CONFIG_DIFFTEST_RVISS
-    if (waiting && dpi.services.difftest) {
-      auto state = backend.isa_state();
-      dpi.services.difftest->check(backend.last_inputs(),
-                                   {state.pc, StepEvent::WAITING, {}}, state);
-    }
+    if (waiting && dpi.services.difftest)
+      dpi.services.difftest->check_wait(backend.last_inputs(),
+                                        backend.isa_state());
 #endif
     return waiting;
   });
@@ -72,9 +71,19 @@ extern "C" void backend_step(DpiLong pc, unsigned int inst,
       dpi.services.watchdog.on_retire(pc);
 #ifdef CONFIG_DIFFTEST_RVISS
     if (auto &diff = dpi.services.difftest) {
-      diff->check(backend.last_inputs(),
-                  {pc, step.event, backend.last_access(), inst},
-                  backend.isa_state());
+      auto state = backend.isa_state();
+      if (step.event == StepEvent::WAITING) {
+        diff->check_wait(backend.last_inputs(), state);
+        return step;
+      }
+      TraceSlot trace{true, pc, step.next_pc, std::nullopt,
+                      step.event != StepEvent::RETIRED};
+      if (step.event != StepEvent::INTERRUPT && !fetch_fault)
+        trace.insn = (inst & 3) == 3 ? inst : inst & 0xffff;
+      if (trace.event(state) != step.event)
+        throw std::logic_error("SoftBackend: trap disagrees with cause");
+      DutSample sample{trace, backend.last_inputs(), backend.last_access()};
+      diff->check(sample, state);
     }
 #endif
     return step;

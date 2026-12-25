@@ -6,12 +6,25 @@
 
 #pragma once
 
-#include "service/difftest/ref/ref.hpp"
+#include "service/difftest/trace.hpp"
+
+#include <cstdint>
+#include <optional>
 
 namespace difftest {
 
-// Throw once with the first differing field and the instruction that caused it.
-void compare(uint64_t step, const DiffEvent &dut, const DiffEvent &ref,
-             const IsaState &actual, const IsaState &expected);
+// Diagnostic context for one event or the end of a group.
+struct Comparator {
+  uint64_t step;
+  uint64_t pc;
+  std::optional<uint32_t> insn;
+
+  void compare_event(const HartEvent &dut, const HartEvent &ref) const;
+  void compare_state(const IsaState &dut, const IsaState &ref) const;
+
+private:
+  void check(const char *name, uint64_t actual, uint64_t expected,
+             int index = -1) const;
+};
 
 } // namespace difftest
