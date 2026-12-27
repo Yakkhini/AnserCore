@@ -6,10 +6,21 @@
 
 #include "service/difftest/comparator.hpp"
 
+#include <map>
 #include <sstream>
 #include <stdexcept>
 
 namespace difftest {
+
+CsrState CompareOptions::default_csr_masks() {
+  CsrState masks{};
+#define DIFFTEST_CSR(addr, name, mask) masks.name = mask;
+#include "service/difftest/csrs.def"
+#undef DIFFTEST_CSR
+  masks.pmpcfg.fill(UINT64_MAX);
+  masks.pmpaddr.fill(UINT64_MAX);
+  return masks;
+}
 
 void Comparator::check(const char *name, uint64_t actual, uint64_t expected,
                        int index) const {
@@ -17,8 +28,6 @@ void Comparator::check(const char *name, uint64_t actual, uint64_t expected,
     return;
   std::ostringstream error;
   error << "DiffTest step " << step << " pc=0x" << std::hex << pc;
-  if (slot)
-    error << " slot=" << std::dec << *slot << std::hex;
   if (insn)
     error << " inst=0x" << *insn;
   error << ": " << name;
@@ -28,69 +37,98 @@ void Comparator::check(const char *name, uint64_t actual, uint64_t expected,
   throw std::runtime_error(error.str());
 }
 
-void Comparator::compare_trap(const ArchEvent &event,
-                              const ArchState &ref) const {
-  if (ref.priv != 3 && ref.priv != 1)
-    throw std::runtime_error("DiffTest: REF did not enter M or S mode");
-  check("trap cause", event.cause, ref.priv == 3 ? ref.mcause : ref.scause);
-  check("trap epc", event.exception_pc, ref.priv == 3 ? ref.mepc : ref.sepc);
+void Comparator::compare_trap(const std::optional<Trap> &dut,
+                              const std::optional<Trap> &ref) const {
+  check("trap", dut.has_value(), ref.has_value());
+  if (dut && ref) {
+    check("trap cause", dut->cause, ref->cause);
+    check("trap epc", dut->epc, ref->epc);
+  }
 }
 
-void Comparator::compare_store(const StoreEvent &dut, const StoreEvent &ref) {
-  uint64_t mask = 0;
-  for (unsigned i = 0; i < 8; ++i)
-    if (dut.mask & (1u << i))
-      mask |= 0xffull << (i * 8);
-  if (dut.addr == ref.addr && dut.mask == ref.mask &&
-      ((dut.data ^ ref.data) & mask) == 0)
+void Comparator::compare_observation(const char *name,
+                                     std::optional<uint32_t> dut,
+                                     std::optional<uint32_t> ref) const {
+  if (!dut || !ref)
+    throw std::runtime_error("DiffTest step " + std::to_string(step) +
+                             (!dut ? ": DUT missing " : ": REF missing ") +
+                             name);
+  check(name, *dut, *ref);
+}
+
+namespace {
+
+void validate_store(const MemoryWrite &write) {
+  if (!write.bytes || write.bytes > sizeof(write.data) ||
+      write.bytes - 1 > UINT64_MAX - write.addr)
+    throw std::invalid_argument("DiffTest: invalid RAM write");
+}
+
+// Compare the bytes written by an event, independent of how either side
+// split a misaligned or cross-page access.
+std::map<uint64_t, uint8_t>
+written_bytes(const std::vector<MemoryWrite> &writes) {
+  std::map<uint64_t, uint8_t> bytes;
+  for (const auto &write : writes) {
+    validate_store(write);
+    for (std::size_t i = 0; i < write.bytes; ++i)
+      if (!bytes.emplace(write.addr + i, uint8_t(write.data >> (8 * i))).second)
+        throw std::invalid_argument("DiffTest: overlapping RAM writes");
+  }
+  return bytes;
+}
+
+} // namespace
+
+void Comparator::compare_stores(const std::vector<MemoryWrite> &dut,
+                                const std::vector<MemoryWrite> &ref) const {
+  if (dut.empty() && ref.empty())
     return;
-  std::ostringstream error;
-  error << "DiffTest store mismatch (address/mask/data): " << std::hex
-        << "DUT=0x" << dut.addr << "/" << unsigned(dut.mask) << "/" << dut.data
-        << " REF=0x" << ref.addr << "/" << unsigned(ref.mask) << "/"
-        << ref.data;
-  throw std::runtime_error(error.str());
+  if (dut.size() == 1 && ref.size() == 1) {
+    const auto &actual = dut.front();
+    const auto &expected = ref.front();
+    validate_store(actual);
+    check("store address", actual.addr, expected.addr);
+    check("store size", actual.bytes, expected.bytes);
+    uint64_t mask = UINT64_MAX >> (8 * (sizeof(actual.data) - actual.bytes));
+    check("store data", actual.data & mask, expected.data & mask);
+    return;
+  }
+
+  auto actual = written_bytes(dut);
+  auto expected = written_bytes(ref);
+  check("store byte count", actual.size(), expected.size());
+  auto it = expected.begin();
+  for (auto [addr, data] : actual) {
+    check("store address", addr, it->first);
+    check("store data", data, it->second);
+    ++it;
+  }
 }
 
 void Comparator::compare_state(const ArchState &actual,
-                               const ArchState &expected) const {
-  if (actual.pc)
-    check("pc", *actual.pc, expected.pc.value());
-  for (unsigned i = 0; i < actual.pmpcfg.size(); ++i)
-    check("pmpcfg", actual.pmpcfg[i], expected.pmpcfg[i], 2 * i);
-  for (unsigned i = 0; i < actual.pmpaddr.size(); ++i)
-    check("pmpaddr", actual.pmpaddr[i], expected.pmpaddr[i], i);
+                               const ArchState &expected,
+                               const CsrState &masks) const {
+  if (actual.pc) {
+    if (!expected.pc)
+      throw std::runtime_error("DiffTest: REF missing post-event PC");
+    check("pc", *actual.pc, *expected.pc);
+  }
   for (unsigned i = 0; i < 32; ++i) {
     check("x", actual.gpr[i], expected.gpr[i], i);
     check("f", actual.fpr[i], expected.fpr[i], i);
   }
-#define CHECK(field) check(#field, actual.field, expected.field)
-  CHECK(priv);
-  CHECK(minstret);
-  CHECK(mcounteren);
-  CHECK(scounteren);
-  CHECK(mcountinhibit);
-  CHECK(menvcfg);
-  CHECK(senvcfg);
-  CHECK(mstatus);
-  CHECK(sstatus);
-  CHECK(mepc);
-  CHECK(sepc);
-  CHECK(mtval);
-  CHECK(stval);
-  CHECK(mtvec);
-  CHECK(stvec);
-  CHECK(mcause);
-  CHECK(scause);
-  CHECK(satp);
-  CHECK(mip);
-  CHECK(mie);
-  CHECK(mscratch);
-  CHECK(sscratch);
-  CHECK(mideleg);
-  CHECK(medeleg);
-  CHECK(fcsr);
-#undef CHECK
+  check("priv", actual.priv, expected.priv);
+#define DIFFTEST_CSR(addr, name, mask)                                         \
+  check(#name, actual.csr.name &masks.name, expected.csr.name &masks.name);
+#include "service/difftest/csrs.def"
+#undef DIFFTEST_CSR
+  for (unsigned i = 0; i < actual.csr.pmpcfg.size(); ++i)
+    check("pmpcfg", actual.csr.pmpcfg[i] & masks.pmpcfg[i],
+          expected.csr.pmpcfg[i] & masks.pmpcfg[i], 2 * i);
+  for (unsigned i = 0; i < actual.csr.pmpaddr.size(); ++i)
+    check("pmpaddr", actual.csr.pmpaddr[i] & masks.pmpaddr[i],
+          expected.csr.pmpaddr[i] & masks.pmpaddr[i], i);
 }
 
 } // namespace difftest

@@ -8,35 +8,63 @@
 
 #include "service/difftest/types.hpp"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
-// Synchronous memory callbacks from a scalar REF. Report protocol errors
-// after returning from the C library; never touch real devices here.
-struct RefPort {
+// One independently observed REF event. The C callbacks record protocol
+// failures here; only finish_step() may throw, after the adapter returns.
+class RefPort {
+public:
   using Mmio = difftest::MmioAccess;
 
-  std::optional<Mmio> response;
-  std::array<difftest::StoreEvent, 2> stores{};
-  std::size_t store_count = 0;
-  bool used_mmio = false;
-  const char *error = nullptr;
+  struct Observation {
+    std::optional<difftest::Trap> trap;
+    std::vector<difftest::MemoryWrite> stores;
+  };
 
-  void on_store(uint64_t pa, std::size_t bytes, uint64_t data) {
-    if (used_mmio || store_count == stores.size()) {
-      error = "too many reference transfers";
+  void begin_step(std::optional<Mmio> mmio = {}) {
+    response = mmio;
+    observed.stores.clear();
+    observed.trap = {};
+    reported = false;
+    used_mmio = false;
+    error = nullptr;
+  }
+
+  // Borrowed until the next begin_step().
+  const Observation &finish_step(uint64_t step) const {
+    auto fail = [step](const char *message) {
+      throw std::runtime_error("DiffTest step " + std::to_string(step) + ": " +
+                               message);
+    };
+    if (error)
+      fail(error);
+    if (!reported)
+      fail("missing reference event");
+    if (response && !used_mmio)
+      fail("unconsumed MMIO response");
+    return observed;
+  }
+
+  void on_retire() { report({}); }
+  void on_trap(uint64_t epc, uint64_t cause) {
+    report(difftest::Trap{epc, cause});
+  }
+
+  void on_store(uint64_t pa, std::size_t bytes, uint64_t data) noexcept {
+    if (used_mmio || !bytes || bytes > sizeof(data)) {
+      error = "invalid reference store";
       return;
     }
-    std::array<difftest::StoreEvent, 2> beats{};
-    auto count = difftest::StoreEvent::split_write(pa, bytes, data, beats);
-    if (!count || store_count + count > stores.size()) {
-      error = "too many reference store beats";
-      return;
+    try {
+      observed.stores.push_back({pa, bytes, data});
+    } catch (...) {
+      error = "cannot record reference store";
     }
-    for (std::size_t i = 0; i < count; ++i)
-      stores[store_count++] = beats[i];
   }
 
   bool mmio_read(uint64_t pa, std::size_t bytes, uint64_t &data) {
@@ -59,14 +87,27 @@ struct RefPort {
   }
 
 private:
+  Observation observed;
+  std::optional<Mmio> response;
+  bool reported = false;
+  bool used_mmio = false;
+  const char *error = nullptr;
+
+  void report(std::optional<difftest::Trap> trap) {
+    if (reported)
+      error = "duplicate reference event";
+    reported = true;
+    observed.trap = trap;
+  }
+
   bool match(Mmio::Kind kind, uint64_t pa, std::size_t bytes) {
-    if (used_mmio || store_count || !response)
+    if (used_mmio || !observed.stores.empty() || !response)
       error = "unexpected reference MMIO request";
     else if (response->kind != kind)
       error = "MMIO direction mismatch";
     else if (response->addr != pa)
       error = "MMIO address mismatch";
-    else if (response->bytes != bytes)
+    else if (!bytes || bytes > 8 || response->bytes != bytes)
       error = "MMIO width mismatch";
     if (error)
       return false;

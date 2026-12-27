@@ -198,7 +198,7 @@ ExecResult exec_fmv_x_w(ExecContext &ctx, const UnaryOperands &op) {
   ExecResult fault = fp_require(ctx);
   if (fault.fault)
     return fault;
-  uint32_t raw = static_cast<uint32_t>(ctx.hart.fpr[op.rs1]);
+  uint32_t raw = static_cast<uint32_t>(ctx.hart.fpr.read(op.rs1));
   ctx.hart.gpr.write(op.rd, static_cast<uint64_t>(static_cast<int64_t>(
                                 static_cast<int32_t>(raw))));
   return {};

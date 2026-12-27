@@ -20,7 +20,7 @@ Session::Session(int argc, char **argv)
   if (!services.lightsss)
     sim_platform->open_waveform();
   sim_platform->reset();
-#ifdef CONFIG_DIFFTEST_RVISS
+#ifdef CONFIG_DIFFTEST
   if (services.difftest && !dpi.failed() && !sim_platform->has_error() &&
       !services.difftest->initialized())
     throw std::runtime_error(
@@ -65,18 +65,6 @@ void Session::finish() {
   if (current_state == SessionState::NORMAL &&
       (dpi.failed() || sim_platform->has_error()))
     current_state = SessionState::ERROR;
-#ifdef CONFIG_DIFFTEST_RVISS
-  // A replay cutoff is not a drained execution boundary.
-  if (current_state == SessionState::NORMAL && sim_platform->has_finished() &&
-      services.difftest) {
-    try {
-      services.difftest->finish();
-    } catch (const std::exception &error) {
-      std::fprintf(stderr, "%s\n", error.what());
-      current_state = SessionState::ERROR;
-    }
-  }
-#endif
   if (services.lightsss)
     services.lightsss->finish(current_state == SessionState::ERROR, cycle);
 }

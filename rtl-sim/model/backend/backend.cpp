@@ -7,6 +7,7 @@
 #include "model/backend/backend.hpp"
 
 #include "model/backend/csr/csr.hpp"
+#include "model/backend/csr/internal.hpp"
 #include "model/backend/decode.hpp"
 #include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
@@ -86,6 +87,9 @@ StepResult SoftBackend::step(const StepRequest &req) {
 
   uint64_t inhibit = hart.csr.mcountinhibit;
   uint64_t old_status = hart.csr.mstatus;
+  uint64_t old_fcsr = hart.csr.fcsr();
+  hart.gpr.written.reset();
+  hart.fpr.written.reset();
   ExecContext ctx{hart, port};
   auto result = execute(ctx, req);
 
@@ -94,6 +98,11 @@ StepResult SoftBackend::step(const StepRequest &req) {
   } else {
     hart.pc = result.taken ? result.target : req.pc + ctx.len;
     update_counters(hart, inhibit, result);
+    feedback.gpr_write = hart.gpr.written;
+    feedback.fpr_write = hart.fpr.written;
+    feedback.csr_write = result.csr_write;
+    feedback.status_changed = hart.csr.mstatus != old_status;
+    feedback.fcsr_changed = hart.csr.fcsr() != old_fcsr;
   }
 
   feedback.next_pc = hart.pc;
@@ -105,7 +114,7 @@ StepResult SoftBackend::step(const StepRequest &req) {
   // Privilege, satp and PMP changes already refetch. Status writes (including
   // sstatus and FP dirty state) can change the snapshot without a refetch.
   feedback.refresh_mmu =
-      result.fault || result.flush || hart.csr.mstatus != old_status;
+      result.fault || result.flush || feedback.status_changed;
   feedback.fencei = result.fencei;
   feedback.mmio = result.mmio;
   return feedback;
@@ -131,11 +140,19 @@ MMUContext HartState::mmu_context() const {
           csr.pmp};
 }
 
+uint64_t SoftBackend::csr(uint16_t addr) const {
+  auto *desc = backend::csr::lookup(addr);
+  if (!desc)
+    throw std::invalid_argument("SoftBackend: unknown CSR " +
+                                std::to_string(addr));
+  return desc->read_value(hart);
+}
+
 IsaState SoftBackend::isa_state() const {
   IsaState state{};
   for (unsigned i = 0; i < 32; ++i) {
     state.gpr[i] = hart.gpr.read(i);
-    state.fpr[i] = hart.fpr[i];
+    state.fpr[i] = hart.fpr.read(i);
   }
   state.pc = hart.pc;
   state.priv = hart.priv;

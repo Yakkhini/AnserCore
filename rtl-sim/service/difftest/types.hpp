@@ -6,83 +6,54 @@
 
 #pragma once
 
+#include "service/difftest/csr.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 namespace difftest {
 
-// Sampled before the associated arbitration point. Pending bits written by
-// software are part of the hart state, not external interrupt lines.
-struct ExternalInputs {
-  uint64_t time;
-  bool msip;
-  bool mtip;
-  bool meip;
-  bool seip;
+// State at the start of the event, plus the architectural successor PC.
+// Interrupts and failed instruction fetches need no instruction encoding.
+struct Execution {
+  uint64_t pc;
+  uint64_t next_pc;
+  uint64_t mode;
+  std::optional<uint32_t> insn{}; // Raw encoding, zero-extended for RVC.
 };
 
-// One architectural snapshot after the entire commit group or trap.
-// The next PC is optional when it is only visible at the next commit or trap.
-struct ArchState {
-  static constexpr unsigned PMP_ENTRIES = 16;
-
-  std::array<uint64_t, 32> gpr;
-  std::array<uint64_t, 32> fpr;
-  std::optional<uint64_t> pc;
-  uint64_t priv;
-  uint64_t minstret;
-  uint64_t mcounteren;
-  uint64_t scounteren;
-  uint64_t mcountinhibit;
-  uint64_t menvcfg;
-  uint64_t senvcfg;
-  uint64_t mstatus;
-  uint64_t sstatus;
-  uint64_t mepc;
-  uint64_t sepc;
-  uint64_t mtval;
-  uint64_t stval;
-  uint64_t mtvec;
-  uint64_t stvec;
-  uint64_t mcause;
-  uint64_t scause;
-  uint64_t satp;
-  uint64_t mip;
-  uint64_t mie;
-  uint64_t mscratch;
-  uint64_t sscratch;
-  uint64_t mideleg;
-  uint64_t medeleg;
-  uint64_t fcsr;
-  std::array<uint64_t, PMP_ENTRIES / 8> pmpcfg;
-  std::array<uint64_t, PMP_ENTRIES> pmpaddr;
+struct Trap {
+  uint64_t epc;
+  uint64_t cause; // RV64 xcause, including the interrupt bit.
 };
 
-// Valid ROB slots are in program order. Each retires one instruction.
-struct InstrCommit {
-  bool valid = false;
-  uint64_t pc = 0;
-  std::optional<uint32_t> instr;
+struct RegisterWrite {
+  uint8_t index;
+  uint64_t value;
 };
 
-// Trap entry is a separate CSR observation, not a retired instruction.
-struct ArchEvent {
-  bool valid = false;
-  uint64_t exception_pc = 0;
-  uint64_t cause = 0; // RV64 xcause, including the interrupt bit.
+struct CsrWrite {
+  uint16_t addr;
+  uint64_t value;
 };
 
-// One committed, unmerged RAM write. Lane i addresses addr + i.
-struct StoreEvent {
-  uint64_t addr; // 8-byte aligned physical address.
+// RV64GC writes at most one GPR and one FPR per event. Report writes even
+// when the value is unchanged. Writes to x0 are discarded; f0 is writable.
+struct RegisterWrites {
+  std::optional<RegisterWrite> gpr;
+  std::optional<RegisterWrite> fpr;
+  std::vector<CsrWrite> csr; // Also includes implicit and input-driven updates.
+};
+
+// A contiguous physical byte range, low byte first. Fragments of one
+// event may arrive in any order, but must not overlap.
+struct MemoryWrite {
+  uint64_t addr;
+  std::size_t bytes;
   uint64_t data;
-  uint8_t mask;
-
-  // Split an up-to-64-bit scalar into aligned byte lanes.
-  static std::size_t split_write(uint64_t pa, std::size_t bytes, uint64_t value,
-                                 std::array<StoreEvent, 2> &beats) noexcept;
 };
 
 struct MmioAccess {
@@ -92,6 +63,38 @@ struct MmioAccess {
   std::size_t bytes;
   uint64_t data;
   bool success;
+};
+
+struct MemoryEffects {
+  std::vector<MemoryWrite> stores;
+  std::optional<MmioAccess> mmio{}; // Actual device response, consumed once.
+};
+
+// Exactly one architectural transition. Absence of a trap means retirement.
+struct TraceEvent {
+  Execution execution;
+  std::optional<Trap> trap{};
+  RegisterWrites writes{};
+  MemoryEffects memory{};
+};
+
+// Optional full-state check at an architectural boundary.
+struct ArchState {
+  std::optional<uint64_t> pc;
+  uint64_t priv;
+  std::array<uint64_t, 32> gpr;
+  std::array<uint64_t, 32> fpr;
+  CsrState csr;
+};
+
+// Sampled before the associated arbitration point. Pending bits written by
+// software are part of the hart state, not external interrupt lines.
+struct ExternalInputs {
+  uint64_t time;
+  bool msip;
+  bool mtip;
+  bool meip;
+  bool seip;
 };
 
 } // namespace difftest

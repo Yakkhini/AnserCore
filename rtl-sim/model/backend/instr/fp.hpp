@@ -74,7 +74,7 @@ inline ExecResult fp_require(ExecContext &ctx, unsigned rm) {
 }
 
 inline uint64_t fp32_read(const HartState &hart, uint8_t rs) {
-  uint64_t value = hart.fpr[rs];
+  uint64_t value = hart.fpr.read(rs);
   if ((value & FP32_BOX) != FP32_BOX) {
     return 0x7fc00000ull;
   }
@@ -82,15 +82,15 @@ inline uint64_t fp32_read(const HartState &hart, uint8_t rs) {
 }
 
 inline void fp32_write(HartState &hart, uint8_t rd, uint64_t value) {
-  hart.fpr[rd] = FP32_BOX | static_cast<uint32_t>(value);
+  hart.fpr.write(rd, FP32_BOX | static_cast<uint32_t>(value));
 }
 
 inline uint64_t fp64_read(const HartState &hart, uint8_t rs) {
-  return hart.fpr[rs];
+  return hart.fpr.read(rs);
 }
 
 inline void fp64_write(HartState &hart, uint8_t rd, uint64_t value) {
-  hart.fpr[rd] = value;
+  hart.fpr.write(rd, value);
 }
 
 inline uint64_t fp_sign(unsigned mant, unsigned exp) {
@@ -204,7 +204,7 @@ inline ExecResult store_fp(ExecContext &ctx, const SOperands &op, unsigned size,
   if (fault.fault)
     return fault;
   uint64_t addr = ctx.read(op.rs1) + op.imm;
-  uint64_t raw = ctx.hart.fpr[op.rs2];
+  uint64_t raw = ctx.hart.fpr.read(op.rs2);
   if (single) {
     raw = static_cast<uint32_t>(raw);
   }

@@ -6,17 +6,18 @@
 
 #pragma once
 
+#include "service/difftest/comparator.hpp"
 #include "service/difftest/ref/port.hpp"
 #include "service/difftest/ref/ref.hpp"
 #include "service/difftest/types.hpp"
 
-#include <cstddef>
 #include <cstdint>
-#include <deque>
 
 class DiffTest {
 public:
-  explicit DiffTest(const difftest::RefConfig &config) : ref(config, port) {}
+  explicit DiffTest(const difftest::RefConfig &config,
+                    const difftest::CompareOptions &options = {})
+      : ref(config, port), options(options) {}
   // The reference keeps callbacks bound to this instance's port.
   DiffTest(const DiffTest &) = delete;
   DiffTest &operator=(const DiffTest &) = delete;
@@ -27,26 +28,20 @@ public:
     ref.set_inputs(inputs);
   }
 
-  // Borrow width ordered ROB slots and the aligned post-commit state.
-  // A trap is a separate boundary with no valid slots; width may be zero.
-  void check(const difftest::InstrCommit *commits, std::size_t width,
-             const difftest::ArchEvent &event,
-             const difftest::ArchState &after);
+  // Query before collecting the next event's post-state. Count retirements
+  // and traps, never idle cycles or the reset snapshot.
+  bool needs_snapshot() const {
+    return options.full_interval && (steps + 1) % options.full_interval == 0;
+  }
 
-  // RAM stores arrive independently, in commit order. MMIO is serialized:
-  // supply its response immediately before the corresponding check.
-  void on_store(const difftest::StoreEvent &store);
-  void on_mmio(const difftest::MmioAccess &access);
-  void finish() const;
+  // Always check the event. A snapshot adds a full check at the same boundary.
+  void check(const difftest::TraceEvent &event,
+             const difftest::ArchState *after = nullptr);
 
 private:
-  void step_ref();
-  void match_stores();
-
   RefPort port;
   Ref ref;
-  std::deque<difftest::StoreEvent> dut_stores;
-  std::deque<difftest::StoreEvent> ref_stores;
+  difftest::CompareOptions options;
   uint64_t steps = 0;
   bool ready = false;
 };

@@ -23,7 +23,7 @@ target_compile_options(rtlsim PRIVATE -g -O3)
 set_property(TARGET rtlsim PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 target_link_libraries(rtlsim PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
-if(CONFIG_SOFT_BACKEND OR CONFIG_DIFFTEST_RVISS)
+if(CONFIG_SOFT_BACKEND OR CONFIG_REF_RVISS)
     if(NOT EXISTS "${deps}/include/softfloat/softfloat.h" OR
        NOT EXISTS "${deps}/lib/libsoftfloat.a")
         message(FATAL_ERROR "Missing SoftFloat; run just deps build")
@@ -38,7 +38,18 @@ if(CONFIG_SOFT_BACKEND)
     target_link_libraries(rtlsim PRIVATE softfloat)
 endif()
 
-if(CONFIG_DIFFTEST_RVISS)
+if(CONFIG_DIFFTEST)
+    add_library(difftest STATIC
+        service/difftest/difftest.cpp
+        service/difftest/comparator.cpp)
+    target_include_directories(difftest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_features(difftest PRIVATE cxx_std_17)
+    target_compile_options(difftest PRIVATE -g -O3)
+    set_property(TARGET difftest PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+    target_link_libraries(rtlsim PRIVATE difftest)
+endif()
+
+if(CONFIG_REF_RVISS)
     if(NOT EXISTS "${deps}/include/rviss/autoconf.h" OR
        NOT EXISTS "${deps}/include/rviss/cpu/step.h" OR
        NOT EXISTS "${deps}/lib/librviss_core.a")
@@ -49,19 +60,11 @@ if(CONFIG_DIFFTEST_RVISS)
         IMPORTED_LOCATION "${deps}/lib/librviss_core.a")
     target_link_libraries(rviss_core INTERFACE softfloat m)
 
-    add_library(difftest STATIC
-        service/difftest/difftest.cpp
-        service/difftest/comparator.cpp
-        service/difftest/ref/rviss.cpp)
-    target_include_directories(difftest PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-    target_compile_features(difftest PRIVATE cxx_std_17)
-    target_compile_options(difftest PRIVATE -g -O3)
-    set_property(TARGET difftest PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
+    target_sources(difftest PRIVATE service/difftest/ref/rviss.cpp)
     # Only the adapter sees RVISS headers, including its own autoconf.h.
     set_source_files_properties(service/difftest/ref/rviss.cpp PROPERTIES
         INCLUDE_DIRECTORIES "${deps}/include;${deps}/include/rviss")
     target_link_libraries(difftest PRIVATE rviss_core)
-    target_link_libraries(rtlsim PRIVATE difftest)
 endif()
 
 if(CONFIG_DRAM_BACKEND_DRAMSIM3)

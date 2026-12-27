@@ -8,7 +8,7 @@
 
 #include <autoconf.h>
 
-#ifdef CONFIG_DIFFTEST_RVISS
+#ifdef CONFIG_DIFFTEST
 #include "service/difftest/difftest.hpp"
 #endif
 #include "service/lightsss/lightsss.hpp"
@@ -31,7 +31,7 @@ struct Services {
   Memory memory;
   std::unique_ptr<LightSSS> lightsss;
   Watchdog watchdog;
-#ifdef CONFIG_DIFFTEST_RVISS
+#ifdef CONFIG_DIFFTEST
   std::unique_ptr<DiffTest> difftest;
 #endif
 };

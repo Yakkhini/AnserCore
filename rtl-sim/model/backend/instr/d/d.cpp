@@ -208,7 +208,7 @@ ExecResult exec_fmv_x_d(ExecContext &ctx, const UnaryOperands &op) {
   ExecResult fault = fp_require(ctx);
   if (fault.fault)
     return fault;
-  ctx.hart.gpr.write(op.rd, ctx.hart.fpr[op.rs1]);
+  ctx.hart.gpr.write(op.rd, ctx.hart.fpr.read(op.rs1));
   return {};
 }
 

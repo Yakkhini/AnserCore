@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <stdexcept>
 #include <vector>
 
@@ -24,7 +25,7 @@ extern "C" {
 }
 } // namespace rviss
 
-static_assert(rviss::CPU_PMP_ENTRIES == difftest::ArchState::PMP_ENTRIES,
+static_assert(rviss::CPU_PMP_ENTRIES == difftest::CsrState::PMP_ENTRIES,
               "RVISS and DiffTest must expose the same number of PMP entries");
 static_assert(sizeof(rviss::CsrState::pmp.pmpcfg) == rviss::CPU_PMP_ENTRIES,
               "RVISS must expose one configuration byte per PMP entry");
@@ -92,6 +93,8 @@ struct Ref::Impl {
 
 Ref::Ref(const difftest::RefConfig &config, RefPort &port)
     : impl(std::make_unique<Impl>(port, config.ram.base)) {
+  if (config.max_va_bits > 39)
+    throw std::invalid_argument("--difftest: RVISS supports up to Sv39");
   if (Impl::active)
     throw std::logic_error("RVISS reference already active");
   if (!config.ram.size || config.image_bytes > config.ram.size ||
@@ -133,20 +136,65 @@ void Ref::set_inputs(const difftest::ExternalInputs &inputs) {
 }
 
 void Ref::step() {
-  if (rviss::riscv_step(&impl->cpu).event == rviss::STEP_WAITING)
+  auto &cpu = impl->cpu;
+  auto event = rviss::riscv_step(&cpu).event;
+  switch (event) {
+  case rviss::STEP_RETIRED:
+    impl->port.on_retire();
+    return;
+  case rviss::STEP_EXCEPTION:
+  case rviss::STEP_INTERRUPT: {
+    auto epc = cpu.priv == 3 ? cpu.csr.mepc : cpu.csr.sepc;
+    auto cause = cpu.priv == 3 ? cpu.csr.mcause : cpu.csr.scause;
+    if ((cpu.priv != 3 && cpu.priv != 1) ||
+        bool(cause >> 63) != (event == rviss::STEP_INTERRUPT))
+      throw std::logic_error("RVISS: inconsistent trap state");
+    impl->port.on_trap(epc, cause);
+    return;
+  }
+  case rviss::STEP_WAITING:
     throw std::runtime_error("DiffTest: RVISS still waiting in WFI");
+  }
 }
 
 uint64_t Ref::pc() const { return rviss::vaddr_bits(impl->cpu.pc); }
 
-difftest::ArchState Ref::get_state() const {
-  const auto &cpu = impl->cpu;
+uint64_t Ref::privilege() const { return impl->cpu.priv; }
+
+uint64_t Ref::gpr(unsigned index) const {
+  if (index >= std::size(impl->cpu.gpr))
+    throw std::out_of_range("DiffTest: invalid GPR index");
+  return impl->cpu.gpr[index];
+}
+
+uint64_t Ref::fpr(unsigned index) const {
+  if (index >= std::size(impl->cpu.fpr))
+    throw std::out_of_range("DiffTest: invalid FPR index");
+  return impl->cpu.fpr[index];
+}
+
+bool Ref::read_memory(uint64_t pa, std::size_t bytes, void *data) const {
+  auto &mem = impl->storage;
+  return data && pa >= impl->ram_base && pa - impl->ram_base < impl->ram.size &&
+         mem.peek(mem.ctx, pa - impl->ram_base, bytes,
+                  static_cast<uint8_t *>(data));
+}
+
+bool Ref::write_memory(uint64_t pa, std::size_t bytes, const void *data) {
+  auto &mem = impl->storage;
+  return data && pa >= impl->ram_base && pa - impl->ram_base < impl->ram.size &&
+         mem.write(mem.ctx, pa - impl->ram_base, bytes,
+                   static_cast<const uint8_t *>(data));
+}
+
+// The core reports only the event kind. Refetching could read modified code.
+std::optional<uint32_t> Ref::instruction() const { return std::nullopt; }
+
+namespace {
+
+difftest::CsrState read_csrs(const rviss::CpuState &cpu) {
   const auto &csr = cpu.csr;
-  difftest::ArchState state{};
-  std::copy_n(cpu.gpr, state.gpr.size(), state.gpr.begin());
-  std::copy_n(cpu.fpr, state.fpr.size(), state.fpr.begin());
-  state.pc = pc();
-  state.priv = cpu.priv;
+  difftest::CsrState state{};
   state.minstret = csr.minstret;
   state.mcounteren = csr.mcounteren;
   state.scounteren = csr.scounteren;
@@ -178,5 +226,27 @@ difftest::ArchState Ref::get_state() const {
   for (unsigned i = 0; i < state.pmpcfg.size(); ++i)
     state.pmpcfg[i] = rviss::load_le_word(&csr.pmp.pmpcfg[8 * i], 8);
   std::copy_n(csr.pmp.pmpaddr, state.pmpaddr.size(), state.pmpaddr.begin());
+  return state;
+}
+
+} // namespace
+
+std::optional<uint64_t> Ref::csr(uint16_t addr) const {
+  // These two observations occur on every event. Avoid a full CSR snapshot.
+  if (addr == 0xb02)
+    return impl->cpu.csr.minstret;
+  if (addr == 0x344)
+    return rviss::cpu_read_mip(&impl->cpu);
+  return read_csrs(impl->cpu).get(addr);
+}
+
+difftest::ArchState Ref::get_state() const {
+  const auto &cpu = impl->cpu;
+  difftest::ArchState state{};
+  std::copy_n(cpu.gpr, state.gpr.size(), state.gpr.begin());
+  std::copy_n(cpu.fpr, state.fpr.size(), state.fpr.begin());
+  state.pc = pc();
+  state.priv = cpu.priv;
+  state.csr = read_csrs(cpu);
   return state;
 }

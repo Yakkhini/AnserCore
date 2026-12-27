@@ -60,12 +60,24 @@ config SOFT_BACKEND_SV57
 
 endif
 
-config DIFFTEST_RVISS
-    bool "Build the RVISS differential checker"
+menuconfig DIFFTEST
+    bool "Build the differential checker"
     help
-      Build an independent RV64GC/Sv39 reference. Pass --difftest to
-      enable checking on a top that reports reset and commit observations.
-      Currently only the hybrid top with up to Sv39 provides these.
+      Pass --difftest to compare architectural events on a simulation top
+      that reports reset and commit observations.
+
+if DIFFTEST
+
+choice
+    prompt "Reference model"
+    default REF_RVISS
+
+config REF_RVISS
+    bool "RVISS (RV64GC, up to Sv39)"
+
+endchoice
+
+endif
 
 config SIM_ARGS
     string "Default simulator runtime arguments"

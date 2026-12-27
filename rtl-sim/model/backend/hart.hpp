@@ -9,17 +9,27 @@
 #include "model/backend/types.hpp"
 #include "model/hart_inputs.hpp"
 
+#include <array>
+#include <optional>
+
 namespace backend {
 
-struct Gpr {
-  uint64_t read(uint8_t rs) const { return rs == 0 ? 0 : x[rs]; }
+// RV64GC writes at most one destination per register file per instruction.
+// Record the destination even if the value does not change.
+template <bool HardwiredZero> class RegisterFile {
+public:
+  uint64_t read(uint8_t rs) const { return values.at(rs); }
   void write(uint8_t rd, uint64_t value) {
-    if (rd != 0) {
-      x[rd] = value;
-    }
+    if (HardwiredZero && rd == 0)
+      return;
+    values[rd] = value;
+    written = rd;
   }
 
-  uint64_t x[32];
+  std::optional<uint8_t> written;
+
+private:
+  std::array<uint64_t, 32> values{};
 };
 
 constexpr unsigned FLAGS_MASK = 0x1f;
@@ -70,8 +80,8 @@ enum class WfiState { RUNNING, SLEEPING, WOKEN };
 
 // Architectural state of one hart.
 struct HartState {
-  Gpr gpr{};
-  std::array<uint64_t, 32> fpr{};
+  RegisterFile<true> gpr;
+  RegisterFile<false> fpr;
   Csr csr{};
   HartInputs inputs{};
   uint64_t mip() const { return csr.mip | inputs.device_mip; }
