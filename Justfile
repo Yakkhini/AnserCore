@@ -18,6 +18,9 @@ BUILD_JOBS := if env("CONFIG_BUILD_JOBS", "0") == "0" { num_cpus() } else { env(
 # Refresh pinned sources and build dependencies
 mod deps 'deps/deps-build.just'
 
+# Build and run the MemBlock Verilator mini-bench
+mod mbmb 'mem-block-mini-bench/mbmb.just'
+
 # Configure first, then reload .config for the dependency build
 setup: menuconfig
     #!/usr/bin/env zsh
