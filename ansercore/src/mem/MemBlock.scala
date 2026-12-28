@@ -6,21 +6,15 @@ package ansercore.mem
 
 import chisel3._
 
-/** Handle memory operations in CPU.
-  *
-  * Modern processor often using intruction supplyment, Out-of-Order dispatching and real executions. In backend view it
-  * sometimes looks like a execution unit, just like ALU, FPU, etc. Originally it often has a Load Store Unit (LSU) in
-  * some simple CPU design, but in high-performance design the memory access operations need to support more complex
-  * functionality and becomes a critical bottleneck when considering the performance. So it eventually becomes a
-  * serarate module alongside the frontend and backend modules.
-  *
-  * MemBlock will be instantiated in the top-level module of the CPU, and it will be connected to the backend module. It
-  * handles Load Intruction and Store Instruction independently.
+import ansercore.cache.dcache.{DCache, HasDCacheParameters}
+
+/** Handle memory instructions and manage interface to memory system
   *
   * ==Submodules==
   *
-  *   - [[LoadUnit]]: 3 Cycles to handle load instruction
-  *   - Store Unit: 3 Cycles to handle store instruction
+  *   - [[LoadUnit]]: Unit to handle load instructions
+  *   - [[DCache]]: L1 VIPT data cache with Compact-CHI L2 interface
+  *   - Store Unit: 3 Cycles to handle store instruction (TODO)
   *
   * ==Interface==
   *
@@ -30,11 +24,43 @@ import chisel3._
   *
   * ==State Machine==
   */
-class MemBlock extends MemModule {
-  val io = IO(new Bundle {
-    val in  = Input(UInt(32.W))
-    val out = Output(UInt(32.W))
-  })
+class MemBlock extends MemModule with HasDCacheParameters {
+  val io = IO(new MemBlockIO)
 
-  io.out := io.in + 1.U
+  // TODO: Configure number of load pipelines and store pipelines globaly
+  val loadUnits = Seq.fill(LoadPipelineWidth)(Module(new LoadUnit))
+  val dcache    = Module(new DCache)
+
+  for (i <- 0 until LoadPipelineWidth) {
+    loadUnits(i).io.issue  <> io.loadIssue(i)
+    loadUnits(i).io.wb     <> io.loadWB(i)
+    loadUnits(i).io.dtlb   <> io.dtlb(i)
+    loadUnits(i).io.dcache <> dcache.io.load(i)
+  }
+
+  io.l2 <> dcache.io.l2
+
+  // TODO: Connect to inner replay queue when it is implemented
+  io.refillWakeup <> dcache.io.refillWakeup
+  io.loadReplay   <> dcache.io.loadReplay
+
+  // Tie off unimplemented DCache clients (StoreBuffer, Atomics, CMO, WFI, MSHR forward read)
+  dcache.io.store.req.valid                := false.B
+  dcache.io.store.req.bits                 := 0.U.asTypeOf(chiselTypeOf(dcache.io.store.req.bits))
+  dcache.io.store.main_pipe_hit_resp.ready := true.B
+  dcache.io.store.refill_hit_resp.ready    := true.B
+  dcache.io.store.replay_resp.ready        := true.B
+
+  dcache.io.atomics.req.valid  := false.B
+  dcache.io.atomics.req.bits   := 0.U.asTypeOf(chiselTypeOf(dcache.io.atomics.req.bits))
+  dcache.io.atomics.resp.ready := true.B
+
+  dcache.io.cmoReq.valid  := false.B
+  dcache.io.cmoReq.bits   := 0.U.asTypeOf(chiselTypeOf(dcache.io.cmoReq.bits))
+  dcache.io.cmoResp.ready := true.B
+
+  dcache.io.wfi.req := false.B
+
+  dcache.io.forwardMshr.id   := 0.U
+  dcache.io.forwardMshr.half := false.B
 }

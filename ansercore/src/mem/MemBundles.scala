@@ -7,9 +7,12 @@ package ansercore.mem
 import chisel3._
 import chisel3.util.{Decoupled, Valid}
 
+import anserl2.compactchi.CompactCHIRequesterIO
+
 import ansercore.CoreConstant.XLEN
+import ansercore.cache.dcache.{DCacheLoadIO, HasDCacheParameters}
+import ansercore.cache.dcache.missqueue.MissIdNotify
 import ansercore.mmu.l1tlb.{DTLBReq, DTLBResp, TLBAccessIO}
-import ansercore.cache.dcache.DCacheLoadIO
 
 // Util Enum and Bundles for Memory Block
 
@@ -50,6 +53,47 @@ class LoadUnitIO extends MemBundle {
 }
 
 // Public Interface and Bundles
+
+/** Top-level I/O bundle for [[MemBlock]].
+  *
+  * @groupname load Load pipeline interfaces
+  * @groupname memory Memory subsystem interfaces
+  * @groupprio load 0
+  * @groupprio memory 1
+  */
+class MemBlockIO extends MemBundle with HasDCacheParameters {
+
+  /** Load issue inputs from the backend, one per load pipeline.
+    * @group load
+    */
+  val loadIssue = Vec(LoadPipelineWidth, Flipped(Decoupled(new IssueToLoadIO)))
+
+  /** Load write-back outputs to the backend, one per load pipeline.
+    * @group load
+    */
+  val loadWB = Vec(LoadPipelineWidth, Decoupled(new LoadToWBIO))
+
+  /** Data TLB access ports, one per load pipeline.
+    * @group memory
+    */
+  val dtlb = Vec(LoadPipelineWidth, new TLBAccessIO(new DTLBReq, new DTLBResp))
+
+  /** Downstream L2 Compact-CHI requester interface from the L1 DCache.
+    * @group memory
+    */
+  val l2 = new CompactCHIRequesterIO(chi, chiWayBits)
+
+  // TODO: Connect internally to LoadReplayQueue once implemented.
+  /** Notifies which MSHR completed refill installation.
+    * @group memory
+    */
+  val refillWakeup = Decoupled(new MissIdNotify)
+
+  /** Notifies which MSHR completed without cache installation and requires replay.
+    * @group memory
+    */
+  val loadReplay = Decoupled(new MissIdNotify)
+}
 
 /** Main Pipeline I/O bundle from issue stage to load function unit stage */
 class IssueToLoadIO extends MemBundle {
