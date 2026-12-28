@@ -24,7 +24,7 @@ inline void register_model_options(OptionSet &options) {
 }
 
 struct Models {
-  explicit Models(MemoryService &memory)
+  explicit Models(Memory &memory)
       : mmu(memory),
 #ifdef CONFIG_SOFT_BACKEND
         backend({memory, mmu, clint, plic, uart}, PMAParams::RAM_BASE),

@@ -16,7 +16,6 @@
 #include "service/services.hpp"
 
 enum class SessionState {
-  RUNNING,
   NORMAL,
   ERROR,          // Simulation failure eligible for replay.
   INTERNAL_ERROR, // Simulator failure; finish without replay.

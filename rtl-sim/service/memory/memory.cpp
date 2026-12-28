@@ -40,7 +40,7 @@ std::size_t parse_ram_size(const std::string &text, std::size_t limit) {
 
 } // namespace
 
-MemoryService::MemoryService(const MemoryConfig &config) {
+Memory::Memory(const MemoryConfig &config) {
   if (config.image_path.empty())
     throw std::invalid_argument("missing --image");
 
@@ -63,11 +63,11 @@ MemoryService::MemoryService(const MemoryConfig &config) {
     throw std::runtime_error("cannot read image " + config.image_path);
 }
 
-bool MemoryService::contains(uint64_t offset, std::size_t len) const {
+bool Memory::contains(uint64_t offset, std::size_t len) const {
   return offset <= bytes.size() && len <= bytes.size() - offset;
 }
 
-bool MemoryService::read(uint64_t offset, std::size_t len, void *data) const {
+bool Memory::read(uint64_t offset, std::size_t len, void *data) const {
   if (!contains(offset, len))
     return false;
   if (len != 0)
@@ -75,7 +75,7 @@ bool MemoryService::read(uint64_t offset, std::size_t len, void *data) const {
   return true;
 }
 
-bool MemoryService::write(uint64_t offset, std::size_t len, const void *data) {
+bool Memory::write(uint64_t offset, std::size_t len, const void *data) {
   if (!contains(offset, len))
     return false;
   if (len != 0)
@@ -90,4 +90,4 @@ void register_memory_options(OptionSet &options) {
               "raw binary loaded at the start of RAM (required)");
 }
 
-MemoryService create_memory() { return MemoryService(settings); }
+Memory create_memory() { return Memory(settings); }

@@ -19,9 +19,9 @@ struct MemoryConfig {
   std::string image_path;
 };
 
-class MemoryService {
+class Memory {
 public:
-  explicit MemoryService(const MemoryConfig &config);
+  explicit Memory(const MemoryConfig &config);
 
   // Byte offsets relative to RAM, with no alignment requirement.
   // Return true on success, false for an out-of-range transfer with no copy.
@@ -41,6 +41,6 @@ private:
 };
 
 void register_memory_options(OptionSet &options);
-MemoryService create_memory();
+Memory create_memory();
 
 #endif

@@ -22,12 +22,12 @@ struct LightSSSConfig {
   uint32_t interval = 10;
 };
 
-class LightSSSService {
+class LightSSS {
 public:
-  explicit LightSSSService(const LightSSSConfig &config);
-  ~LightSSSService();
-  LightSSSService(const LightSSSService &) = delete;
-  LightSSSService &operator=(const LightSSSService &) = delete;
+  explicit LightSSS(const LightSSSConfig &config);
+  ~LightSSS();
+  LightSSS(const LightSSS &) = delete;
+  LightSSS &operator=(const LightSSS &) = delete;
 
   [[nodiscard]] bool checkpoint_due() const;
   CheckpointRole checkpoint();
@@ -53,6 +53,6 @@ private:
 };
 
 void register_lightsss_options(OptionSet &options);
-std::unique_ptr<LightSSSService> create_lightsss();
+std::unique_ptr<LightSSS> create_lightsss();
 
 #endif
