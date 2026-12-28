@@ -18,7 +18,7 @@ extern "C" void dram_tick() {
 }
 
 // Preserve the RTL memory port ABI: offsets are RAM-relative byte addresses.
-extern "C" unsigned char memory_request(uint64_t offset, unsigned int id,
+extern "C" unsigned char memory_request(DpiLong offset, unsigned int id,
                                         unsigned char is_write) {
   return DPIContext::invoke(__func__, [&](DPIContext &dpi) {
     constexpr uint64_t LINE_BYTES = 64;
@@ -32,7 +32,7 @@ extern "C" unsigned char memory_request(uint64_t offset, unsigned int id,
   });
 }
 
-extern "C" uint64_t memory_response(unsigned char is_write) {
+extern "C" DpiLong memory_response(unsigned char is_write) {
   return DPIContext::invoke(__func__, [&](DPIContext &dpi) -> uint64_t {
     uint32_t id = 0;
     if (!dpi.models.dram->complete(is_write != 0, &id))

@@ -6,9 +6,15 @@
 
 #include "session/session.hpp"
 
+#include <cstdio>
+
 Session::Session(int argc, char **argv)
     : current_state(SessionState::NORMAL), services(), models(services.memory),
       dpi(services.memory, models), sim_platform(create_platform(argc, argv)) {
+  models.uart.set_output([](uint8_t byte) {
+    std::putchar(byte);
+    std::fflush(stdout);
+  });
   if (!services.lightsss)
     sim_platform->open_waveform();
   sim_platform->reset();

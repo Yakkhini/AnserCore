@@ -11,6 +11,8 @@
 #include <stdexcept>
 #include <type_traits>
 
+using DpiLong = unsigned long long; // SystemVerilog longint unsigned
+
 class MemoryService;
 struct Models;
 

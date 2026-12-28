@@ -42,9 +42,11 @@ config SIM_CXX
     default "g++"
 
 menuconfig SOFT_BACKEND
-    bool "Build the RISC-V software backend model"
+    bool "Simulate the RTL frontend with a RISC-V software backend"
     help
       Build the RV64GC software execution model with M/S/U, Bare and Sv39.
+      The simulation top uses SoftMMU and refills the ICache over AXI.
+      This does not change the synthesis top.
       Run `just deps build` to refresh the pinned sources and build the library.
 
 if SOFT_BACKEND

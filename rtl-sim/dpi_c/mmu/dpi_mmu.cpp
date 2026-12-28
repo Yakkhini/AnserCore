@@ -60,14 +60,13 @@ MMUContext context(uint8_t privilege, uint8_t mpp, uint8_t mprv,
 
 extern "C" void
 mmu_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t sum, uint8_t mxr,
-        uint8_t kind, uint64_t satp, uint64_t virtual_address, uint64_t pmpcfg0,
-        uint64_t pmpcfg2, uint64_t pmpaddr0, uint64_t pmpaddr1,
-        uint64_t pmpaddr2, uint64_t pmpaddr3, uint64_t pmpaddr4,
-        uint64_t pmpaddr5, uint64_t pmpaddr6, uint64_t pmpaddr7,
-        uint64_t pmpaddr8, uint64_t pmpaddr9, uint64_t pmpaddr10,
-        uint64_t pmpaddr11, uint64_t pmpaddr12, uint64_t pmpaddr13,
-        uint64_t pmpaddr14, uint64_t pmpaddr15, uint8_t *page_fault,
-        uint8_t *access_fault, uint64_t *physical_address) {
+        uint8_t kind, DpiLong satp, DpiLong virtual_address, DpiLong pmpcfg0,
+        DpiLong pmpcfg2, DpiLong pmpaddr0, DpiLong pmpaddr1, DpiLong pmpaddr2,
+        DpiLong pmpaddr3, DpiLong pmpaddr4, DpiLong pmpaddr5, DpiLong pmpaddr6,
+        DpiLong pmpaddr7, DpiLong pmpaddr8, DpiLong pmpaddr9, DpiLong pmpaddr10,
+        DpiLong pmpaddr11, DpiLong pmpaddr12, DpiLong pmpaddr13,
+        DpiLong pmpaddr14, DpiLong pmpaddr15, uint8_t *page_fault,
+        uint8_t *access_fault, DpiLong *physical_address) {
   uint64_t pmp_cfg_regs[2] = {pmpcfg0, pmpcfg2};
   uint64_t pmp_addr_regs[16] = {
       pmpaddr0,  pmpaddr1,  pmpaddr2,  pmpaddr3,  pmpaddr4,  pmpaddr5,
@@ -90,13 +89,12 @@ mmu_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t sum, uint8_t mxr,
 
 extern "C" unsigned char
 pmp_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t length,
-        uint8_t kind, uint64_t addr, uint64_t pmpcfg0, uint64_t pmpcfg2,
-        uint64_t pmpaddr0, uint64_t pmpaddr1, uint64_t pmpaddr2,
-        uint64_t pmpaddr3, uint64_t pmpaddr4, uint64_t pmpaddr5,
-        uint64_t pmpaddr6, uint64_t pmpaddr7, uint64_t pmpaddr8,
-        uint64_t pmpaddr9, uint64_t pmpaddr10, uint64_t pmpaddr11,
-        uint64_t pmpaddr12, uint64_t pmpaddr13, uint64_t pmpaddr14,
-        uint64_t pmpaddr15) {
+        uint8_t kind, DpiLong addr, DpiLong pmpcfg0, DpiLong pmpcfg2,
+        DpiLong pmpaddr0, DpiLong pmpaddr1, DpiLong pmpaddr2, DpiLong pmpaddr3,
+        DpiLong pmpaddr4, DpiLong pmpaddr5, DpiLong pmpaddr6, DpiLong pmpaddr7,
+        DpiLong pmpaddr8, DpiLong pmpaddr9, DpiLong pmpaddr10,
+        DpiLong pmpaddr11, DpiLong pmpaddr12, DpiLong pmpaddr13,
+        DpiLong pmpaddr14, DpiLong pmpaddr15) {
   uint64_t pmp_cfg_regs[2] = {pmpcfg0, pmpcfg2};
   uint64_t pmp_addr_regs[16] = {
       pmpaddr0,  pmpaddr1,  pmpaddr2,  pmpaddr3,  pmpaddr4,  pmpaddr5,
@@ -113,7 +111,7 @@ pmp_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t length,
   });
 }
 
-extern "C" void pma_req(uint64_t addr, uint8_t length, uint8_t *fetch,
+extern "C" void pma_req(DpiLong addr, uint8_t length, uint8_t *fetch,
                         uint8_t *load, uint8_t *store, uint8_t *cacheable,
                         uint8_t *memory) {
   const auto PMA = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
