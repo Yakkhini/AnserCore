@@ -12,13 +12,13 @@ import ansercore.cache.dcache.{DCacheWordReq, DCacheWordResp, LQPtr, MemoryOpCon
 import ansercore.mmu.MMUHelpers
 import ansercore.mmu.l1tlb.{DTLBReq, DTLBResp}
 
-/** Handle Load Instruction
+/** Handle Load Instructions
   *
   * Generate address by input operands, translate virtual address to physical address, and access memory to get data.
   *
   * ==Submodules==
   *
-  * In Load Unit every stage in pipeline wrapped into a independent submodule for better verification and debugging.
+  * In Load Unit pipeline stages is wrapped into independent submodules for better verification and debugging.
   *
   * ==Interface==
   *
@@ -32,7 +32,7 @@ import ansercore.mmu.l1tlb.{DTLBReq, DTLBResp}
   *
   * ==State Machine==
   *
-  * There is no explicit state machine management in Loud Unit since it's a non-blocking implementation.
+  * There is no explicit state machine management in Load Unit since it's a non-blocking implementation.
   */
 class LoadUnit extends MemModule {
   val io = IO(new LoadUnitIO)
@@ -123,11 +123,11 @@ class LoadUnitS1 extends MemModule {
   val tlbFault = io.dtlbResp.pageFault || io.dtlbResp.accessFault
 
   // Send physical address to DCache for tag lookup, or cancel this operation if TLB miss or fault occurs.
-  // Canceled operations will be sent to Replay Queue to replay it later.
+  // TODO: Canceled operations will be sent to Replay Queue and replay it later when there has no exceptions.
   io.dcachePaddr := paddr
   io.dcacheKill  := io.in.valid && (tlbMiss || tlbFault)
 
-  // Ouput to S2 stage
+  // Output to S2 stage
   /// TODO: propagate pageFault/accessFault to S2 once exception writeback is added
   io.out.valid        := io.in.valid && !tlbFault
   io.out.bits         := io.in.bits
