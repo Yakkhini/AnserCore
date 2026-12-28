@@ -108,8 +108,6 @@ ExecResult HartPort::access_scalar(const HartState &hart, uint64_t addr,
   bool split = size > remaining && ctx.satp.get_mode() != SATPMode::BARE &&
                ctx.effective(kind) != PrivilegeMode::MACHINE;
   unsigned first = split ? remaining : size;
-  if (split && addr > UINT64_MAX - first)
-    return exec_fault(store ? EXC_STORE_ACCESS : EXC_LOAD_ACCESS, addr);
   uint64_t pa;
   auto result = resolve(ctx, addr, first, store, pa);
   if (result.fault)
@@ -124,11 +122,13 @@ ExecResult HartPort::access_scalar(const HartState &hart, uint64_t addr,
   // before writing any bytes, and report its VA if the check fails.
   uint64_t next_pa = 0;
   if (split) {
-    auto next = resolve(ctx, addr + first, size - first, store, next_pa);
+    // Virtual addresses wrap at XLEN. Translate each page in access order.
+    uint64_t next_va = addr + first;
+    auto next = resolve(ctx, next_va, size - first, store, next_pa);
     if (next.fault)
       return next;
     if (next.mmio)
-      return exec_fault(cause, addr + first);
+      return exec_fault(cause, next_va);
   }
   if (store) {
     write_ram(pa, first, data);
