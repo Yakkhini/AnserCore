@@ -6,6 +6,8 @@
 
 #include "service/difftest/comparator.hpp"
 
+#include "service/difftest/ref/ref.hpp"
+
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -106,6 +108,27 @@ void Comparator::compare_stores(const std::vector<MemoryWrite> &dut,
   }
 }
 
+void Comparator::compare_writes(const RegisterWrites &writes, const Ref &ref,
+                                const CsrState &masks) const {
+  if (const auto &rd = writes.gpr) {
+    if (rd->index == 0)
+      throw std::invalid_argument("DiffTest: write to x0");
+    check("x", rd->value, ref.gpr(rd->index), rd->index);
+  }
+  if (const auto &rd = writes.fpr)
+    check("f", rd->value, ref.fpr(rd->index), rd->index);
+  for (auto [addr, value] : writes.csr) {
+    auto mask = masks.get(addr).value_or(0);
+    if (!mask)
+      continue;
+    auto expected = ref.csr(addr);
+    if (!expected)
+      throw std::runtime_error("DiffTest: REF missing CSR " +
+                               std::to_string(addr));
+    check("csr", value & mask, *expected & mask, addr);
+  }
+}
+
 void Comparator::compare_state(const ArchState &actual,
                                const ArchState &expected,
                                const CsrState &masks) const {
@@ -120,7 +143,7 @@ void Comparator::compare_state(const ArchState &actual,
   }
   check("priv", actual.priv, expected.priv);
 #define DIFFTEST_CSR(addr, name, mask)                                         \
-  check(#name, actual.csr.name &masks.name, expected.csr.name &masks.name);
+  check(#name, actual.csr.name & masks.name, expected.csr.name & masks.name);
 #include "service/difftest/csrs.def"
 #undef DIFFTEST_CSR
   for (unsigned i = 0; i < actual.csr.pmpcfg.size(); ++i)

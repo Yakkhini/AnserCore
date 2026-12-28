@@ -120,13 +120,11 @@ Ref::Ref(const difftest::RefConfig &config, RefPort &port)
                                rviss::PMA_MMIO, &mmio))
       throw std::runtime_error("cannot map RVISS MMIO");
   }
+
+  rviss::cpu_reset(&impl->cpu, 0, rviss::vaddr_from_bits(config.reset_pc));
 }
 
 Ref::~Ref() = default;
-
-void Ref::reset(uint64_t reset_pc) {
-  rviss::cpu_reset(&impl->cpu, 0, rviss::vaddr_from_bits(reset_pc));
-}
 
 void Ref::set_inputs(const difftest::ExternalInputs &inputs) {
   impl->cpu.inputs = {inputs.time, inputs.msip, inputs.mtip, inputs.meip,
@@ -190,52 +188,49 @@ std::optional<uint32_t> Ref::instruction() const { return std::nullopt; }
 
 namespace {
 
-difftest::CsrState read_csrs(const rviss::CpuState &cpu) {
-  const auto &csr = cpu.csr;
-  difftest::CsrState state{};
-  state.minstret = csr.minstret;
-  state.mcounteren = csr.mcounteren;
-  state.scounteren = csr.scounteren;
-  state.mcountinhibit = csr.mcountinhibit;
-  state.menvcfg = csr.menvcfg;
-  state.senvcfg = csr.senvcfg;
-  // The storage excludes the derived SD bit and the supervisor alias.
+uint64_t read_mstatus(const rviss::CpuState &cpu) {
+  // The storage excludes SD, which is derived from FS on this hart.
   constexpr uint64_t FS = 3ull << 13;
   constexpr uint64_t SD = 1ull << 63;
-  constexpr uint64_t SSTATUS = SD | (3ull << 32) | (3ull << 18) | FS | 0x122;
-  state.mstatus = csr.mstatus | ((csr.mstatus & FS) == FS ? SD : 0);
-  state.sstatus = state.mstatus & SSTATUS;
-  state.mip = rviss::cpu_read_mip(&cpu);
-  state.mepc = csr.mepc;
-  state.sepc = csr.sepc;
-  state.mtval = csr.mtval;
-  state.stval = csr.stval;
-  state.mtvec = csr.mtvec;
-  state.stvec = csr.stvec;
-  state.mcause = csr.mcause;
-  state.scause = csr.scause;
-  state.satp = csr.satp;
-  state.mie = csr.mie;
-  state.mscratch = csr.mscratch;
-  state.sscratch = csr.sscratch;
-  state.mideleg = csr.mideleg;
-  state.medeleg = csr.medeleg;
-  state.fcsr = csr.fcsr;
-  for (unsigned i = 0; i < state.pmpcfg.size(); ++i)
-    state.pmpcfg[i] = rviss::load_le_word(&csr.pmp.pmpcfg[8 * i], 8);
-  std::copy_n(csr.pmp.pmpaddr, state.pmpaddr.size(), state.pmpaddr.begin());
-  return state;
+  auto status = cpu.csr.mstatus;
+  return status | ((status & FS) == FS ? SD : 0);
+}
+
+uint64_t read_sstatus(const rviss::CpuState &cpu) {
+  constexpr uint64_t SSTATUS =
+      (1ull << 63) | (3ull << 32) | (3ull << 18) | (3ull << 13) | 0x122;
+  return read_mstatus(cpu) & SSTATUS;
+}
+
+uint64_t read_mip(const rviss::CpuState &cpu) {
+  return rviss::cpu_read_mip(&cpu);
+}
+
+uint64_t read_pmpcfg(const rviss::CpuState &cpu, unsigned word) {
+  return rviss::load_le_word(&cpu.csr.pmp.pmpcfg[8 * word], 8);
 }
 
 } // namespace
 
 std::optional<uint64_t> Ref::csr(uint16_t addr) const {
-  // These two observations occur on every event. Avoid a full CSR snapshot.
-  if (addr == 0xb02)
-    return impl->cpu.csr.minstret;
-  if (addr == 0x344)
-    return rviss::cpu_read_mip(&impl->cpu);
-  return read_csrs(impl->cpu).get(addr);
+  const auto &cpu = impl->cpu;
+  switch (addr) {
+#define DIFFTEST_CSR(id, name, mask)                                           \
+  case id:                                                                     \
+    return cpu.csr.name;
+#define DIFFTEST_DERIVED_CSR(id, name, mask)                                   \
+  case id:                                                                     \
+    return read_##name(cpu);
+#include "service/difftest/csrs.def"
+#undef DIFFTEST_CSR
+  case 0x3a0:
+  case 0x3a2:
+    return read_pmpcfg(cpu, (addr - 0x3a0) / 2);
+  default:
+    if (addr >= 0x3b0 && addr < 0x3b0 + rviss::CPU_PMP_ENTRIES)
+      return cpu.csr.pmp.pmpaddr[addr - 0x3b0];
+    return std::nullopt;
+  }
 }
 
 difftest::ArchState Ref::get_state() const {
@@ -245,6 +240,13 @@ difftest::ArchState Ref::get_state() const {
   std::copy_n(cpu.fpr, state.fpr.size(), state.fpr.begin());
   state.pc = pc();
   state.priv = cpu.priv;
-  state.csr = read_csrs(cpu);
+#define DIFFTEST_CSR(id, name, mask) state.csr.name = cpu.csr.name;
+#define DIFFTEST_DERIVED_CSR(id, name, mask) state.csr.name = read_##name(cpu);
+#include "service/difftest/csrs.def"
+#undef DIFFTEST_CSR
+  for (unsigned i = 0; i < state.csr.pmpcfg.size(); ++i)
+    state.csr.pmpcfg[i] = read_pmpcfg(cpu, i);
+  std::copy_n(cpu.csr.pmp.pmpaddr, state.csr.pmpaddr.size(),
+              state.csr.pmpaddr.begin());
   return state;
 }

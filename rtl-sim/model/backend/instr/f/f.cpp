@@ -76,8 +76,7 @@ ExecResult exec_fsqrt_s(ExecContext &ctx, const FpUnaryOperands &op) {
   uint64_t result =
       f32_sqrt(float32_t{static_cast<uint32_t>(fp32_read(ctx.hart, op.rs1))}).v;
   fp32_write(ctx.hart, op.rd, result);
-  fp_finish(ctx, true);
-  return {};
+  return fp_finish(ctx, true);
 }
 
 ExecResult exec_fsgnj_s(ExecContext &ctx, const ROperands &op) {
@@ -101,8 +100,7 @@ ExecResult exec_fmin_s(ExecContext &ctx, const ROperands &op) {
       fp_minmax(fp32_read(ctx.hart, op.rs1), fp32_read(ctx.hart, op.rs2), false,
                 23, 8, f32_less);
   fp32_write(ctx.hart, op.rd, result);
-  fp_finish(ctx, true);
-  return {};
+  return fp_finish(ctx, true);
 }
 
 ExecResult exec_fmax_s(ExecContext &ctx, const ROperands &op) {
@@ -114,8 +112,7 @@ ExecResult exec_fmax_s(ExecContext &ctx, const ROperands &op) {
       fp_minmax(fp32_read(ctx.hart, op.rs1), fp32_read(ctx.hart, op.rs2), true,
                 23, 8, f32_less);
   fp32_write(ctx.hart, op.rd, result);
-  fp_finish(ctx, true);
-  return {};
+  return fp_finish(ctx, true);
 }
 
 ExecResult exec_fcvt_w_s(ExecContext &ctx, const FpUnaryOperands &op) {

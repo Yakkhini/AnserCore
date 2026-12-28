@@ -25,11 +25,12 @@ struct RefConfig {
     std::size_t size;
   };
 
+  uint64_t reset_pc; // Expected boot address, independent of DUT observations.
   Region ram;
   const uint8_t *image;
   std::size_t image_bytes;
   std::vector<Region> mmio;
-  unsigned max_va_bits = 39; // Maximum paged virtual address width of the DUT.
+  unsigned max_va_bits; // Maximum paged virtual address width of the DUT.
 };
 
 } // namespace difftest
@@ -41,8 +42,6 @@ public:
   Ref(const difftest::RefConfig &config, RefPort &port);
   ~Ref();
 
-  // Reset the hart, preserving initialized RAM.
-  void reset(uint64_t reset_pc);
   void set_inputs(const difftest::ExternalInputs &inputs);
   // Between port.begin_step() and port.finish_step(), report exactly one
   // independent retirement or trap through RefPort.

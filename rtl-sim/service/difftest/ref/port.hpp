@@ -11,8 +11,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
-#include <string>
 #include <vector>
 
 // One independently observed REF event. The C callbacks record protocol
@@ -31,21 +31,27 @@ public:
     observed.stores.clear();
     observed.trap = {};
     reported = false;
-    used_mmio = false;
+    request.reset();
     error = nullptr;
   }
 
   // Borrowed until the next begin_step().
-  const Observation &finish_step(uint64_t step) const {
-    auto fail = [step](const char *message) {
-      throw std::runtime_error("DiffTest step " + std::to_string(step) + ": " +
-                               message);
+  const Observation &finish_step(uint64_t step, uint64_t pc) const {
+    auto fail = [&](const char *message) {
+      std::ostringstream out;
+      out << "DiffTest step " << step << " pc=0x" << std::hex << pc << ": "
+          << message;
+      if (response)
+        describe(out, "DUT", *response);
+      if (request)
+        describe(out, "REF", *request);
+      throw std::runtime_error(out.str());
     };
     if (error)
       fail(error);
     if (!reported)
       fail("missing reference event");
-    if (response && !used_mmio)
+    if (response && !request)
       fail("unconsumed MMIO response");
     return observed;
   }
@@ -56,7 +62,7 @@ public:
   }
 
   void on_store(uint64_t pa, std::size_t bytes, uint64_t data) noexcept {
-    if (used_mmio || !bytes || bytes > sizeof(data)) {
+    if (request || !bytes || bytes > sizeof(data)) {
       error = "invalid reference store";
       return;
     }
@@ -67,15 +73,15 @@ public:
     }
   }
 
-  bool mmio_read(uint64_t pa, std::size_t bytes, uint64_t &data) {
+  bool mmio_read(uint64_t pa, std::size_t bytes, uint64_t &data) noexcept {
     if (!match(Mmio::Kind::READ, pa, bytes))
       return false;
     data = response->data;
     return response->success;
   }
 
-  bool mmio_write(uint64_t pa, std::size_t bytes, uint64_t data) {
-    if (!match(Mmio::Kind::WRITE, pa, bytes))
+  bool mmio_write(uint64_t pa, std::size_t bytes, uint64_t data) noexcept {
+    if (!match(Mmio::Kind::WRITE, pa, bytes, data))
       return false;
     // Bits above the transfer width are not part of the write.
     uint64_t mask = bytes == 8 ? UINT64_MAX : (uint64_t{1} << (8 * bytes)) - 1;
@@ -89,8 +95,8 @@ public:
 private:
   Observation observed;
   std::optional<Mmio> response;
+  std::optional<Mmio> request;
   bool reported = false;
-  bool used_mmio = false;
   const char *error = nullptr;
 
   void report(std::optional<difftest::Trap> trap) {
@@ -100,8 +106,20 @@ private:
     observed.trap = trap;
   }
 
-  bool match(Mmio::Kind kind, uint64_t pa, std::size_t bytes) {
-    if (used_mmio || !observed.stores.empty() || !response)
+  static void describe(std::ostream &out, const char *side,
+                       const Mmio &access) {
+    bool write = access.kind == Mmio::Kind::WRITE;
+    out << " " << side << "=" << (write ? "write " : "read ") << std::dec
+        << access.bytes << "B@0x" << std::hex << access.addr;
+    if (write)
+      out << " data=0x" << access.data;
+  }
+
+  bool match(Mmio::Kind kind, uint64_t pa, std::size_t bytes,
+             uint64_t data = 0) noexcept {
+    if (error)
+      return false;
+    if (request || !observed.stores.empty() || !response)
       error = "unexpected reference MMIO request";
     else if (response->kind != kind)
       error = "MMIO direction mismatch";
@@ -109,9 +127,7 @@ private:
       error = "MMIO address mismatch";
     else if (!bytes || bytes > 8 || response->bytes != bytes)
       error = "MMIO width mismatch";
-    if (error)
-      return false;
-    used_mmio = true;
-    return true;
+    request = Mmio{kind, pa, bytes, data, false};
+    return !error;
   }
 };

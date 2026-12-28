@@ -6,9 +6,11 @@
 
 #pragma once
 
+#include "soc.hpp"
+
 struct MMUParams {
   static constexpr unsigned PA_BITS = 56;
-  static constexpr unsigned PMP_ENTRIES = 16;
+  static constexpr unsigned PMP_ENTRIES = DUTParams::PMP_ENTRIES;
   // PMP grain G: minimum region size is 2^(G + 2) bytes.
   static constexpr unsigned PMP_GRANULE = 0;
 

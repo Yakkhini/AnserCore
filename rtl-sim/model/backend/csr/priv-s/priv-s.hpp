@@ -6,10 +6,9 @@
 
 #pragma once
 
-#include <autoconf.h>
-
 #include "model/backend/csr/internal.hpp"
 #include "model/backend/csr/priv.hpp"
+#include "soc.hpp"
 
 namespace backend::csr {
 
@@ -34,22 +33,15 @@ inline bool satp_accessible(const HartState &hart, const CsrDesc &) {
 
 inline void write_satp(HartState &hart, const CsrDesc &, CsrWrite update) {
   uint64_t value = update.apply(hart.csr.satp);
-  switch (SATP::decode_mode(value)) {
-  case SATPMode::BARE:
-  case SATPMode::SV39:
-#ifdef CONFIG_SOFT_BACKEND_SV48
-  case SATPMode::SV48:
-#endif
-#ifdef CONFIG_SOFT_BACKEND_SV57
-  case SATPMode::SV57:
-#endif
-    update.effects.flush = value != hart.csr.satp;
-    hart.csr.satp = value;
-    break;
-  default:
-    // An unsupported MODE ignores the whole write, including ASID and PPN.
-    break;
-  }
+  auto mode = SATP::decode_mode(value);
+  bool supported = mode == SATPMode::BARE || mode == SATPMode::SV39 ||
+                   (mode == SATPMode::SV48 && DUTParams::MAX_VA_BITS >= 48) ||
+                   (mode == SATPMode::SV57 && DUTParams::MAX_VA_BITS >= 57);
+  // An unsupported MODE ignores the whole write, including ASID and PPN.
+  if (!supported)
+    return;
+  update.effects.flush = value != hart.csr.satp;
+  hart.csr.satp = value;
 }
 
 } // namespace backend::csr

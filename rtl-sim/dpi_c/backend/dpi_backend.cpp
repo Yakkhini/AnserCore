@@ -13,11 +13,7 @@
 #include "service/services.hpp"
 
 #ifdef CONFIG_DIFFTEST
-#include "model/backend/csr/csr.hpp"
-#include "model/backend/encoding.hpp"
-#include "service/difftest/difftest.hpp"
-
-#include <algorithm>
+#include "dpi_c/backend/difftest.hpp"
 #endif
 
 #include <stdexcept>
@@ -37,118 +33,11 @@ MMUFault decode_fault(unsigned char raw) {
     throw std::invalid_argument("invalid fetch fault: " + std::to_string(raw));
   }
 }
-
-#ifdef CONFIG_DIFFTEST
-difftest::ArchState observe_state(const IsaState &source) {
-  difftest::ArchState state{};
-  std::copy_n(source.gpr, state.gpr.size(), state.gpr.begin());
-  std::copy_n(source.fpr, state.fpr.size(), state.fpr.begin());
-  state.pc = source.pc;
-  state.priv = source.priv;
-#define DIFFTEST_CSR(addr, name, mask) state.csr.name = source.name;
-#include "service/difftest/csrs.def"
-#undef DIFFTEST_CSR
-  state.csr.pmpcfg = source.pmpcfg;
-  state.csr.pmpaddr = source.pmpaddr;
-  return state;
-}
-
-void observe_writes(difftest::TraceEvent &event, const SoftBackend &dut,
-                    const StepResult &step) {
-  using namespace backend;
-  auto &writes = event.writes;
-  if (auto rd = step.gpr_write)
-    writes.gpr = difftest::RegisterWrite{*rd, dut.gpr(*rd)};
-  if (auto rd = step.fpr_write)
-    writes.fpr = difftest::RegisterWrite{*rd, dut.fpr(*rd)};
-
-  auto observe = [&](uint16_t addr) {
-    writes.csr.push_back({addr, dut.csr(addr)});
-  };
-  // Retirement and external interrupt inputs can update these on any step.
-  writes.csr.reserve(2);
-  observe(CSR_MINSTRET);
-  observe(CSR_MIP);
-  if (step.event != StepEvent::RETIRED) {
-    bool machine = dut.privilege() == PrivilegeMode::MACHINE;
-    event.trap = difftest::Trap{dut.csr(machine ? CSR_MEPC : CSR_SEPC),
-                                dut.csr(machine ? CSR_MCAUSE : CSR_SCAUSE)};
-    observe(machine ? CSR_MTVAL : CSR_STVAL);
-    if (bool(event.trap->cause >> 63) != (step.event == StepEvent::INTERRUPT))
-      throw std::logic_error("SoftBackend: trap disagrees with cause");
-  }
-
-  // Fold aliases into the observed CSRs, including same-value writes.
-  bool status = step.status_changed || event.trap.has_value();
-  bool fp = step.fcsr_changed;
-  if (auto addr = step.csr_write) {
-    if (*addr == CSR_MSTATUS || *addr == CSR_SSTATUS)
-      status = true;
-    else if (*addr == CSR_FFLAGS || *addr == CSR_FRM || *addr == CSR_FCSR)
-      fp = true;
-    else if (*addr != CSR_SIP && *addr != CSR_MIP && *addr != CSR_MINSTRET)
-      observe(*addr == CSR_SIE ? CSR_MIE : *addr);
-  }
-  if (status) {
-    observe(CSR_MSTATUS);
-    observe(CSR_SSTATUS);
-  }
-  if (fp)
-    observe(CSR_FCSR);
-}
-
-void check_backend(DiffTest &diff, const SoftBackend &backend,
-                   const StepRequest &request, const StepResult &step,
-                   PrivilegeMode mode) {
-  using namespace difftest;
-  TraceEvent event{{request.pc, step.next_pc, static_cast<uint64_t>(mode)}};
-  if (step.event != StepEvent::INTERRUPT &&
-      request.fetch_fault == MMUFault::NONE)
-    event.execution.insn =
-        (request.inst & 3) == 3 ? request.inst : request.inst & 0xffff;
-
-  observe_writes(event, backend, step);
-
-  using Kind = DataAccess::Kind;
-  for (const auto &access : backend.last_accesses()) {
-    if (access.kind == Kind::STORE) {
-      event.memory.stores.push_back(
-          {access.address, access.bytes, access.data});
-    } else if (access.kind != Kind::NONE) {
-      if (event.memory.mmio)
-        throw std::logic_error("SoftBackend: multiple MMIO responses");
-      auto kind = access.kind == Kind::MMIO_READ ? MmioAccess::Kind::READ
-                                                 : MmioAccess::Kind::WRITE;
-      event.memory.mmio = MmioAccess{kind, access.address, access.bytes,
-                                     access.data, access.success};
-    }
-  }
-
-  auto inputs = backend.last_inputs();
-  auto line = [&](unsigned bit) {
-    return bool((inputs.device_mip >> bit) & 1);
-  };
-  diff.set_inputs({inputs.time, line(backend::MSI), line(backend::MTI),
-                   line(backend::MEI), line(backend::SEI)});
-  if (diff.needs_snapshot()) {
-    auto state = observe_state(backend.isa_state());
-    diff.check(event, &state);
-  } else {
-    diff.check(event);
-  }
-}
-#endif
 } // namespace
 
 extern "C" void backend_reset(DpiLong reset_pc) {
-  DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    auto &backend = dpi.models.backend;
-    backend.reset(reset_pc);
-#ifdef CONFIG_DIFFTEST
-    if (auto &diff = dpi.services.difftest)
-      diff->reset(reset_pc, observe_state(backend.isa_state()));
-#endif
-  });
+  DPIContext::invoke(
+      __func__, [&](DPIContext &dpi) { dpi.models.backend.reset(reset_pc); });
 }
 
 // A wakeup sample belongs to the next step: it can trap or resume execution.

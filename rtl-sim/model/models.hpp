@@ -18,6 +18,7 @@
 #include "model/device/uart.hpp"
 #include "model/dram/dram.hpp"
 #include "model/mmu/mmu.hpp"
+#include "soc.hpp"
 
 inline void register_model_options(OptionSet &options) {
   register_dram_options(options);
@@ -27,7 +28,7 @@ struct Models {
   explicit Models(Memory &memory)
       : mmu(memory),
 #ifdef CONFIG_SOFT_BACKEND
-        backend({memory, mmu, clint, plic, uart}, PMAParams::RAM_BASE),
+        backend({memory, mmu, clint, plic, uart}, DUTParams::RESET_PC),
 #endif
         dram(create_dram()) {
   }

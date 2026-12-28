@@ -87,7 +87,6 @@ StepResult SoftBackend::step(const StepRequest &req) {
 
   uint64_t inhibit = hart.csr.mcountinhibit;
   uint64_t old_status = hart.csr.mstatus;
-  uint64_t old_fcsr = hart.csr.fcsr();
   hart.gpr.written.reset();
   hart.fpr.written.reset();
   ExecContext ctx{hart, port};
@@ -102,7 +101,6 @@ StepResult SoftBackend::step(const StepRequest &req) {
     feedback.fpr_write = hart.fpr.written;
     feedback.csr_write = result.csr_write;
     feedback.status_changed = hart.csr.mstatus != old_status;
-    feedback.fcsr_changed = hart.csr.fcsr() != old_fcsr;
   }
 
   feedback.next_pc = hart.pc;

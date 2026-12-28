@@ -18,30 +18,32 @@ public:
   explicit DiffTest(const difftest::RefConfig &config,
                     const difftest::CompareOptions &options = {})
       : ref(config, port), options(options) {}
+
   // The reference keeps callbacks bound to this instance's port.
   DiffTest(const DiffTest &) = delete;
   DiffTest &operator=(const DiffTest &) = delete;
 
-  void reset(uint64_t reset_pc, const difftest::ArchState &initial);
-  bool initialized() const { return ready; }
+  uint64_t event_count() const { return steps; }
+
   void set_inputs(const difftest::ExternalInputs &inputs) {
     ref.set_inputs(inputs);
   }
 
-  // Query before collecting the next event's post-state. Count retirements
-  // and traps, never idle cycles or the reset snapshot.
-  bool needs_snapshot() const {
-    return options.full_interval && (steps + 1) % options.full_interval == 0;
+  // Read the post-state synchronously, only at scheduled event boundaries.
+  // For multiple retirements, supply the state just after this event.
+  // A failed check stops the run; the reference may already have advanced.
+  template <typename Snapshot>
+  void check(const difftest::TraceEvent &event, Snapshot snapshot) {
+    auto compare = check_event(event);
+    if (options.full_interval && steps % options.full_interval == 0)
+      compare.compare_state(snapshot(), ref.get_state(), options.csr);
   }
 
-  // Always check the event. A snapshot adds a full check at the same boundary.
-  void check(const difftest::TraceEvent &event,
-             const difftest::ArchState *after = nullptr);
-
 private:
+  difftest::Comparator check_event(const difftest::TraceEvent &event);
+
   RefPort port;
   Ref ref;
   difftest::CompareOptions options;
   uint64_t steps = 0;
-  bool ready = false;
 };

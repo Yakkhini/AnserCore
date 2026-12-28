@@ -39,12 +39,11 @@ struct StepResult {
   bool mmio;
 
   // Retired instruction effects. Read destination values before the next
-  // step or reset. CSR writes name the addressed register before aliasing.
+  // step or reset. CSR writes include implicit fflags updates before aliasing.
   std::optional<uint8_t> gpr_write;
   std::optional<uint8_t> fpr_write;
   std::optional<uint16_t> csr_write;
   bool status_changed;
-  bool fcsr_changed;
 };
 
 // Packed CSR snapshot for the frontend.

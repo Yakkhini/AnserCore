@@ -12,6 +12,8 @@
 #include <optional>
 #include <vector>
 
+class Ref;
+
 namespace difftest {
 
 // One bit per CSR bit to check. A zero mask skips that CSR without
@@ -20,7 +22,7 @@ struct CompareOptions {
   CsrState csr = default_csr_masks();
   // Require an independent instruction encoding from the REF when enabled.
   bool instruction = false;
-  // Zero leaves snapshots to the caller. Reset always checks the initial state.
+  // Count retirements and traps. Zero disables periodic snapshots.
   uint32_t full_interval = 0;
 
 private:
@@ -41,6 +43,8 @@ struct Comparator {
                            std::optional<uint32_t> ref) const;
   void compare_stores(const std::vector<MemoryWrite> &dut,
                       const std::vector<MemoryWrite> &ref) const;
+  void compare_writes(const RegisterWrites &writes, const Ref &ref,
+                      const CsrState &masks) const;
   void compare_state(const ArchState &dut, const ArchState &ref,
                      const CsrState &masks) const;
 };

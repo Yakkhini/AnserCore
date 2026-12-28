@@ -30,8 +30,8 @@ struct Services {
 
   Memory memory;
   std::unique_ptr<LightSSS> lightsss;
-  Watchdog watchdog;
 #ifdef CONFIG_DIFFTEST
   std::unique_ptr<DiffTest> difftest;
 #endif
+  Watchdog watchdog;
 };

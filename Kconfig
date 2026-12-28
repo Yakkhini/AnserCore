@@ -64,7 +64,7 @@ menuconfig DIFFTEST
     bool "Build the differential checker"
     help
       Pass --difftest to compare architectural events on a simulation top
-      that reports reset and commit observations.
+      that reports instruction retirements and traps.
 
 if DIFFTEST
 

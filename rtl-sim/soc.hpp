@@ -6,6 +6,8 @@
 
 #pragma once
 
+#include <autoconf.h>
+
 #include <cstdint>
 
 // Platform address windows shared by PMA checks and MMIO routing.
@@ -25,4 +27,17 @@ struct PMAParams {
   static constexpr Window UART{0x10000000, 8};
   static constexpr Window MMIO[] = {CLINT, PLIC, UART};
   static constexpr uint64_t RAM_BASE = 0x80000000;
+};
+
+// Expected hart configuration, independent of the state observed at reset.
+struct DUTParams {
+  static constexpr uint64_t RESET_PC = PMAParams::RAM_BASE;
+  static constexpr unsigned PMP_ENTRIES = 16;
+#if defined(CONFIG_SOFT_BACKEND_SV57)
+  static constexpr unsigned MAX_VA_BITS = 57;
+#elif defined(CONFIG_SOFT_BACKEND_SV48)
+  static constexpr unsigned MAX_VA_BITS = 48;
+#else
+  static constexpr unsigned MAX_VA_BITS = 39;
+#endif
 };

@@ -7,8 +7,6 @@
 #include "session/session.hpp"
 
 #include <cstdio>
-#include <exception>
-#include <stdexcept>
 
 Session::Session(int argc, char **argv)
     : current_state(SessionState::NORMAL), services(), models(services.memory),
@@ -20,12 +18,6 @@ Session::Session(int argc, char **argv)
   if (!services.lightsss)
     sim_platform->open_waveform();
   sim_platform->reset();
-#ifdef CONFIG_DIFFTEST
-  if (services.difftest && !dpi.failed() && !sim_platform->has_error() &&
-      !services.difftest->initialized())
-    throw std::runtime_error(
-        "--difftest: no DUT reset observation from this top");
-#endif
 }
 
 bool Session::checkpoint() {
@@ -65,6 +57,13 @@ void Session::finish() {
   if (current_state == SessionState::NORMAL &&
       (dpi.failed() || sim_platform->has_error()))
     current_state = SessionState::ERROR;
+#ifdef CONFIG_DIFFTEST
+  if (current_state == SessionState::NORMAL && services.difftest &&
+      services.difftest->event_count() == 0) {
+    std::fprintf(stderr, "--difftest: no architectural events observed\n");
+    current_state = SessionState::INTERNAL_ERROR;
+  }
+#endif
   if (services.lightsss)
     services.lightsss->finish(current_state == SessionState::ERROR, cycle);
 }
