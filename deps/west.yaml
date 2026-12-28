@@ -8,3 +8,7 @@ manifest:
       url: https://github.com/ucb-bar/berkeley-softfloat-3
       revision: a0c6494cdc11865811dec815d5c0049fba9d82a8
       path: install/repo/berkeley-softfloat-3
+    - name: rviss
+      url: https://github.com/yangyue2001/RVISS.git
+      revision: 8beddfc85c929aeadca7b2614c221bd8e0f007ae
+      path: install/repo/RVISS

@@ -13,13 +13,13 @@
 
 namespace backend {
 
-// This functional model counts one cycle per attempted step. Explicit CSR
+// This functional model counts one cycle per retired instruction. Explicit CSR
 // writes take precedence over increments, including writes of the same value.
 void update_counters(HartState &hart, uint64_t inhibit,
                      const ExecResult &result) {
-  if (!(inhibit & csr::CYCLE_BIT) && !result.wrote_cycle)
+  if (!(inhibit & csr::CYCLE_BIT) && result.csr_write != CSR_MCYCLE)
     ++hart.csr.mcycle;
-  if (!(inhibit & csr::INSTRET_BIT) && !result.fault && !result.wrote_instret)
+  if (!(inhibit & csr::INSTRET_BIT) && result.csr_write != CSR_MINSTRET)
     ++hart.csr.minstret;
 }
 
@@ -46,6 +46,7 @@ std::optional<uint64_t> csr_access(HartState &hart, unsigned addr, CsrOp op,
   if (writing) {
     uint64_t mask = op == CsrOp::SET || op == CsrOp::CLEAR ? src : csr::ALL;
     desc->write_value(hart, {op == CsrOp::CLEAR ? 0 : src, mask, effects});
+    effects.csr_write = addr;
   }
   return old;
 }

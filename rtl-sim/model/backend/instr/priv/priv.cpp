@@ -10,11 +10,13 @@
 namespace backend {
 
 ExecResult exec_wfi(ExecContext &ctx, const NoOperands &) {
-  // Model WFI as a hint. Interrupts are sampled at the next step boundary.
   if (ctx.hart.priv == 0 ||
       (ctx.hart.priv != 3 && (ctx.hart.csr.mstatus & MSTATUS_TW) != 0)) {
     return exec_fault(EXC_ILLEGAL, ctx.inst);
   }
+  // An individually enabled interrupt wakes WFI even with global xIE clear.
+  if (!ctx.hart.pending_irqs())
+    ctx.hart.wfi = WfiState::SLEEPING;
   return {};
 }
 

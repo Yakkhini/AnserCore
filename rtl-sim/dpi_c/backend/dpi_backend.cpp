@@ -12,6 +12,10 @@
 #include "model/models.hpp"
 #include "service/services.hpp"
 
+#ifdef CONFIG_DIFFTEST
+#include "dpi_c/backend/difftest.hpp"
+#endif
+
 #include <stdexcept>
 #include <string>
 
@@ -36,23 +40,43 @@ extern "C" void backend_reset(DpiLong reset_pc) {
       __func__, [&](DPIContext &dpi) { dpi.models.backend.reset(reset_pc); });
 }
 
-// Call once per accepted instruction. Both addresses are byte addresses;
-// on a fetch fault, fault_addr identifies the faulting halfword.
-extern "C" void backend_step(DpiLong pc, unsigned int inst,
-                             unsigned char fetch_fault, DpiLong fault_addr,
-                             DpiLong *next_pc, unsigned char *taken,
-                             unsigned char *flush, unsigned char *fencei) {
+// A wakeup sample belongs to the next step: it can trap or resume execution.
+extern "C" unsigned char backend_tick_wfi() {
+  return DPIContext::invoke(
+      __func__, [](DPIContext &dpi) { return dpi.models.backend.tick_wfi(); });
+}
+
+// Call once per accepted frontend slot. Both addresses are byte addresses;
+// on a fetch fault, fault_addr identifies the faulting halfword. Return 1
+// when the frontend needs to sample backend_mmu_control again.
+extern "C" unsigned char
+backend_step(DpiLong pc, unsigned int inst, unsigned char fetch_fault,
+             DpiLong fault_addr, DpiLong *next_pc, unsigned char *taken,
+             unsigned char *flush, unsigned char *fencei,
+             unsigned char *sleeping) {
   auto result = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    auto step = dpi.models.backend.step(
-        {pc, inst, decode_fault(fetch_fault), fault_addr});
-    if (step.retired)
+    auto &backend = dpi.models.backend;
+    StepRequest request{pc, inst, decode_fault(fetch_fault), fault_addr};
+#ifdef CONFIG_DIFFTEST
+    auto &diff = dpi.services.difftest;
+    // Traps and xRET can change privilege before we sample the final state.
+    auto mode = backend.privilege();
+#endif
+    auto step = backend.step(request);
+    if (step.event == StepEvent::RETIRED)
       dpi.services.watchdog.on_retire(pc);
+#ifdef CONFIG_DIFFTEST
+    if (diff && step.event != StepEvent::WAITING)
+      check_backend(*diff, backend, request, step, mode);
+#endif
     return step;
   });
   *next_pc = result.next_pc;
   *taken = result.taken;
   *flush = result.flush;
   *fencei = result.fencei;
+  *sleeping = result.sleeping;
+  return result.refresh_mmu;
 }
 
 // Fixed-size unpacked arrays in mmu_req order: pmpcfg0, pmpcfg2 and

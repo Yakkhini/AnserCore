@@ -12,7 +12,7 @@
 namespace backend {
 
 uint64_t pending_interrupt(const HartState &hart) {
-  uint64_t pending = hart.mip() & hart.csr.mie;
+  uint64_t pending = hart.pending_irqs();
   uint64_t eligible = 0;
   if (hart.priv < 3 || (hart.csr.mstatus & MSTATUS_MIE)) {
     eligible = pending & ~hart.csr.mideleg;

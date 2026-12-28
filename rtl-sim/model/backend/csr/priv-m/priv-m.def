@@ -11,8 +11,11 @@ STATE_CSR(MEDELEG, 0x302, medeleg, &Csr::medeleg, MEDELEG_MASK, MEDELEG_MASK)
 STATE_CSR(MIDELEG, 0x303, mideleg, &Csr::mideleg, SIE_MASK, SIE_MASK)
 STATE_CSR(MIE, 0x304, mie, &Csr::mie, MIE_MASK, MIE_MASK)
 STATE_CSR(MTVEC, 0x305, mtvec, &Csr::mtvec, ALL, ALL, nullptr, write_tvec)
-CSR(MCOUNTEREN, 0x306, &Csr::mcounteren, COUNTER_MASK, COUNTER_MASK)
-CSR(MCOUNTINHIBIT, 0x320, &Csr::mcountinhibit, INHIBIT_MASK, INHIBIT_MASK)
+STATE_CSR(MCOUNTEREN, 0x306, mcounteren, &Csr::mcounteren,
+          COUNTER_MASK, COUNTER_MASK)
+STATE_CSR(MENVCFG, 0x30a, menvcfg, &Csr::menvcfg, 1, 1) // FIOM
+STATE_CSR(MCOUNTINHIBIT, 0x320, mcountinhibit, &Csr::mcountinhibit,
+          INHIBIT_MASK, INHIBIT_MASK)
 STATE_CSR(MSCRATCH, 0x340, mscratch, &Csr::mscratch)
 STATE_CSR(MEPC, 0x341, mepc, &Csr::mepc, EPC_MASK, EPC_MASK)
 STATE_CSR(MCAUSE, 0x342, mcause, &Csr::mcause)

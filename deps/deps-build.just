@@ -32,6 +32,17 @@ build:
     cp -f "$softfloat"/source/include/{softfloat,softfloat_types}.h "$INSTALL_DIR/include/softfloat/"
     cp -f "$build/softfloat.a" "$INSTALL_DIR/lib/libsoftfloat.a"
 
+    # RVISS provides the RISC-V reference core for DiffTest.
+    rviss="$INSTALL_DIR/repo/RVISS"
+    build="$rviss/build/core"
+    rm -rf "$build"
+    meson setup "$build" "$rviss" --buildtype=release \
+        -Dbuild_cli=false -Dsoftfloat_prefix="$INSTALL_DIR" \
+        -Dconfig="$PRJ_ROOT/deps/rviss/rviss.config" \
+        --prefix="$INSTALL_DIR" --libdir=lib
+    meson compile -C "$build" -j "$BUILD_JOBS"
+    meson install -C "$build" --no-rebuild
+
     # xxx placeholder for future dependency build targets. Adhere following rules when adding new dependencies:
     #
     #   - A brief description of the dependency should be added in the comment above the build commands.

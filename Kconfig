@@ -60,6 +60,25 @@ config SOFT_BACKEND_SV57
 
 endif
 
+menuconfig DIFFTEST
+    bool "Build the differential checker"
+    help
+      Pass --difftest to compare architectural events on a simulation top
+      that reports instruction retirements and traps.
+
+if DIFFTEST
+
+choice
+    prompt "Reference model"
+    default REF_RVISS
+
+config REF_RVISS
+    bool "RVISS (RV64GC, up to Sv39)"
+
+endchoice
+
+endif
+
 config SIM_ARGS
     string "Default simulator runtime arguments"
     default ""

@@ -11,6 +11,7 @@
 #ifdef CONFIG_SOFT_BACKEND
 
 #include "model/backend/bits.hpp"
+#include "model/backend/csr/csr.hpp"
 #include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
 #include "model/backend/port.hpp"
@@ -49,17 +50,18 @@ inline bool fp_round(ExecContext &ctx, unsigned rm) {
 
 inline void fp_begin() { softfloat_exceptionFlags = 0; }
 
-inline void fp_finish(ExecContext &ctx, bool writes_fpr) {
+inline ExecResult fp_finish(ExecContext &ctx, bool writes_fpr) {
   uint_fast8_t flags =
       static_cast<uint_fast8_t>(softfloat_exceptionFlags & FLAGS_MASK);
-  if (flags != 0) {
-    ctx.hart.csr.fflags |= flags;
+  ctx.hart.csr.fflags |= flags;
+  if (flags || writes_fpr)
     fp_dirty(ctx.hart);
-  }
-  if (writes_fpr) {
-    fp_dirty(ctx.hart);
-  }
   softfloat_exceptionFlags = 0;
+
+  // Accruing flags is an implicit CSR write, even when no new bit is set.
+  ExecResult result;
+  result.csr_write = CSR_FFLAGS;
+  return result;
 }
 
 inline ExecResult fp_require(ExecContext &ctx) {
@@ -74,7 +76,7 @@ inline ExecResult fp_require(ExecContext &ctx, unsigned rm) {
 }
 
 inline uint64_t fp32_read(const HartState &hart, uint8_t rs) {
-  uint64_t value = hart.fpr[rs];
+  uint64_t value = hart.fpr.read(rs);
   if ((value & FP32_BOX) != FP32_BOX) {
     return 0x7fc00000ull;
   }
@@ -82,15 +84,15 @@ inline uint64_t fp32_read(const HartState &hart, uint8_t rs) {
 }
 
 inline void fp32_write(HartState &hart, uint8_t rd, uint64_t value) {
-  hart.fpr[rd] = FP32_BOX | static_cast<uint32_t>(value);
+  hart.fpr.write(rd, FP32_BOX | static_cast<uint32_t>(value));
 }
 
 inline uint64_t fp64_read(const HartState &hart, uint8_t rs) {
-  return hart.fpr[rs];
+  return hart.fpr.read(rs);
 }
 
 inline void fp64_write(HartState &hart, uint8_t rd, uint64_t value) {
-  hart.fpr[rd] = value;
+  hart.fpr.write(rd, value);
 }
 
 inline uint64_t fp_sign(unsigned mant, unsigned exp) {
@@ -204,7 +206,7 @@ inline ExecResult store_fp(ExecContext &ctx, const SOperands &op, unsigned size,
   if (fault.fault)
     return fault;
   uint64_t addr = ctx.read(op.rs1) + op.imm;
-  uint64_t raw = ctx.hart.fpr[op.rs2];
+  uint64_t raw = ctx.hart.fpr.read(op.rs2);
   if (single) {
     raw = static_cast<uint32_t>(raw);
   }
@@ -228,8 +230,7 @@ inline ExecResult binary_fp(ExecContext &ctx, const FpBinaryOperands &op,
   } else {
     fp64_write(ctx.hart, op.rd, result);
   }
-  fp_finish(ctx, true);
-  return {};
+  return fp_finish(ctx, true);
 }
 
 inline ExecResult fma(ExecContext &ctx, const FpFmaOperands &op, bool single,
@@ -262,8 +263,7 @@ inline ExecResult fma(ExecContext &ctx, const FpFmaOperands &op, bool single,
     result = f64_mulAdd(float64_t{lhs}, float64_t{rhs}, float64_t{add}).v;
     fp64_write(ctx.hart, op.rd, result);
   }
-  fp_finish(ctx, true);
-  return {};
+  return fp_finish(ctx, true);
 }
 
 template <typename Op>
@@ -278,8 +278,7 @@ inline ExecResult to_int(ExecContext &ctx, const FpUnaryOperands &op, bool word,
     result = sext(result, 32);
   }
   ctx.hart.gpr.write(op.rd, result);
-  fp_finish(ctx, false);
-  return {};
+  return fp_finish(ctx, false);
 }
 
 template <typename Op>
@@ -296,8 +295,7 @@ inline ExecResult from_int(ExecContext &ctx, const FpUnaryOperands &op,
   } else {
     fp64_write(ctx.hart, op.rd, result);
   }
-  fp_finish(ctx, true);
-  return {};
+  return fp_finish(ctx, true);
 }
 
 inline ExecResult cmp(ExecContext &ctx, const ROperands &op, bool single,
@@ -311,8 +309,7 @@ inline ExecResult cmp(ExecContext &ctx, const ROperands &op, bool single,
   uint64_t rhs =
       single ? fp32_read(ctx.hart, op.rs2) : fp64_read(ctx.hart, op.rs2);
   ctx.hart.gpr.write(op.rd, operation(lhs, rhs) ? 1 : 0);
-  fp_finish(ctx, false);
-  return {};
+  return fp_finish(ctx, false);
 }
 
 inline ExecResult sgnj(ExecContext &ctx, const ROperands &op, bool single,

@@ -9,6 +9,8 @@
 #include "model/backend/hart.hpp"
 #include "model/backend/instr/operands.hpp"
 
+#include <optional>
+
 namespace backend {
 
 class HartPort;
@@ -24,8 +26,7 @@ struct ExecResult {
   bool mmio = false;
   bool fencei = false;
   bool flush = false;
-  bool wrote_cycle = false;
-  bool wrote_instret = false;
+  std::optional<uint16_t> csr_write;
 };
 
 inline ExecResult exec_fault(uint64_t cause, uint64_t tval) {

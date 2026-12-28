@@ -57,6 +57,13 @@ void Session::finish() {
   if (current_state == SessionState::NORMAL &&
       (dpi.failed() || sim_platform->has_error()))
     current_state = SessionState::ERROR;
+#ifdef CONFIG_DIFFTEST
+  if (current_state == SessionState::NORMAL && services.difftest &&
+      services.difftest->event_count() == 0) {
+    std::fprintf(stderr, "--difftest: no architectural events observed\n");
+    current_state = SessionState::INTERNAL_ERROR;
+  }
+#endif
   if (services.lightsss)
     services.lightsss->finish(current_state == SessionState::ERROR, cycle);
 }

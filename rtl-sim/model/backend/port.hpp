@@ -6,6 +6,9 @@
 
 #pragma once
 
+#include "model/data_access.hpp"
+#include "model/hart_inputs.hpp"
+
 #include <cstdint>
 
 class Memory;
@@ -13,10 +16,10 @@ class SoftMMU;
 class SoftCLINT;
 class SoftPLIC;
 class SoftUART;
+struct MMUContext;
 
 namespace backend {
 
-struct HartInputs;
 struct HartState;
 struct ExecResult;
 
@@ -30,6 +33,8 @@ public:
 
   // Advance the devices, then sample inputs before this step's MMIO accesses.
   HartInputs tick();
+  void clear_access() { accesses = {}; }
+  const DataAccesses &last_accesses() const { return accesses; }
   ExecResult load(const HartState &hart, uint64_t addr, unsigned size,
                   uint64_t &value);
   ExecResult store(HartState &hart, uint64_t addr, unsigned size,
@@ -42,8 +47,11 @@ public:
   void write_ram(uint64_t pa, unsigned size, uint64_t value);
 
 private:
-  ExecResult resolve(const HartState &hart, uint64_t addr, unsigned size,
+  ExecResult resolve(const MMUContext &ctx, uint64_t addr, unsigned size,
                      bool store, uint64_t &pa) const;
+  ExecResult access_scalar(const HartState &hart, uint64_t addr, unsigned size,
+                           bool store, uint64_t &data);
+  DataAccess write_fragment(uint64_t pa, unsigned size, uint64_t value);
   bool access_device(uint64_t pa, unsigned size, bool store, uint64_t &data);
 
   Memory &memory;
@@ -51,6 +59,7 @@ private:
   SoftCLINT &clint;
   SoftPLIC &plic;
   SoftUART &uart;
+  DataAccesses accesses{};
 };
 
 } // namespace backend

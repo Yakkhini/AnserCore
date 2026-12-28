@@ -22,6 +22,7 @@ private class SoftBackendDpi extends ExtModule {
   val taken     = IO(Output(Bool()))
   val flush     = IO(Output(Bool()))
   val fencei    = IO(Output(Bool()))
+  val sleeping  = IO(Output(Bool()))
   val privilege = IO(Output(UInt(8.W)))
   val mstatus   = IO(Output(UInt(64.W)))
   val satp      = IO(Output(UInt(64.W)))
@@ -35,14 +36,16 @@ class SoftBackend extends AnserModule {
   val frontend = IO(new BackendFrontendIO)
   val control  = IO(Output(new MMUControl))
 
-  // IBuffer holds a complete group until the last valid lane is consumed.
+  private val dpi = Module(new SoftBackendDpi)
+
+  // Keep the next slot in IBuffer while the hart waits for an interrupt.
   val lanes  = frontend.fromIFU
   val index  = RegInit(0.U(log2Ceil(DecodeWidth).W))
   val packet = lanes(index).bits
-  val valid  = lanes(index).valid && !reset.asBool
+  val valid  = lanes(index).valid && !reset.asBool && !dpi.sleeping
   val last   = index === PopCount(lanes.map(_.valid)) - 1.U
-  lanes.foreach(_.ready := last)
-  when(frontend.redirect.valid || last) {
+  lanes.foreach(_.ready := last && !dpi.sleeping)
+  when(frontend.redirect.valid || (valid && last)) {
     index := 0.U
   }.elsewhen(valid) {
     index := index + 1.U
@@ -57,7 +60,6 @@ class SoftBackend extends AnserModule {
   val rvc         = packet.inst(1, 0) =/= 3.U
   val fallThrough = pred.cfiPC + Mux(rvc, 1.U, 2.U)
 
-  private val dpi = Module(new SoftBackendDpi)
   dpi.clock     := clock
   dpi.reset     := reset.asBool
   dpi.resetPC   := resetPC

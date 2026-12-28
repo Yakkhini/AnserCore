@@ -7,6 +7,7 @@
 #include "dpi_c/context.hpp"
 #include "model/models.hpp"
 
+#include <array>
 #include <stdexcept>
 #include <string>
 
@@ -47,14 +48,30 @@ bool decode_bit(uint8_t raw, const char *field) {
   return raw != 0;
 }
 
+// The RTL sends both configuration words and all 16 addresses on each
+// request. Cache only their decoding, never a translation or a permission.
+using PMPWords = std::array<uint64_t, 18>;
+
+// Consume the borrowed PMP before the next decode on this thread.
+const PMP &decode_pmp(const PMPWords &words) {
+  static thread_local PMPWords last{};
+  static thread_local PMP protection;
+  if (last != words) {
+    protection = PMP(words.data(), words.data() + 2);
+    last = words;
+  }
+  return protection;
+}
+
 MMUContext context(uint8_t privilege, uint8_t mpp, uint8_t mprv,
-                   const uint64_t *cfg, const uint64_t *addr) {
-  MMUContext ctx{};
-  ctx.privilege = decode_privilege(privilege, "privilege");
-  ctx.mpp = decode_privilege(mpp, "mpp");
-  ctx.mprv = decode_bit(mprv, "mprv");
-  ctx.protection = PMP(cfg, addr);
-  return ctx;
+                   const PMPWords &words) {
+  return {decode_privilege(privilege, "privilege"),
+          decode_privilege(mpp, "mpp"),
+          decode_bit(mprv, "mprv"),
+          false,
+          false,
+          {},
+          decode_pmp(words)};
 }
 } // namespace
 
@@ -67,15 +84,14 @@ mmu_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t sum, uint8_t mxr,
         DpiLong pmpaddr11, DpiLong pmpaddr12, DpiLong pmpaddr13,
         DpiLong pmpaddr14, DpiLong pmpaddr15, uint8_t *page_fault,
         uint8_t *access_fault, DpiLong *physical_address) {
-  uint64_t pmp_cfg_regs[2] = {pmpcfg0, pmpcfg2};
-  uint64_t pmp_addr_regs[16] = {
-      pmpaddr0,  pmpaddr1,  pmpaddr2,  pmpaddr3,  pmpaddr4,  pmpaddr5,
-      pmpaddr6,  pmpaddr7,  pmpaddr8,  pmpaddr9,  pmpaddr10, pmpaddr11,
-      pmpaddr12, pmpaddr13, pmpaddr14, pmpaddr15,
+  PMPWords words = {
+      pmpcfg0,   pmpcfg2,   pmpaddr0,  pmpaddr1,  pmpaddr2,  pmpaddr3,
+      pmpaddr4,  pmpaddr5,  pmpaddr6,  pmpaddr7,  pmpaddr8,  pmpaddr9,
+      pmpaddr10, pmpaddr11, pmpaddr12, pmpaddr13, pmpaddr14, pmpaddr15,
   };
 
   auto result = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    auto ctx = context(privilege, mpp, mprv, pmp_cfg_regs, pmp_addr_regs);
+    auto ctx = context(privilege, mpp, mprv, words);
     ctx.sum = decode_bit(sum, "sum");
     ctx.mxr = decode_bit(mxr, "mxr");
     ctx.satp = SATP(satp);
@@ -95,19 +111,17 @@ pmp_req(uint8_t privilege, uint8_t mpp, uint8_t mprv, uint8_t length,
         DpiLong pmpaddr8, DpiLong pmpaddr9, DpiLong pmpaddr10,
         DpiLong pmpaddr11, DpiLong pmpaddr12, DpiLong pmpaddr13,
         DpiLong pmpaddr14, DpiLong pmpaddr15) {
-  uint64_t pmp_cfg_regs[2] = {pmpcfg0, pmpcfg2};
-  uint64_t pmp_addr_regs[16] = {
-      pmpaddr0,  pmpaddr1,  pmpaddr2,  pmpaddr3,  pmpaddr4,  pmpaddr5,
-      pmpaddr6,  pmpaddr7,  pmpaddr8,  pmpaddr9,  pmpaddr10, pmpaddr11,
-      pmpaddr12, pmpaddr13, pmpaddr14, pmpaddr15,
+  PMPWords words = {
+      pmpcfg0,   pmpcfg2,   pmpaddr0,  pmpaddr1,  pmpaddr2,  pmpaddr3,
+      pmpaddr4,  pmpaddr5,  pmpaddr6,  pmpaddr7,  pmpaddr8,  pmpaddr9,
+      pmpaddr10, pmpaddr11, pmpaddr12, pmpaddr13, pmpaddr14, pmpaddr15,
   };
 
   return DPIContext::invoke(__func__, [&](DPIContext &) {
     if (!length)
       invalid_field("length", length);
-    return SoftMMU::check_pmp(
-        {addr, length}, decode_access(kind),
-        context(privilege, mpp, mprv, pmp_cfg_regs, pmp_addr_regs));
+    return SoftMMU::check_pmp({addr, length}, decode_access(kind),
+                              context(privilege, mpp, mprv, words));
   });
 }
 

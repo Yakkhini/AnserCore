@@ -13,6 +13,10 @@
 #include <cstdint>
 #include <optional>
 
+// One outcome per hart step. A trap or a WFI wait does not retire an
+// instruction.
+enum class StepEvent { RETIRED, EXCEPTION, INTERRUPT, WAITING };
+
 struct StepRequest {
   uint64_t pc = 0;
   uint32_t inst = 0; // Raw encoding; only the low half is valid for RVC.
@@ -23,14 +27,23 @@ struct StepRequest {
 
 struct StepResult {
   uint64_t next_pc; // Architectural PC after exceptions and interrupts.
-  // Branch, jump or xRET target before interrupts. A not-taken branch
+  // Branch, jump or xRET target. A not-taken branch
   // still reports its target. Instructions without a target report zero.
   uint64_t branch_target;
   bool taken;
-  bool retired; // An interrupt after retirement does not undo the instruction.
-  bool flush;   // Refetch even if the predicted PC was correct.
+  StepEvent event;
+  bool sleeping;    // WFI retired; hold the next frontend slot until wakeup.
+  bool flush;       // Refetch even if the predicted PC was correct.
+  bool refresh_mmu; // The previous MMU control snapshot may be stale.
   bool fencei;
   bool mmio;
+
+  // Retired instruction effects. Read destination values before the next
+  // step or reset. CSR writes include implicit fflags updates before aliasing.
+  std::optional<uint8_t> gpr_write;
+  std::optional<uint8_t> fpr_write;
+  std::optional<uint16_t> csr_write;
+  bool status_changed;
 };
 
 // Packed CSR snapshot for the frontend.
