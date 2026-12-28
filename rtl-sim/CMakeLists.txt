@@ -63,7 +63,7 @@ if(CONFIG_REF_RVISS)
     target_sources(difftest PRIVATE service/difftest/ref/rviss.cpp)
     # Only the adapter sees RVISS headers, including its own autoconf.h.
     set_source_files_properties(service/difftest/ref/rviss.cpp PROPERTIES
-        INCLUDE_DIRECTORIES "${deps}/include;${deps}/include/rviss")
+        INCLUDE_DIRECTORIES "${deps}/include/rviss")
     target_link_libraries(difftest PRIVATE rviss_core)
 endif()
 

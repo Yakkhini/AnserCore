@@ -17,8 +17,6 @@
 // Keep RVISS configuration and C types private to this adapter.
 namespace rviss {
 extern "C" {
-#include <rviss/autoconf.h>
-
 #include <cpu/interrupt.h>
 #include <cpu/step.h>
 #include <memory/ram.h>

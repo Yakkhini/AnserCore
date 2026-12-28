@@ -184,7 +184,7 @@
               };
 
               clang-tidy-check = let
-                # Generate a independent config only used for clang-tidy to add autoconf.h into include path.
+                # Generate rtl-sim's default autoconf.h for standalone clang-tidy checks.
                 defaults = pkgs.runCommand "rtlsim-default-config" {} ''
                   mkdir -p "$out"
                   ${pkgs.python3Packages.kconfiglib}/bin/genconfig --header-path "$out/autoconf.h" ${./Kconfig}
@@ -194,7 +194,10 @@
                 name = "clang-tidy-check";
                 language = "system";
                 files = "^rtl-sim/.*[.](cpp|hpp)$";
-                excludes = ["^rtl-sim/platform/verilator/verilator[.]cpp$"]; # Needs generated VTop.h.
+                excludes = [
+                  "^rtl-sim/platform/verilator/verilator[.]cpp$" # Needs generated VTop.h.
+                  "^rtl-sim/service/difftest/ref/rviss[.]cpp$" # Needs installed RVISS headers, including rviss/autoconf.h.
+                ];
                 entry = ''sh -c 'exec ${pkgs.clang-tools}/bin/clang-tidy --quiet "$@" -- -Irtl-sim -I${defaults}' --'';
               };
 
