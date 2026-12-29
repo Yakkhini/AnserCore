@@ -12,7 +12,6 @@
 #include <cstdint>
 #include <memory>
 
-class Memory;
 class OptionSet;
 class SimState;
 
@@ -24,7 +23,7 @@ struct ServiceConfig {
 };
 
 struct Services {
-  Services(const ServiceConfig &config, Memory &memory, SimState &state);
+  Services(const ServiceConfig &config, SimState &state);
   Services(const Services &) = delete;
   Services &operator=(const Services &) = delete;
   Services(Services &&) = delete;

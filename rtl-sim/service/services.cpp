@@ -13,9 +13,8 @@ void ServiceConfig::register_options(OptionSet &options) {
   lightsss.register_options(options);
 }
 
-Services::Services(const ServiceConfig &config, Memory &memory, SimState &state)
+Services::Services(const ServiceConfig &config, SimState &state)
     : state(state) {
-  load_image(config.image, memory);
   if (config.lightsss.enabled)
     lightsss = std::make_unique<LightSSSService>(config.lightsss);
 }

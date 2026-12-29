@@ -10,6 +10,7 @@
 #include "dpi_c/context.hpp"
 #include "model/models.hpp"
 #include "platform/platform.hpp"
+#include "service/image/image.hpp"
 #include "service/services.hpp"
 #include "session/config.hpp"
 #include "session/options.hpp"
@@ -33,7 +34,9 @@ int main(int argc, char **argv) {
   try {
     SimState state;
     Models models(config.models);
-    Services services(config.services, models.memory, state);
+    load_image(config.services.image, models.memory);
+
+    Services services(config.services, state);
     // Platform construction and teardown may both invoke DPI.
     DPIContext dpi(models, state);
     auto platform = create_platform(config.platform, argc, argv);
