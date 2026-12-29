@@ -6,24 +6,25 @@
 
 #pragma once
 
+#include "service/image/image.hpp"
 #include "service/lightsss/lightsss.hpp"
-#include "service/memory/memory.hpp"
 
 #include <cstdint>
 #include <memory>
 
+class Memory;
 class OptionSet;
 class SimState;
 
 struct ServiceConfig {
-  MemoryConfig memory;
+  ImageConfig image;
   LightSSSConfig lightsss;
 
   void register_options(OptionSet &options);
 };
 
 struct Services {
-  Services(const ServiceConfig &config, SimState &state);
+  Services(const ServiceConfig &config, Memory &memory, SimState &state);
   Services(const Services &) = delete;
   Services &operator=(const Services &) = delete;
   Services(Services &&) = delete;
@@ -36,8 +37,6 @@ struct Services {
   // Only when a checkpoint is due and the platform is quiescent.
   [[nodiscard]] CheckpointRole checkpoint() { return lightsss->checkpoint(); }
   void finish(uint64_t cycle);
-
-  MemoryService memory;
 
 private:
   SimState &state;

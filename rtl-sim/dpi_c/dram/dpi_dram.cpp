@@ -10,7 +10,6 @@
 
 #include "dpi_c/context.hpp"
 #include "model/models.hpp"
-#include "service/memory/memory.hpp"
 
 extern "C" void dram_tick() {
   DPIContext::invoke(__func__,
@@ -25,7 +24,7 @@ extern "C" unsigned char memory_request(DpiLong offset, unsigned int id,
     if (offset % LINE_BYTES)
       throw std::invalid_argument("unaligned 64-byte request at offset " +
                                   std::to_string(offset));
-    if (!dpi.memory.contains(offset, LINE_BYTES))
+    if (!dpi.models.memory.contains(offset, LINE_BYTES))
       throw std::out_of_range("request outside RAM at offset " +
                               std::to_string(offset));
     return dpi.models.dram->request(offset, is_write != 0, id);

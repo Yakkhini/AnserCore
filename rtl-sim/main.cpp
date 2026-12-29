@@ -32,10 +32,10 @@ int main(int argc, char **argv) {
 
   try {
     SimState state;
-    Services services(config.services, state);
-    Models models(config.models, services.memory);
+    Models models(config.models);
+    Services services(config.services, models.memory, state);
     // Platform construction and teardown may both invoke DPI.
-    DPIContext dpi(services.memory, models, state);
+    DPIContext dpi(models, state);
     auto platform = create_platform(config.platform, argc, argv);
     models.uart.set_output([](uint8_t byte) {
       std::putchar(byte);

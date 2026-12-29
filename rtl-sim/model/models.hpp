@@ -9,6 +9,7 @@
 #include <autoconf.h>
 
 #include <memory>
+#include <string>
 
 #ifdef CONFIG_SOFT_BACKEND
 #include "model/backend/backend.hpp"
@@ -17,29 +18,26 @@
 #include "model/device/plic.hpp"
 #include "model/device/uart.hpp"
 #include "model/dram/dram.hpp"
+#include "model/memory/memory.hpp"
 #include "model/mmu/mmu.hpp"
 
 class OptionSet;
 
 struct ModelConfig {
+  std::string ram_size = "256MB";
   DRAMConfig dram;
 
-  void register_options(OptionSet &options) { dram.register_options(options); }
+  void register_options(OptionSet &options);
 };
 
 struct Models {
-  Models(const ModelConfig &config, MemoryService &memory)
-      : mmu(memory),
-#ifdef CONFIG_SOFT_BACKEND
-        backend({memory, mmu, clint, plic, uart}, PMAParams::RAM_BASE),
-#endif
-        dram(create_dram(config.dram)) {
-  }
+  explicit Models(const ModelConfig &config);
 
-  // The backend's port refers to this instance's MMU and devices.
+  // The MMU and backend borrow models owned by this instance.
   Models(const Models &) = delete;
   Models &operator=(const Models &) = delete;
 
+  Memory memory;
   SoftMMU mmu;
   SoftCLINT clint;
   SoftPLIC plic;

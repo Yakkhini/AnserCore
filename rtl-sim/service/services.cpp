@@ -9,12 +9,13 @@
 #include "session/state.hpp"
 
 void ServiceConfig::register_options(OptionSet &options) {
-  memory.register_options(options);
+  image.register_options(options);
   lightsss.register_options(options);
 }
 
-Services::Services(const ServiceConfig &config, SimState &state)
-    : memory(config.memory), state(state) {
+Services::Services(const ServiceConfig &config, Memory &memory, SimState &state)
+    : state(state) {
+  load_image(config.image, memory);
   if (config.lightsss.enabled)
     lightsss = std::make_unique<LightSSSService>(config.lightsss);
 }

@@ -6,7 +6,7 @@
 
 #include "model/mmu/mmu.hpp"
 
-#include "service/memory/memory.hpp"
+#include "model/memory/memory.hpp"
 
 namespace {
 constexpr uint64_t PTE_VALID = 1ull << 0;

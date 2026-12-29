@@ -6,7 +6,7 @@
 
 #include "model/mmu/mmu.hpp"
 
-#include "service/memory/memory.hpp"
+#include "model/memory/memory.hpp"
 
 #include <stdexcept>
 #include <string>
@@ -67,9 +67,9 @@ PrivilegeMode MMUContext::effective(AccessType kind) const {
   return privilege;
 }
 
-SoftMMU::SoftMMU(MemoryService &memory) : ram(memory) {
+SoftMMU::SoftMMU(const Memory &memory) : ram(memory) {
   constexpr uint64_t PA_LIMIT = 1ull << MMUParams::PA_BITS;
-  if (RAM_BASE >= PA_LIMIT || ram.ram_bytes() > PA_LIMIT - RAM_BASE)
+  if (RAM_BASE >= PA_LIMIT || ram.size() > PA_LIMIT - RAM_BASE)
     throw std::invalid_argument(
         "RAM window exceeds MMU physical address width");
 }

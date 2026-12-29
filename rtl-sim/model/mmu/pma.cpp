@@ -6,7 +6,7 @@
 
 #include "model/mmu/mmu.hpp"
 
-#include "service/memory/memory.hpp"
+#include "model/memory/memory.hpp"
 
 PMAResponse SoftMMU::check_pma(PhysicalRequest req) const {
   if (!req.bytes)

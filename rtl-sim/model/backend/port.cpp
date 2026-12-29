@@ -11,8 +11,8 @@
 #include "model/device/clint.hpp"
 #include "model/device/plic.hpp"
 #include "model/device/uart.hpp"
+#include "model/memory/memory.hpp"
 #include "model/mmu/mmu.hpp"
-#include "service/memory/memory.hpp"
 
 #include <stdexcept>
 

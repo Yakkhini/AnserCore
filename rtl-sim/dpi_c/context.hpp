@@ -16,18 +16,15 @@
 
 using DpiLong = unsigned long long; // SystemVerilog longint unsigned
 
-class MemoryService;
 struct Models;
 
 // Bind callbacks before platform reset and keep them bound through teardown.
 class DPIContext {
 public:
-  MemoryService &memory;
   Models &models;
   SimState &state;
 
-  DPIContext(MemoryService &memory, Models &models, SimState &state)
-      : memory(memory), models(models), state(state) {
+  DPIContext(Models &models, SimState &state) : models(models), state(state) {
     if (active)
       throw std::logic_error("a DPI context is already bound");
     active = this;
