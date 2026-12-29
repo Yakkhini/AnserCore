@@ -6,57 +6,52 @@
 
 #include "session/session.hpp"
 
-#include <cstdio>
+#include "dpi_c/context.hpp"
+#include "platform/platform.hpp"
+#include "service/services.hpp"
 
-Session::Session(int argc, char **argv)
-    : current_state(SessionState::NORMAL), services(), models(services.memory),
-      dpi(services.memory, models), sim_platform(create_platform(argc, argv)) {
-  models.uart.set_output([](uint8_t byte) {
-    std::putchar(byte);
-    std::fflush(stdout);
-  });
-  if (!services.lightsss)
-    sim_platform->open_waveform();
-  sim_platform->reset();
+Session::Session(Platform &platform, const DPIContext &dpi, Services &services)
+    : platform(platform), dpi(dpi), services(services) {
+  if (!services.defer_waveform())
+    platform.open_waveform();
+  platform.reset();
 }
 
 bool Session::checkpoint() {
-  sim_platform->prepare_clone();
-  auto role = services.lightsss->checkpoint();
-  sim_platform->at_clone();
+  platform.prepare_clone();
+  auto role = services.checkpoint();
+  platform.at_clone();
   if (role == CheckpointRole::REPLAY)
-    sim_platform->open_waveform();
+    platform.open_waveform();
   return role != CheckpointRole::ERROR;
 }
 
 void Session::run() {
   current_state = SessionState::RUNNING;
-  auto *lightsss = services.lightsss.get();
   for (;;) {
     // A failing tick can also signal finish or reach the replay limit.
-    if (dpi.failed() || sim_platform->has_error()) {
+    if (dpi.failed() || platform.has_error()) {
       current_state = SessionState::ERROR;
       return;
     }
-    if (sim_platform->has_finished() ||
-        (lightsss && lightsss->replay_complete(cycle))) {
+    auto action = services.poll(cycle);
+    if (platform.has_finished() || action == Services::Action::STOP) {
       current_state = SessionState::NORMAL;
       return;
     }
-    if (lightsss && lightsss->checkpoint_due() && !checkpoint()) {
+    if (action == Services::Action::CHECKPOINT && !checkpoint()) {
       current_state = SessionState::INTERNAL_ERROR;
       return;
     }
-    sim_platform->tick();
+    platform.tick();
     ++cycle;
   }
 }
 
 void Session::finish() {
-  sim_platform->finish();
+  platform.finish();
   if (current_state == SessionState::NORMAL &&
-      (dpi.failed() || sim_platform->has_error()))
+      (dpi.failed() || platform.has_error()))
     current_state = SessionState::ERROR;
-  if (services.lightsss)
-    services.lightsss->finish(current_state == SessionState::ERROR, cycle);
+  services.finish(current_state == SessionState::ERROR, cycle);
 }

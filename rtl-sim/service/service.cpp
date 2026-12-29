@@ -12,3 +12,16 @@ void register_service_options(OptionSet &options) {
 }
 
 Services::Services() : memory(create_memory()), lightsss(create_lightsss()) {}
+
+Services::Action Services::poll(uint64_t cycle) const {
+  if (!lightsss)
+    return Action::TICK;
+  if (lightsss->replay_complete(cycle))
+    return Action::STOP;
+  return lightsss->checkpoint_due() ? Action::CHECKPOINT : Action::TICK;
+}
+
+void Services::finish(bool error, uint64_t cycle) {
+  if (lightsss)
+    lightsss->finish(error, cycle);
+}

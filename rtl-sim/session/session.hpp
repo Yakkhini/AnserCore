@@ -8,12 +8,10 @@
 #define SIM_SESSION_SESSION_HPP
 
 #include <cstdint>
-#include <memory>
 
-#include "dpi_c/context.hpp"
-#include "model/models.hpp"
-#include "platform/platform.hpp"
-#include "service/services.hpp"
+class DPIContext;
+class Platform;
+struct Services;
 
 enum class SessionState {
   RUNNING,
@@ -24,7 +22,9 @@ enum class SessionState {
 
 class Session {
 public:
-  explicit Session(int argc, char **argv);
+  Session(Platform &platform, const DPIContext &dpi, Services &services);
+  Session(const Session &) = delete;
+  Session &operator=(const Session &) = delete;
 
   void run();
   void finish();
@@ -33,14 +33,12 @@ public:
 private:
   bool checkpoint();
 
-  SessionState current_state;
+  Platform &platform;
+  const DPIContext &dpi;
+  Services &services;
+  SessionState current_state = SessionState::NORMAL;
   // Completed ticks since reset, inherited by each checkpoint.
   uint64_t cycle = 0;
-  Services services;
-  // Platform reset and teardown can invoke DPI while models are live.
-  Models models;
-  DPIContext dpi;
-  std::unique_ptr<Platform> sim_platform;
 };
 
 #endif
