@@ -51,7 +51,8 @@ sim-build:
     mkdir -p "{{ BUILD_DIR }}/include"
     genconfig --header-path "{{ BUILD_DIR }}/include/autoconf.h"
     build="{{ BUILD_DIR }}/sim/$CONFIG_SIM_COMPILER"
-    cmake -S "{{ PRJ_ROOT }}/rtl-sim" -B "$build" -G Ninja -DCMAKE_CXX_COMPILER="$CONFIG_SIM_CXX"
+    cmake -S "{{ PRJ_ROOT }}/rtl-sim" -B "$build" -G Ninja \
+        -DCMAKE_CXX_COMPILER="$CONFIG_SIM_CXX" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     cmake --build "$build" --parallel "{{ BUILD_JOBS }}"
     mkdir -p "{{ INSTALL_DIR }}/bin"
     cmake -E copy_if_different "$build/ansercore" "{{ INSTALL_DIR }}/bin/ansercore"
