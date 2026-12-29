@@ -6,42 +6,46 @@
 
 #include "session/session.hpp"
 
-#include "dpi_c/context.hpp"
 #include "platform/platform.hpp"
 #include "service/services.hpp"
+#include "session/state.hpp"
 
-Session::Session(Platform &platform, const DPIContext &dpi, Services &services)
-    : platform(platform), dpi(dpi), services(services) {
+Session::Session(Platform &platform, Services &services, SimState &state)
+    : platform(platform), services(services), state(state) {
   if (!services.defer_waveform())
     platform.open_waveform();
   platform.reset();
 }
 
-bool Session::checkpoint() {
+void Session::checkpoint() {
   platform.prepare_clone();
-  auto role = services.checkpoint();
+  bool replay = false;
+  try {
+    replay = services.checkpoint() == CheckpointRole::REPLAY;
+  } catch (...) {
+    // Resume the platform and run RTL final blocks before reporting the error.
+    state.defer_error();
+  }
   platform.at_clone();
-  if (role == CheckpointRole::REPLAY)
+  if (replay)
     platform.open_waveform();
-  return role != CheckpointRole::ERROR;
 }
 
 void Session::run() {
-  current_state = SessionState::RUNNING;
   for (;;) {
-    // A failing tick can also signal finish or reach the replay limit.
-    if (dpi.failed() || platform.has_error()) {
-      current_state = SessionState::ERROR;
+    if (platform.has_error())
+      state.fail();
+    else if (platform.has_finished())
+      state.request_stop();
+
+    services.on_cycle(cycle);
+    if (!state.running())
       return;
-    }
-    auto action = services.on_cycle(cycle);
-    if (platform.has_finished() || action == Services::Action::STOP) {
-      current_state = SessionState::NORMAL;
-      return;
-    }
-    if (action == Services::Action::CHECKPOINT && !checkpoint()) {
-      current_state = SessionState::INTERNAL_ERROR;
-      return;
+
+    if (services.checkpoint_due()) {
+      checkpoint();
+      if (!state.running())
+        return;
     }
     platform.tick();
     ++cycle;
@@ -50,8 +54,8 @@ void Session::run() {
 
 void Session::finish() {
   platform.finish();
-  if (current_state == SessionState::NORMAL &&
-      (dpi.failed() || platform.has_error()))
-    current_state = SessionState::ERROR;
-  services.finish(current_state == SessionState::ERROR, cycle);
+  state.rethrow_error();
+  if (platform.has_error())
+    state.fail();
+  services.finish(cycle);
 }

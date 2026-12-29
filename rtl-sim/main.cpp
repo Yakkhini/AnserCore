@@ -13,6 +13,7 @@
 #include "service/services.hpp"
 #include "session/options.hpp"
 #include "session/session.hpp"
+#include "session/state.hpp"
 
 int main(int argc, char **argv) {
   ServiceConfig service_config;
@@ -31,22 +32,25 @@ int main(int argc, char **argv) {
   }
 
   try {
-    Services services(service_config);
+    SimState state;
+    Services services(service_config, state);
     Models models(services.memory);
     // Platform construction and teardown may both invoke DPI.
-    DPIContext dpi(services.memory, models);
+    DPIContext dpi(services.memory, models, state);
     auto platform = create_platform(argc, argv);
     models.uart.set_output([](uint8_t byte) {
       std::putchar(byte);
       std::fflush(stdout);
     });
 
-    Session simulation(*platform, dpi, services);
+    Session simulation(*platform, services, state);
     simulation.run();
     simulation.finish();
-    return simulation.state() != SessionState::NORMAL;
+    return state.failed();
   } catch (const std::exception &error) {
     std::fprintf(stderr, "%s\n", error.what());
-    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "unknown simulator error\n");
   }
+  return 1;
 }

@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <ctime>
 #include <stdexcept>
+#include <system_error>
 
 #include "session/options.hpp"
 
@@ -55,17 +56,16 @@ bool LightSSSService::checkpoint_due() const {
 CheckpointRole LightSSSService::checkpoint() {
   // A cycle number starts replay; EOF discards the checkpoint.
   int channel[2];
-  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, channel) < 0) {
-    std::perror("LightSSS socketpair");
-    return CheckpointRole::ERROR;
-  }
+  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, channel) < 0)
+    throw std::system_error(errno, std::generic_category(),
+                            "LightSSS socketpair");
   flush_stdio();
   pid_t pid = fork();
   if (pid < 0) {
-    std::perror("LightSSS fork");
+    int error = errno;
     close(channel[0]);
     close(channel[1]);
-    return CheckpointRole::ERROR;
+    throw std::system_error(error, std::generic_category(), "LightSSS fork");
   }
   if (pid > 0) {
     close(channel[1]);

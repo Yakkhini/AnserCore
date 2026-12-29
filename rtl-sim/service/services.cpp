@@ -6,27 +6,29 @@
 
 #include "service/services.hpp"
 
+#include "session/state.hpp"
+
 void ServiceConfig::register_options(OptionSet &options) {
   memory.register_options(options);
   lightsss.register_options(options);
 }
 
-Services::Services(const ServiceConfig &config) : memory(config.memory) {
+Services::Services(const ServiceConfig &config, SimState &state)
+    : memory(config.memory), state(state) {
   if (config.lightsss.enabled)
     lightsss = std::make_unique<LightSSSService>(config.lightsss);
 }
 
-Services::Action Services::on_cycle(uint64_t cycle) const {
-  if (lightsss) {
-    if (lightsss->replay_complete(cycle))
-      return Action::STOP;
-    if (lightsss->checkpoint_due())
-      return Action::CHECKPOINT;
-  }
-  return Action::TICK;
+void Services::on_cycle(uint64_t cycle) {
+  if (lightsss && lightsss->replay_complete(cycle))
+    state.request_stop();
 }
 
-void Services::finish(bool error, uint64_t cycle) {
+bool Services::checkpoint_due() const {
+  return lightsss && lightsss->checkpoint_due();
+}
+
+void Services::finish(uint64_t cycle) {
   if (lightsss)
-    lightsss->finish(error, cycle);
+    lightsss->finish(state.failed(), cycle);
 }

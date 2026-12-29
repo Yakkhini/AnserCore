@@ -13,7 +13,7 @@
 
 class OptionSet;
 
-enum class CheckpointRole { PARENT, REPLAY, ERROR };
+enum class CheckpointRole { PARENT, REPLAY };
 
 struct LightSSSConfig {
   bool enabled = false;

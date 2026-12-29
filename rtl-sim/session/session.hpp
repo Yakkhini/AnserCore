@@ -9,34 +9,25 @@
 
 #include <cstdint>
 
-class DPIContext;
 class Platform;
+class SimState;
 struct Services;
-
-enum class SessionState {
-  RUNNING,
-  NORMAL,
-  ERROR,          // Simulation failure eligible for replay.
-  INTERNAL_ERROR, // Simulator failure; finish without replay.
-};
 
 class Session {
 public:
-  Session(Platform &platform, const DPIContext &dpi, Services &services);
+  Session(Platform &platform, Services &services, SimState &state);
   Session(const Session &) = delete;
   Session &operator=(const Session &) = delete;
 
   void run();
   void finish();
-  SessionState state() const { return current_state; }
 
 private:
-  bool checkpoint();
+  void checkpoint();
 
   Platform &platform;
-  const DPIContext &dpi;
   Services &services;
-  SessionState current_state = SessionState::NORMAL;
+  SimState &state;
   // Completed ticks since reset, inherited by each checkpoint.
   uint64_t cycle = 0;
 };

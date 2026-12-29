@@ -13,6 +13,7 @@
 #include <memory>
 
 class OptionSet;
+class SimState;
 
 struct ServiceConfig {
   MemoryConfig memory;
@@ -22,23 +23,23 @@ struct ServiceConfig {
 };
 
 struct Services {
-  explicit Services(const ServiceConfig &config);
+  Services(const ServiceConfig &config, SimState &state);
   Services(const Services &) = delete;
   Services &operator=(const Services &) = delete;
   Services(Services &&) = delete;
   Services &operator=(Services &&) = delete;
 
-  enum class Action { TICK, CHECKPOINT, STOP };
-
   bool defer_waveform() const { return lightsss != nullptr; }
   // At cycle boundaries, starting at zero before the first post-reset tick.
-  [[nodiscard]] Action on_cycle(uint64_t cycle) const;
-  // Only after on_cycle requests a checkpoint and the platform is quiescent.
+  void on_cycle(uint64_t cycle);
+  [[nodiscard]] bool checkpoint_due() const;
+  // Only when a checkpoint is due and the platform is quiescent.
   [[nodiscard]] CheckpointRole checkpoint() { return lightsss->checkpoint(); }
-  void finish(bool error, uint64_t cycle);
+  void finish(uint64_t cycle);
 
   MemoryService memory;
 
 private:
+  SimState &state;
   std::unique_ptr<LightSSSService> lightsss;
 };

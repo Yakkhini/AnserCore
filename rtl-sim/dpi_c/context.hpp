@@ -6,9 +6,12 @@
 
 #pragma once
 
-#include <atomic>
+#include "session/state.hpp"
+
 #include <cstdio>
+#include <new>
 #include <stdexcept>
+#include <system_error>
 #include <type_traits>
 
 using DpiLong = unsigned long long; // SystemVerilog longint unsigned
@@ -21,9 +24,10 @@ class DPIContext {
 public:
   MemoryService &memory;
   Models &models;
+  SimState &state;
 
-  DPIContext(MemoryService &memory, Models &models)
-      : memory(memory), models(models) {
+  DPIContext(MemoryService &memory, Models &models, SimState &state)
+      : memory(memory), models(models), state(state) {
     if (active)
       throw std::logic_error("a DPI context is already bound");
     active = this;
@@ -31,8 +35,6 @@ public:
   ~DPIContext() { active = nullptr; }
   DPIContext(const DPIContext &) = delete;
   DPIContext &operator=(const DPIContext &) = delete;
-
-  bool failed() const { return error.load(); }
 
   // Never propagate a C++ exception across the DPI boundary. Return zeroed
   // outputs until Session regains control and stops the simulation.
@@ -43,24 +45,25 @@ public:
       std::fprintf(stderr, "%s: no active DPI context\n", name);
       return Result();
     }
-    if (active->failed())
+    if (active->state.failed())
       return Result();
+    // Model checks are replayable. Host resource errors must instead
+    // reach main after the callbacks return.
     try {
       return callback(*active);
+    } catch (const std::system_error &) {
+      active->state.defer_error();
+    } catch (const std::bad_alloc &) {
+      active->state.defer_error();
     } catch (const std::exception &e) {
-      active->fail(name, e.what());
+      if (active->state.fail())
+        std::fprintf(stderr, "%s: %s\n", name, e.what());
     } catch (...) {
-      active->fail(name, "unknown exception");
+      active->state.defer_error();
     }
     return Result();
   }
 
 private:
-  void fail(const char *name, const char *reason) noexcept {
-    if (!error.exchange(true))
-      std::fprintf(stderr, "%s: %s\n", name, reason);
-  }
-
   inline static DPIContext *active = nullptr;
-  std::atomic<bool> error{false};
 };
