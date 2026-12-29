@@ -9,7 +9,6 @@
 #include <autoconf.h>
 
 #include <memory>
-#include <string>
 
 #ifdef CONFIG_SOFT_BACKEND
 #include "model/backend/backend.hpp"
@@ -18,13 +17,14 @@
 #include "model/device/plic.hpp"
 #include "model/device/uart.hpp"
 #include "model/dram/dram.hpp"
+#include "model/memory/config.hpp"
 #include "model/memory/memory.hpp"
 #include "model/mmu/mmu.hpp"
 
 class OptionSet;
 
 struct ModelConfig {
-  std::string ram_size = "256MB";
+  MemoryConfig memory;
   DRAMConfig dram;
 
   void register_options(OptionSet &options);
