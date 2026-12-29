@@ -17,7 +17,7 @@
 #include <iomanip>
 #include <iostream>
 #include <memory>
-#include <optional>
+#include <unordered_map>
 #include <vector>
 
 namespace mbmb {
@@ -95,7 +95,8 @@ struct WritebackEvent {
 class MemBlockHarness {
 public:
   MemBlockHarness(const TraceBundle &trace, const SimConfig &cfg)
-      : trace_(trace), cfg_(cfg), ctx_(std::make_unique<VerilatedContext>()),
+      : trace_(trace), page_table_(trace.page_table), cfg_(cfg),
+        ctx_(std::make_unique<VerilatedContext>()),
         dut_(std::make_unique<VMemBlock>(ctx_.get())) {
     if (cfg_.dump_trace) {
       ctx_->traceEverOn(true);
@@ -125,115 +126,168 @@ public:
     step_cycle();
   }
 
-  bool execute_op(const LoadOp &op) {
+  bool execute_case(const TestCase &tc) {
     wb_events_.clear();
     uint64_t l2_reqs_before = l2_req_count_;
-    uint64_t refills_before = refill_wakeup_count_;
 
-    // Drive issue on the selected load pipeline until handshake fires.
-    bool fired = false;
-    uint64_t wait_guard = 0;
-    while (!fired) {
-      drive_issue(op, true);
+    // Issue all ops in tc (1 or 2 ops in parallel across pipe 0 and pipe 1).
+    std::vector<bool> fired(tc.ops.size(), false);
+    uint64_t issue_guard = 0;
+    while (true) {
+      bool all_fired = true;
+      clear_issue();
+      for (size_t i = 0; i < tc.ops.size(); ++i) {
+        if (!fired[i]) {
+          drive_issue(tc.ops[i], true);
+          all_fired = false;
+        }
+      }
+      if (all_fired) {
+        break;
+      }
       dut_->eval();
-      bool ready = (op.pipe == 0) ? dut_->io_loadIssue_0_ready
-                                  : dut_->io_loadIssue_1_ready;
-      fired = ready;
+      for (size_t i = 0; i < tc.ops.size(); ++i) {
+        if (!fired[i]) {
+          bool ready = (tc.ops[i].pipe == 0) ? dut_->io_loadIssue_0_ready
+                                             : dut_->io_loadIssue_1_ready;
+          if (ready) {
+            fired[i] = true;
+          }
+        }
+      }
       step_cycle();
-      if (++wait_guard > 200) {
-        std::cerr << "[FAIL] " << op.name
+      if (++issue_guard > 200) {
+        std::cerr << "[FAIL] " << tc.name
                   << ": timed out waiting for loadIssue ready\n";
         return false;
       }
     }
-    drive_issue(op, false);
+    clear_issue();
 
-    // Wait for S1 and S2 to complete (2 additional cycles after S0 fire).
-    step_cycle(); // S1
-    step_cycle(); // S2
+    // Optional write-back stall injection to verify S2 backpressure replay.
+    if (tc.wb_stall_cycles > 0) {
+      dut_->io_loadWB_0_ready = 0;
+      dut_->io_loadWB_1_ready = 0;
+      for (unsigned i = 0; i < tc.wb_stall_cycles; ++i) {
+        step_cycle();
+      }
+      dut_->io_loadWB_0_ready = 1;
+      dut_->io_loadWB_1_ready = 1;
+    }
 
-    if (op.expect_tlb_miss || op.expect_tlb_fault) {
-      // Wait a few extra cycles to ensure no spurious L2 request or writeback.
+    // Count expected write-backs.
+    size_t expected_wbs = 0;
+    for (const auto &op : tc.ops) {
+      if (!op.expect_no_wb) {
+        ++expected_wbs;
+      }
+    }
+
+    if (expected_wbs == 0) {
+      for (unsigned i = 0; i < 12; ++i) {
+        step_cycle();
+      }
+      if (!wb_events_.empty()) {
+        std::cerr << "[FAIL] " << tc.name << ": expected 0 writebacks, got "
+                  << wb_events_.size() << "\n";
+        return false;
+      }
+    } else {
+      uint64_t guard = 0;
+      while (wb_events_.size() < expected_wbs) {
+        step_cycle();
+        if (++guard > 250) {
+          std::cerr << "[FAIL] " << tc.name
+                    << ": timed out waiting for writeback ("
+                    << wb_events_.size() << "/" << expected_wbs << ")\n";
+          return false;
+        }
+      }
+      // Step a couple extra cycles to make sure no duplicate writeback occurs.
       for (unsigned i = 0; i < 4; ++i) {
         step_cycle();
       }
-      if (!wb_events_.empty()) {
-        std::cerr << "[FAIL] " << op.name
-                  << ": unexpected writeback on TLB miss/fault\n";
+      if (wb_events_.size() != expected_wbs) {
+        std::cerr << "[FAIL] " << tc.name << ": expected " << expected_wbs
+                  << " writeback(s), got " << wb_events_.size() << "\n";
         return false;
       }
-      if (l2_req_count_ != l2_reqs_before) {
-        std::cerr
-            << "[FAIL] " << op.name
-            << ": unexpected L2 request on TLB miss/fault (s1_kill failed)\n";
-        return false;
-      }
-      std::cout << "[PASS] " << op.name << " (killed in S1 as expected)\n";
-      return true;
     }
 
-    if (op.expect_cache_miss) {
-      if (!wb_events_.empty()) {
-        std::cerr << "[FAIL] " << op.name
-                  << ": unexpected writeback on expected cold cache miss\n";
-        return false;
-      }
-      if (op.wait_refill_after) {
-        uint64_t guard = 0;
-        while (refill_wakeup_count_ == refills_before) {
-          step_cycle();
-          if (++guard > 200) {
-            std::cerr << "[FAIL] " << op.name
-                      << ": timed out waiting for DCache refillWakeup\n";
-            return false;
-          }
-        }
-        // Let refill installation settle for one cycle before next lookup.
-        step_cycle();
-      }
-      if (l2_req_count_ == l2_reqs_before) {
-        std::cerr << "[FAIL] " << op.name
-                  << ": expected L2 ReadShared request on cold miss\n";
-        return false;
-      }
-      std::cout << "[PASS] " << op.name << " (miss -> L2 refill completed)\n";
-      return true;
-    }
-
-    // Expected DCache hit: verify exact writeback payload on the right pipe.
-    if (wb_events_.size() != 1) {
-      std::cerr << "[FAIL] " << op.name << ": expected 1 writeback, got "
-                << wb_events_.size() << "\n";
-      return false;
-    }
-    const auto &wb = wb_events_.front();
-    if (wb.pipe != op.pipe || wb.data != op.expected_data ||
-        wb.rob_idx != op.rob_idx || wb.prd_idx != op.prd_idx ||
-        wb.rf_write_enable != op.rf_write_enable) {
-      std::cerr << "[FAIL] " << op.name << ": writeback mismatch\n"
-                << "  expected: pipe=" << static_cast<int>(op.pipe)
-                << " data=0x" << std::hex << std::setw(16) << std::setfill('0')
-                << op.expected_data << std::dec << " rob=" << op.rob_idx
-                << " prd=" << op.prd_idx << " rfWen=" << op.rf_write_enable
-                << "\n"
-                << "  actual:   pipe=" << static_cast<int>(wb.pipe)
-                << " data=0x" << std::hex << std::setw(16) << std::setfill('0')
-                << wb.data << std::dec << " rob=" << wb.rob_idx
-                << " prd=" << wb.prd_idx << " rfWen=" << wb.rf_write_enable
-                << "\n";
+    // Verify L2 request count if specified.
+    uint64_t l2_delta = l2_req_count_ - l2_reqs_before;
+    if (tc.expected_l2_reqs >= 0 &&
+        l2_delta != static_cast<uint64_t>(tc.expected_l2_reqs)) {
+      std::cerr << "[FAIL] " << tc.name
+                << ": expected l2_reqs delta=" << tc.expected_l2_reqs
+                << ", got " << l2_delta << "\n";
       return false;
     }
 
-    std::cout << "[PASS] " << op.name << " data=0x" << std::hex << std::setw(16)
-              << std::setfill('0') << wb.data << std::dec << "\n";
+    // Verify write-back payloads (matched by rob_idx since replay can use
+    // either load pipe).
+    std::unordered_map<uint64_t, WritebackEvent> wb_by_rob;
+    for (const auto &wb : wb_events_) {
+      wb_by_rob[wb.rob_idx] = wb;
+    }
+
+    for (const auto &op : tc.ops) {
+      if (op.expect_no_wb) {
+        continue;
+      }
+      auto it = wb_by_rob.find(op.rob_idx);
+      if (it == wb_by_rob.end()) {
+        std::cerr << "[FAIL] " << tc.name
+                  << ": missing writeback for rob=" << op.rob_idx << "\n";
+        return false;
+      }
+      const auto &wb = it->second;
+      if (wb.data != op.expected_data || wb.prd_idx != op.prd_idx ||
+          wb.rf_write_enable != op.rf_write_enable) {
+        std::cerr << "[FAIL] " << tc.name << " (" << op.name
+                  << "): writeback mismatch\n"
+                  << "  expected: data=0x" << std::hex << std::setw(16)
+                  << std::setfill('0') << op.expected_data << std::dec
+                  << " prd=" << op.prd_idx << " rfWen=" << op.rf_write_enable
+                  << "\n"
+                  << "  actual:   data=0x" << std::hex << std::setw(16)
+                  << std::setfill('0') << wb.data << std::dec
+                  << " prd=" << wb.prd_idx << " rfWen=" << wb.rf_write_enable
+                  << "\n";
+        return false;
+      }
+    }
+
+    // Verify age ordering for bank conflict test.
+    if (tc.expect_second_wb_first && tc.ops.size() == 2) {
+      uint64_t c0 = wb_by_rob.at(tc.ops[0].rob_idx).cycle;
+      uint64_t c1 = wb_by_rob.at(tc.ops[1].rob_idx).cycle;
+      if (!(c1 < c0)) {
+        std::cerr << "[FAIL] " << tc.name
+                  << ": expected older load (rob=" << tc.ops[1].rob_idx
+                  << ", cycle=" << c1 << ") to write back before younger load ("
+                  << "rob=" << tc.ops[0].rob_idx << ", cycle=" << c0 << ")\n";
+        return false;
+      }
+    }
+
+    std::cout << "[PASS] " << tc.name;
+    if (expected_wbs == 1) {
+      std::cout << " data=0x" << std::hex << std::setw(16) << std::setfill('0')
+                << wb_events_.front().data << std::dec;
+    } else if (expected_wbs > 1) {
+      std::cout << " (" << expected_wbs << " wbs, l2_reqs=" << l2_delta << ")";
+    } else {
+      std::cout << " (no wb, l2_reqs=" << l2_delta << ")";
+    }
+    std::cout << "\n";
     return true;
   }
 
   void print_stats() const {
     std::cout << "\nSummary: cycles=" << cycle_ << " l2_reqs=" << l2_req_count_
               << " l2_evicts=" << l2_evt_count_
-              << " l2_compacks=" << l2_compack_count_
-              << " refill_wakeups=" << refill_wakeup_count_ << "\n";
+              << " l2_compacks=" << l2_compack_count_ << "\n";
   }
 
 private:
@@ -241,8 +295,7 @@ private:
     dut_->clock = 0;
     dut_->reset = 0;
 
-    dut_->io_loadIssue_0_valid = 0;
-    dut_->io_loadIssue_1_valid = 0;
+    clear_issue();
     dut_->io_loadWB_0_ready = 1;
     dut_->io_loadWB_1_ready = 1;
 
@@ -262,9 +315,11 @@ private:
     dut_->io_l2_rxRsp_valid = 0;
     dut_->io_l2_rxDat_valid = 0;
     dut_->io_l2_rxSnp_valid = 0;
+  }
 
-    dut_->io_refillWakeup_ready = 1;
-    dut_->io_loadReplay_ready = 1;
+  void clear_issue() {
+    dut_->io_loadIssue_0_valid = 0;
+    dut_->io_loadIssue_1_valid = 0;
   }
 
   void drive_issue(const LoadOp &op, bool valid) {
@@ -277,6 +332,8 @@ private:
       dut_->io_loadIssue_0_bits_imm = imm12;
       dut_->io_loadIssue_0_bits_signed = op.signed_ext ? 1 : 0;
       dut_->io_loadIssue_0_bits_size = static_cast<uint8_t>(op.size);
+      dut_->io_loadIssue_0_bits_lqIdx_flag = op.lq_idx.flag ? 1 : 0;
+      dut_->io_loadIssue_0_bits_lqIdx_value = op.lq_idx.value & 0xFU;
       set_wide100(dut_->io_loadIssue_0_bits_robIdx, op.rob_idx);
       set_wide100(dut_->io_loadIssue_0_bits_prdIdx, op.prd_idx);
       dut_->io_loadIssue_0_bits_rfWriteEnable = op.rf_write_enable ? 1 : 0;
@@ -287,16 +344,23 @@ private:
       dut_->io_loadIssue_1_bits_imm = imm12;
       dut_->io_loadIssue_1_bits_signed = op.signed_ext ? 1 : 0;
       dut_->io_loadIssue_1_bits_size = static_cast<uint8_t>(op.size);
+      dut_->io_loadIssue_1_bits_lqIdx_flag = op.lq_idx.flag ? 1 : 0;
+      dut_->io_loadIssue_1_bits_lqIdx_value = op.lq_idx.value & 0xFU;
       set_wide100(dut_->io_loadIssue_1_bits_robIdx, op.rob_idx);
       set_wide100(dut_->io_loadIssue_1_bits_prdIdx, op.prd_idx);
       dut_->io_loadIssue_1_bits_rfWriteEnable = op.rf_write_enable ? 1 : 0;
     }
   }
 
-  DtlbRespState lookup_dtlb(uint64_t vpn) const {
+  DtlbRespState lookup_dtlb(uint64_t vpn) {
     DtlbRespState resp{};
-    auto it = trace_.page_table.find(vpn);
-    if (it != trace_.page_table.end()) {
+    auto it = page_table_.find(vpn);
+    if (it != page_table_.end()) {
+      if (it->second.initial_misses > 0) {
+        --it->second.initial_misses;
+        resp.hit = false;
+        return resp;
+      }
       resp.ppn = it->second.ppn;
       resp.hit = true;
       resp.page_fault = it->second.page_fault;
@@ -334,12 +398,10 @@ private:
           line = it->second;
         }
         uint8_t db_id = static_cast<uint8_t>((next_db_id_++) & 0xFFU);
-        PendingDatBeat b0{cycle_ + 2, txn_id,    db_id, CHI_RESP_SC,
-                          false,      trace_tag, line};
-        PendingDatBeat b1{cycle_ + 3, txn_id,    db_id, CHI_RESP_SC,
-                          true,       trace_tag, line};
-        pending_dat_.push_back(b0);
-        pending_dat_.push_back(b1);
+        pending_dat_.push_back(
+            {cycle_ + 2, txn_id, db_id, CHI_RESP_SC, false, trace_tag, line});
+        pending_dat_.push_back(
+            {cycle_ + 3, txn_id, db_id, CHI_RESP_SC, true, trace_tag, line});
       }
     }
 
@@ -365,12 +427,9 @@ private:
       pending_rsp_.pop_front();
     }
 
-    // 5. Track CompAck and refillWakeup.
+    // 5. Track CompAck.
     if (dut_->io_l2_txRsp_valid && dut_->io_l2_txRsp_ready) {
       ++l2_compack_count_;
-    }
-    if (dut_->io_refillWakeup_valid && dut_->io_refillWakeup_ready) {
-      ++refill_wakeup_count_;
     }
 
     // 6. Capture load write-backs on both pipes.
@@ -455,6 +514,7 @@ private:
   }
 
   const TraceBundle &trace_;
+  std::unordered_map<uint64_t, PageEntry> page_table_;
   SimConfig cfg_;
   std::unique_ptr<VerilatedContext> ctx_;
   std::unique_ptr<VMemBlock> dut_;
@@ -465,7 +525,6 @@ private:
   uint64_t l2_req_count_ = 0;
   uint64_t l2_evt_count_ = 0;
   uint64_t l2_compack_count_ = 0;
-  uint64_t refill_wakeup_count_ = 0;
   unsigned next_db_id_ = 1;
 
   std::array<DtlbRespState, 2> dtlb_resp_{};
@@ -482,8 +541,8 @@ int run_simulation(const TraceBundle &trace, const SimConfig &cfg) {
 
   unsigned passed = 0;
   unsigned failed = 0;
-  for (const auto &op : trace.ops) {
-    if (harness.execute_op(op)) {
+  for (const auto &tc : trace.cases) {
+    if (harness.execute_case(tc)) {
       ++passed;
     } else {
       ++failed;
