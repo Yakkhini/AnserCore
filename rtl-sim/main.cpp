@@ -11,16 +11,15 @@
 #include "model/models.hpp"
 #include "platform/platform.hpp"
 #include "service/services.hpp"
+#include "session/config.hpp"
 #include "session/options.hpp"
 #include "session/session.hpp"
 #include "session/state.hpp"
 
 int main(int argc, char **argv) {
-  ServiceConfig service_config;
+  SimConfig config;
   OptionSet options;
-  register_platform_options(options);
-  service_config.register_options(options);
-  register_model_options(options);
+  config.register_options(options);
 
   ParseStatus parsed = options.parse(argc, argv);
   if (parsed == ParseStatus::HELP) {
@@ -33,11 +32,11 @@ int main(int argc, char **argv) {
 
   try {
     SimState state;
-    Services services(service_config, state);
-    Models models(services.memory);
+    Services services(config.services, state);
+    Models models(config.models, services.memory);
     // Platform construction and teardown may both invoke DPI.
     DPIContext dpi(services.memory, models, state);
-    auto platform = create_platform(argc, argv);
+    auto platform = create_platform(config.platform, argc, argv);
     models.uart.set_output([](uint8_t byte) {
       std::putchar(byte);
       std::fflush(stdout);

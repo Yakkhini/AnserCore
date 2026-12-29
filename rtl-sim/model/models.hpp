@@ -19,17 +19,21 @@
 #include "model/dram/dram.hpp"
 #include "model/mmu/mmu.hpp"
 
-inline void register_model_options(OptionSet &options) {
-  register_dram_options(options);
-}
+class OptionSet;
+
+struct ModelConfig {
+  DRAMConfig dram;
+
+  void register_options(OptionSet &options) { dram.register_options(options); }
+};
 
 struct Models {
-  explicit Models(MemoryService &memory)
+  Models(const ModelConfig &config, MemoryService &memory)
       : mmu(memory),
 #ifdef CONFIG_SOFT_BACKEND
         backend({memory, mmu, clint, plic, uart}, PMAParams::RAM_BASE),
 #endif
-        dram(create_dram()) {
+        dram(create_dram(config.dram)) {
   }
 
   // The backend's port refers to this instance's MMU and devices.

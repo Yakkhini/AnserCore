@@ -7,10 +7,22 @@
 #ifndef SIM_MODEL_DRAM_DRAM_HPP
 #define SIM_MODEL_DRAM_DRAM_HPP
 
+#include <autoconf.h>
+
 #include <cstdint>
 #include <memory>
+#include <string>
 
 class OptionSet;
+
+struct DRAMConfig {
+#ifdef CONFIG_DRAM_BACKEND_DRAMSIM3
+  std::string ini_path;
+  std::string output_dir;
+#endif
+
+  void register_options(OptionSet &options);
+};
 
 class DRAMModel {
 public:
@@ -21,7 +33,6 @@ public:
   virtual bool complete(bool is_write, uint32_t *id) = 0;
 };
 
-void register_dram_options(OptionSet &options);
-std::unique_ptr<DRAMModel> create_dram();
+std::unique_ptr<DRAMModel> create_dram(const DRAMConfig &config);
 
 #endif

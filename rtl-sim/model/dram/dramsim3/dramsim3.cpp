@@ -13,7 +13,6 @@
 #include <fstream>
 #include <memory>
 #include <stdexcept>
-#include <string>
 
 #include "cosimulation.h"
 #include "model/dram/dram.hpp"
@@ -21,16 +20,9 @@
 
 namespace {
 
-struct DRAMSim3Config {
-  std::string ini_path;
-  std::string output_dir;
-};
-
-DRAMSim3Config settings;
-
 class DRAMSim3Model final : public DRAMModel {
 public:
-  explicit DRAMSim3Model(const DRAMSim3Config &config);
+  explicit DRAMSim3Model(const DRAMConfig &config);
 
   bool request(uint64_t address, bool is_write, uint32_t id) override;
   void tick() override { model->tick(); }
@@ -44,7 +36,7 @@ struct DRAMMetadata {
   uint32_t id;
 };
 
-DRAMSim3Model::DRAMSim3Model(const DRAMSim3Config &config) {
+DRAMSim3Model::DRAMSim3Model(const DRAMConfig &config) {
   if (config.ini_path.empty())
     throw std::invalid_argument("missing --dramsim3-ini");
   if (config.output_dir.empty())
@@ -90,15 +82,13 @@ bool DRAMSim3Model::complete(bool is_write, uint32_t *id) {
 
 } // namespace
 
-void register_dram_options(OptionSet &options) {
-  options.add("dramsim3-ini", &settings.ini_path,
-              "DRAMSim3 configuration file");
-  options.add("dramsim3-outdir", &settings.output_dir,
-              "DRAMSim3 output directory");
+void DRAMConfig::register_options(OptionSet &options) {
+  options.add("dramsim3-ini", &ini_path, "DRAMSim3 configuration file");
+  options.add("dramsim3-outdir", &output_dir, "DRAMSim3 output directory");
 }
 
-std::unique_ptr<DRAMModel> create_dram() {
-  return std::make_unique<DRAMSim3Model>(settings);
+std::unique_ptr<DRAMModel> create_dram(const DRAMConfig &config) {
+  return std::make_unique<DRAMSim3Model>(config);
 }
 
 #endif

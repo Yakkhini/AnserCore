@@ -46,9 +46,9 @@ private:
 
 } // namespace
 
-void register_dram_options(OptionSet &) {}
+void DRAMConfig::register_options(OptionSet &) {}
 
-std::unique_ptr<DRAMModel> create_dram() {
+std::unique_ptr<DRAMModel> create_dram(const DRAMConfig &) {
   return std::make_unique<SimpleDRAM>();
 }
 

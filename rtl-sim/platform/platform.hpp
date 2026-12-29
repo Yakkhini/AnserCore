@@ -7,9 +7,20 @@
 #ifndef SIM_PLATFORM_PLATFORM_HPP
 #define SIM_PLATFORM_PLATFORM_HPP
 
+#include <cstdint>
 #include <memory>
+#include <string>
 
 class OptionSet;
+
+struct PlatformConfig {
+  uint32_t reset_cycles = 50;
+  bool dump_wave = false;
+  bool dump_wave_full = false;
+  std::string wave_path;
+
+  void register_options(OptionSet &options);
+};
 
 class Platform {
 public:
@@ -25,7 +36,7 @@ public:
   virtual void at_clone() = 0;
 };
 
-void register_platform_options(OptionSet &options);
-std::unique_ptr<Platform> create_platform(int argc, char **argv);
+std::unique_ptr<Platform> create_platform(const PlatformConfig &config,
+                                          int argc, char **argv);
 
 #endif

@@ -10,7 +10,6 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <utility>
 
 #include "VTop.h"
 #include "platform/platform.hpp"
@@ -28,18 +27,9 @@ using TraceFile = VerilatedVcdC;
 
 namespace {
 
-struct Config {
-  uint32_t reset_cycles = 50;
-  bool dump_wave = false;
-  bool dump_wave_full = false;
-  std::string wave_path;
-};
-
-Config default_config;
-
 class VerilatorPlatform final : public Platform {
 public:
-  VerilatorPlatform(Config parsed, int argc, char **argv);
+  VerilatorPlatform(const PlatformConfig &config, int argc, char **argv);
 
   void reset() override;
   void tick() override;
@@ -51,7 +41,7 @@ public:
   void at_clone() override { dut->atClone(); }
 
 private:
-  Config config_values;
+  PlatformConfig config_values;
   std::unique_ptr<VerilatedContext> context;
   std::unique_ptr<VTop> dut;
 #if defined(EMU_HAS_TRACE)
@@ -59,8 +49,9 @@ private:
 #endif
 };
 
-VerilatorPlatform::VerilatorPlatform(Config parsed, int argc, char **argv)
-    : config_values(std::move(parsed)) {
+VerilatorPlatform::VerilatorPlatform(const PlatformConfig &config, int argc,
+                                     char **argv)
+    : config_values(config) {
   context = std::make_unique<VerilatedContext>();
   context->commandArgs(argc, argv);
   // Let Session handle $stop via gotError() instead of aborting before replay.
@@ -127,18 +118,18 @@ void VerilatorPlatform::tick() {
 
 } // namespace
 
-void register_platform_options(OptionSet &options) {
-  default_config = Config{};
-  options.add("reset-cycles", &default_config.reset_cycles,
+void PlatformConfig::register_options(OptionSet &options) {
+  options.add("reset-cycles", &reset_cycles,
               "reset for N cycles before the main loop (default 50)");
   options.add(
-      "dump-wave", &default_config.dump_wave,
+      "dump-wave", &dump_wave,
       "record rising edges (with --lightsss, only during error replay)");
-  options.add("dump-wave-full", &default_config.dump_wave_full,
+  options.add("dump-wave-full", &dump_wave_full,
               "record both half-cycles; requires --dump-wave");
-  options.add("wave-path", &default_config.wave_path, "waveform output path");
+  options.add("wave-path", &wave_path, "waveform output path");
 }
 
-std::unique_ptr<Platform> create_platform(int argc, char **argv) {
-  return std::make_unique<VerilatorPlatform>(default_config, argc, argv);
+std::unique_ptr<Platform> create_platform(const PlatformConfig &config,
+                                          int argc, char **argv) {
+  return std::make_unique<VerilatorPlatform>(config, argc, argv);
 }
