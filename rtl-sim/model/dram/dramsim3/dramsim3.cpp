@@ -16,7 +16,7 @@
 
 #include "cosimulation.h"
 #include "model/dram/dram.hpp"
-#include "session/options.hpp"
+#include "simulation/options.hpp"
 
 namespace {
 

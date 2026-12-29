@@ -6,7 +6,7 @@
 
 #include "service/services.hpp"
 
-#include "session/state.hpp"
+#include "simulation/state.hpp"
 
 void ServiceConfig::register_options(OptionSet &options) {
   image.register_options(options);

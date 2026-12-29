@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifndef SIM_SESSION_OPTIONS_HPP
-#define SIM_SESSION_OPTIONS_HPP
+#ifndef SIM_SIMULATION_OPTIONS_HPP
+#define SIM_SIMULATION_OPTIONS_HPP
 
 #include <cstdint>
 #include <string>

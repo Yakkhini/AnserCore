@@ -7,7 +7,7 @@
 #include "service/image/image.hpp"
 
 #include "model/memory/memory.hpp"
-#include "session/options.hpp"
+#include "simulation/options.hpp"
 
 #include <fstream>
 #include <stdexcept>

@@ -18,7 +18,7 @@
 #include <stdexcept>
 #include <system_error>
 
-#include "session/options.hpp"
+#include "simulation/options.hpp"
 
 namespace {
 
@@ -45,7 +45,7 @@ LightSSSService::LightSSSService(const LightSSSConfig &config)
 }
 
 LightSSSService::~LightSSSService() {
-  // Also reap waiting children if the session exits via an exception.
+  // Also reap waiting children if the simulation exits via an exception.
   clear_children();
 }
 

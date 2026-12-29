@@ -13,7 +13,7 @@
 
 #include "VTop.h"
 #include "platform/platform.hpp"
-#include "session/options.hpp"
+#include "simulation/options.hpp"
 
 #if defined(EMU_TRACE_FST)
 #include <verilated_fst_c.h>
@@ -54,7 +54,7 @@ VerilatorPlatform::VerilatorPlatform(const PlatformConfig &config, int argc,
     : config_values(config) {
   context = std::make_unique<VerilatedContext>();
   context->commandArgs(argc, argv);
-  // Let Session handle $stop via gotError() instead of aborting before replay.
+  // Report $stop via gotError() so the simulation can request replay.
   context->fatalOnError(false);
 #if defined(EMU_HAS_TRACE)
   // Tracing must be enabled before reset, even if the file opens on replay.

@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include "session/state.hpp"
+#include "simulation/state.hpp"
 
 #include <cstdio>
 #include <new>
@@ -34,7 +34,7 @@ public:
   DPIContext &operator=(const DPIContext &) = delete;
 
   // Never propagate a C++ exception across the DPI boundary. Return zeroed
-  // outputs until Session regains control and stops the simulation.
+  // outputs until control returns to the simulation loop.
   template <typename Callback>
   static auto invoke(const char *name, Callback callback) noexcept {
     using Result = std::invoke_result_t<Callback, DPIContext &>;

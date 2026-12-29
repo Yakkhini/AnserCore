@@ -6,7 +6,7 @@
 
 #include "model/memory/config.hpp"
 
-#include "session/options.hpp"
+#include "simulation/options.hpp"
 
 #include <charconv>
 #include <cstddef>
