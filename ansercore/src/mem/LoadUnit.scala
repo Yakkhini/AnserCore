@@ -44,6 +44,7 @@ class LoadUnit extends MemModule {
   // S0 connections
   /// Input
   s0.io.issue        <> io.issue
+  s0.io.replayDeq    <> io.replayDeq
   /// Output
   io.dtlb.req        <> s0.io.dtlbReq
   io.dcache.req      <> s0.io.dcacheReq
@@ -71,24 +72,36 @@ class LoadUnit extends MemModule {
   /// Output
   io.dcache.s2_kill := s2.io.dcacheKill
 
-  io.wb <> s2.io.wb
+  io.wb        <> s2.io.wb
+  io.replayEnq <> s2.io.replayEnq
 }
 
 class LoadUnitS0 extends MemModule with MMUHelpers with MemoryOpConstants {
   val io = IO(new LoadUnitS0IO)
 
-  // Address Generation Unit: Immediate number value + source register value
-  // Sign-extend 12-bit offset and add to 64-bit base register
-  val fullVaddr = (io.issue.bits.src.asSInt + io.issue.bits.imm).asUInt
-  val vaddr     = fullVaddr(vaddrWidth - 1, 0)
+  // Load Pipeline Fire Logic
+  //
+  /// Currently, Load Unit has two sources of load requests: new issue and replay. Replay always has higher priority.
+  /// Backpressure request when either replay or new issue is valid but DCache is not ready to accept request.
+  val useReplay     = io.replayDeq.valid
+  val s0Fire        = io.replayDeq.fire || io.issue.fire
+  val pc            = Mux(useReplay, io.replayDeq.bits.pc, io.issue.bits.pc)
+  val signed        = Mux(useReplay, io.replayDeq.bits.signed, io.issue.bits.signed)
+  val size          = Mux(useReplay, io.replayDeq.bits.size, io.issue.bits.size)
+  val lqIdx         = Mux(useReplay, io.replayDeq.bits.lqIdx, io.issue.bits.lqIdx)
+  val robIdx        = Mux(useReplay, io.replayDeq.bits.robIdx, io.issue.bits.robIdx)
+  val prdIdx        = Mux(useReplay, io.replayDeq.bits.prdIdx, io.issue.bits.prdIdx)
+  val rfWriteEnable = Mux(useReplay, io.replayDeq.bits.rfWriteEnable, io.issue.bits.rfWriteEnable)
 
+  io.dcacheReq.valid := io.replayDeq.valid || io.issue.valid
+  io.replayDeq.ready := useReplay && io.dcacheReq.ready
+  io.issue.ready     := !useReplay && io.dcacheReq.ready
+
+  // Address Generation Unit for new issue; replay reuses the previously computed vaddr.
+  val fullVaddr  = (io.issue.bits.src.asSInt + io.issue.bits.imm).asUInt
+  val issueVaddr = fullVaddr(vaddrWidth - 1, 0)
+  val vaddr      = Mux(useReplay, io.replayDeq.bits.vaddr, issueVaddr)
   // TODO: check Sv48/Sv39 canonical upper bits fullVaddr(XLEN - 1, vaddrWidth) and misalignment
-
-  // Only start pipeline and send TLB request when DCache is ready to accept request, otherwise stall and backpressure
-  // issue stage.
-  io.dcacheReq.valid := io.issue.valid
-  io.issue.ready     := io.dcacheReq.ready
-  val s0Fire = io.issue.fire
 
   // TLB request bits
   io.dtlbReq.valid    := s0Fire
@@ -97,19 +110,20 @@ class LoadUnitS0 extends MemModule with MMUHelpers with MemoryOpConstants {
   // DCache request bits
   io.dcacheReq.bits.cmd   := M_XRD
   io.dcacheReq.bits.vaddr := vaddr
-  io.dcacheReq.bits.id    := 0.U                     // TODO: populate from lqIdx.value once lqIdx is added
-  io.dcacheReq.bits.lqIdx := 0.U.asTypeOf(new LQPtr) // TODO: populate from io.issue.bits.lqIdx
-  io.dcachePC             := io.issue.bits.pc
+  io.dcacheReq.bits.id    := lqIdx.value
+  io.dcacheReq.bits.lqIdx := lqIdx
+  io.dcachePC             := pc
 
   // Output to S1 stage
   io.out.valid              := s0Fire
   io.out.bits               := 0.U.asTypeOf(new LoadUnitStageBundle)
-  io.out.bits.pc            := io.issue.bits.pc
-  io.out.bits.signed        := io.issue.bits.signed
-  io.out.bits.size          := io.issue.bits.size
-  io.out.bits.robIdx        := io.issue.bits.robIdx
-  io.out.bits.prdIdx        := io.issue.bits.prdIdx
-  io.out.bits.rfWriteEnable := io.issue.bits.rfWriteEnable
+  io.out.bits.pc            := pc
+  io.out.bits.signed        := signed
+  io.out.bits.size          := size
+  io.out.bits.lqIdx         := lqIdx
+  io.out.bits.robIdx        := robIdx
+  io.out.bits.prdIdx        := prdIdx
+  io.out.bits.rfWriteEnable := rfWriteEnable
   io.out.bits.vaddr         := vaddr
   io.out.bits.is128Req      := false.B // TODO: set for unaligned loads crossing an 8-byte bank boundary
 }
@@ -122,13 +136,13 @@ class LoadUnitS1 extends MemModule {
   val tlbMiss  = !io.dtlbResp.hit
   val tlbFault = io.dtlbResp.pageFault || io.dtlbResp.accessFault
 
-  // Send physical address to DCache for tag lookup, or cancel this operation if TLB miss or fault occurs.
-  // TODO: Canceled operations will be sent to Replay Queue and replay it later when there has no exceptions.
+  // Send physical address to DCache for tag lookup, or cancel on TLB miss or fault.
+  // TLB misses are propagated to S2 for LoadQueue replay enqueue; translation faults do not replay.
   io.dcachePaddr := paddr
   io.dcacheKill  := io.in.valid && (tlbMiss || tlbFault)
 
   // Output to S2 stage
-  /// TODO: propagate pageFault/accessFault to S2 once exception writeback is added
+  // TODO: propagate pageFault/accessFault to S2 once exception writeback is added
   io.out.valid        := io.in.valid && !tlbFault
   io.out.bits         := io.in.bits
   io.out.bits.paddr   := paddr
@@ -143,8 +157,10 @@ class LoadUnitS2 extends MemModule {
   // TODO: assert dcacheKill on PMP/PMA access fault, MMIO, or pipeline flush
   io.dcacheKill       := false.B
   io.dcacheResp.ready := true.B
-  val dcacheHit = io.dcacheResp.valid && !io.dcacheResp.bits.miss && !io.dcacheResp.bits.replay
-  val rawData   = io.dcacheResp.bits.data
+  val dcacheHit    = io.dcacheResp.valid && !io.dcacheResp.bits.miss && !io.dcacheResp.bits.replay
+  val dcacheMiss   = io.dcacheResp.valid && io.dcacheResp.bits.miss
+  val dcacheReplay = io.dcacheResp.valid && io.dcacheResp.bits.replay
+  val rawData      = io.dcacheResp.bits.data
 
   // Align load data when it's not 128-bit load request.
   val byteOffset  = io.in.bits.vaddr(2, 0)
@@ -160,24 +176,40 @@ class LoadUnitS2 extends MemModule {
     )
   )
 
-  // TODO: report to ReplayQueue on tlbMiss, dcache miss/replay, or !io.wb.ready
-
-  // Send write back signals
+  // Send write-back signals
   val canWriteBack = io.in.valid && !io.in.bits.tlbMiss && !io.dcacheKill && dcacheHit
   io.wb.valid              := canWriteBack
   io.wb.bits.data          := loadData
   io.wb.bits.robIdx        := io.in.bits.robIdx
   io.wb.bits.prdIdx        := io.in.bits.prdIdx
   io.wb.bits.rfWriteEnable := io.in.bits.rfWriteEnable
+
+  // Enqueue into LoadQueue for replay on TLB miss, DCache miss/replay, or write-back backpressure.
+  val wbBackpressured = canWriteBack && !io.wb.ready
+  val needReplay      =
+    io.in.valid && !io.dcacheKill && (io.in.bits.tlbMiss || dcacheMiss || dcacheReplay || wbBackpressured)
+
+  io.replayEnq.valid                  := needReplay
+  io.replayEnq.bits.waitMshr          := !io.in.bits.tlbMiss && dcacheMiss
+  io.replayEnq.bits.mshrId            := io.dcacheResp.bits.mshr_id
+  io.replayEnq.bits.req.pc            := io.in.bits.pc
+  io.replayEnq.bits.req.vaddr         := io.in.bits.vaddr
+  io.replayEnq.bits.req.signed        := io.in.bits.signed
+  io.replayEnq.bits.req.size          := io.in.bits.size
+  io.replayEnq.bits.req.lqIdx         := io.in.bits.lqIdx
+  io.replayEnq.bits.req.robIdx        := io.in.bits.robIdx
+  io.replayEnq.bits.req.prdIdx        := io.in.bits.prdIdx
+  io.replayEnq.bits.req.rfWriteEnable := io.in.bits.rfWriteEnable
 }
 
 /** Pipeline stage payload carried across [[LoadUnitS0]], [[LoadUnitS1]], and [[LoadUnitS2]]. */
 class LoadUnitStageBundle extends MemBundle {
-  // Propagated from IssueToLoadIO
+  // Forward input signals from IssueToLoadIO / LoadReplayDeqIO
   // TODO: Copy-Paste Style
   val pc            = UInt(PCWidth.W)
   val signed        = Bool()
   val size          = LoadSize()
+  val lqIdx         = new LQPtr
   val robIdx        = UInt(100.W)
   val prdIdx        = UInt(100.W)
   val rfWriteEnable = Bool()
@@ -193,6 +225,7 @@ class LoadUnitStageBundle extends MemBundle {
 
 class LoadUnitS0IO extends MemBundle {
   val issue     = Flipped(Decoupled(new IssueToLoadIO))
+  val replayDeq = Flipped(Decoupled(new LoadReplayDeqIO))
   val dtlbReq   = Valid(new DTLBReq)
   val dcacheReq = Decoupled(new DCacheWordReq)
   val dcachePC  = Output(UInt(PCWidth.W))
@@ -212,4 +245,5 @@ class LoadUnitS2IO extends MemBundle {
   val dcacheKill = Output(Bool())
   val dcacheResp = Flipped(Decoupled(new DCacheWordResp))
   val wb         = Decoupled(new LoadToWBIO)
+  val replayEnq  = Valid(new LoadReplayEnqIO)
 }

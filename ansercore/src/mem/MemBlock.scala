@@ -13,36 +13,37 @@ import ansercore.cache.dcache.{DCache, HasDCacheParameters}
   * ==Submodules==
   *
   *   - [[LoadUnit]]: Unit to handle load instructions
+  *   - [[LoadQueue]]: Unified load queue (currently handling load replay and MSHR wakeup only)
   *   - [[DCache]]: L1 VIPT data cache with Compact-CHI L2 interface
-  *   - Store Unit: 3 Cycles to handle store instruction (TODO)
+  *   - Store Unit: Unit to handle store instructions (TODO)
   *
   * ==Interface==
   *
-  * ==Transactions==
-  *
-  * ==Pipeline Design==
-  *
-  * ==State Machine==
+  * See [[MemBlockIO]].
   */
 class MemBlock extends MemModule with HasDCacheParameters {
   val io = IO(new MemBlockIO)
 
-  // TODO: Configure number of load pipelines and store pipelines globaly
+  // TODO: Configure number of load pipelines and store pipelines globally
   val loadUnits = Seq.fill(LoadPipelineWidth)(Module(new LoadUnit))
+  val loadQueue = Module(new LoadQueue)
   val dcache    = Module(new DCache)
 
   for (i <- 0 until LoadPipelineWidth) {
-    loadUnits(i).io.issue  <> io.loadIssue(i)
-    loadUnits(i).io.wb     <> io.loadWB(i)
+    loadUnits(i).io.issue     <> io.loadIssue(i)
+    loadUnits(i).io.replayDeq <> loadQueue.io.replayDeq(i)
+
+    loadUnits(i).io.wb        <> io.loadWB(i)
+    loadUnits(i).io.replayEnq <> loadQueue.io.replayEnq(i)
+
     loadUnits(i).io.dtlb   <> io.dtlb(i)
     loadUnits(i).io.dcache <> dcache.io.load(i)
   }
 
-  io.l2 <> dcache.io.l2
+  loadQueue.io.refillWakeup <> dcache.io.refillWakeup
+  loadQueue.io.loadReplay   <> dcache.io.loadReplay
 
-  // TODO: Connect to inner replay queue when it is implemented
-  io.refillWakeup <> dcache.io.refillWakeup
-  io.loadReplay   <> dcache.io.loadReplay
+  io.l2 <> dcache.io.l2
 
   // Tie off unimplemented DCache clients (StoreBuffer, Atomics, CMO, WFI, MSHR forward read)
   dcache.io.store.req.valid                := false.B
