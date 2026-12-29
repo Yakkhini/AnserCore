@@ -34,7 +34,7 @@ void Session::run() {
       current_state = SessionState::ERROR;
       return;
     }
-    auto action = services.poll(cycle);
+    auto action = services.on_cycle(cycle);
     if (platform.has_finished() || action == Services::Action::STOP) {
       current_state = SessionState::NORMAL;
       return;

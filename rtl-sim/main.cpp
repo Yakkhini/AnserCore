@@ -15,9 +15,10 @@
 #include "session/session.hpp"
 
 int main(int argc, char **argv) {
+  ServiceConfig service_config;
   OptionSet options;
   register_platform_options(options);
-  register_service_options(options);
+  service_config.register_options(options);
   register_model_options(options);
 
   ParseStatus parsed = options.parse(argc, argv);
@@ -30,7 +31,7 @@ int main(int argc, char **argv) {
   }
 
   try {
-    Services services;
+    Services services(service_config);
     Models models(services.memory);
     // Platform construction and teardown may both invoke DPI.
     DPIContext dpi(services.memory, models);

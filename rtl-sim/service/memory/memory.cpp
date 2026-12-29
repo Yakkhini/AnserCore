@@ -16,8 +16,6 @@
 
 namespace {
 
-MemoryConfig settings;
-
 std::size_t parse_ram_size(const std::string &text, std::size_t limit) {
   std::size_t value = 0;
   auto last = text.data() + text.size();
@@ -83,11 +81,9 @@ bool MemoryService::write(uint64_t offset, std::size_t len, const void *data) {
   return true;
 }
 
-void register_memory_options(OptionSet &options) {
-  options.add("ram-size", &settings.ram_size,
+void MemoryConfig::register_options(OptionSet &options) {
+  options.add("ram-size", &ram_size,
               "functional RAM size, for example 256MB (default 256MB)");
-  options.add("image", &settings.image_path,
+  options.add("image", &image_path,
               "raw binary loaded at the start of RAM (required)");
 }
-
-MemoryService create_memory() { return MemoryService(settings); }

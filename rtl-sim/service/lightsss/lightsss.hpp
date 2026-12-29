@@ -9,7 +9,6 @@
 
 #include <cstdint>
 #include <deque>
-#include <memory>
 #include <optional>
 
 class OptionSet;
@@ -20,6 +19,8 @@ struct LightSSSConfig {
   bool enabled = false;
   uint32_t slots = 2;
   uint32_t interval = 10;
+
+  void register_options(OptionSet &options);
 };
 
 class LightSSSService {
@@ -51,8 +52,5 @@ private:
   std::optional<uint64_t> failure_cycle;
   std::deque<Checkpoint> children;
 };
-
-void register_lightsss_options(OptionSet &options);
-std::unique_ptr<LightSSSService> create_lightsss();
 
 #endif

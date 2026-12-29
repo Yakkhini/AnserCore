@@ -17,6 +17,8 @@ class OptionSet;
 struct MemoryConfig {
   std::string ram_size = "256MB";
   std::string image_path;
+
+  void register_options(OptionSet &options);
 };
 
 class MemoryService {
@@ -39,8 +41,5 @@ private:
   std::vector<uint8_t> bytes;
   uint64_t image_bytes = 0;
 };
-
-void register_memory_options(OptionSet &options);
-MemoryService create_memory();
 
 #endif
