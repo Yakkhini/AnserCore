@@ -6,31 +6,23 @@
 
 #include "simulation/simulation.hpp"
 
-#include "service/image/image.hpp"
 #include "simulation/config.hpp"
+#include "simulation/image.hpp"
 
+#include <cstdint>
 #include <cstdio>
 
-namespace {
-
-// Prepare the models before any service observes their initial state.
-Services prepare_environment(const ServiceConfig &config, Models &models,
-                             SimState &state) {
-  load_image(config.image, models.memory);
+Simulation::Simulation(const SimConfig &config, int argc, char **argv)
+    : models(config.models), services(state), dpi(models, state) {
+  load_image(config.image_path, models.memory);
   models.uart.set_output([](uint8_t byte) {
     std::putchar(byte);
     std::fflush(stdout);
   });
-  return Services(config, state);
+
+  services.start(config.services);
+  platform = create_platform(config.platform, argc, argv);
 }
-
-} // namespace
-
-Simulation::Simulation(const SimConfig &config, int argc, char **argv)
-    : models(config.models),
-      services(prepare_environment(config.services, models, state)),
-      dpi(models, state),
-      platform(create_platform(config.platform, argc, argv)) {}
 
 void Simulation::checkpoint() {
   platform->prepare_clone();

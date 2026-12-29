@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include "service/image/image.hpp"
 #include "service/lightsss/lightsss.hpp"
 
 #include <cstdint>
@@ -16,19 +15,20 @@ class OptionSet;
 class SimState;
 
 struct ServiceConfig {
-  ImageConfig image;
   LightSSSConfig lightsss;
 
   void register_options(OptionSet &options);
 };
 
 struct Services {
-  Services(const ServiceConfig &config, SimState &state);
+  explicit Services(SimState &state) : state(state) {}
   Services(const Services &) = delete;
   Services &operator=(const Services &) = delete;
   Services(Services &&) = delete;
   Services &operator=(Services &&) = delete;
 
+  // Start once, after the models have their initial state.
+  void start(const ServiceConfig &config);
   bool defer_waveform() const { return lightsss != nullptr; }
   // At cycle boundaries, starting at zero before the first post-reset tick.
   void on_cycle(uint64_t cycle);

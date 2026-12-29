@@ -9,12 +9,10 @@
 #include "simulation/state.hpp"
 
 void ServiceConfig::register_options(OptionSet &options) {
-  image.register_options(options);
   lightsss.register_options(options);
 }
 
-Services::Services(const ServiceConfig &config, SimState &state)
-    : state(state) {
+void Services::start(const ServiceConfig &config) {
   if (config.lightsss.enabled)
     lightsss = std::make_unique<LightSSSService>(config.lightsss);
 }
