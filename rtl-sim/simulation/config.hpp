@@ -19,6 +19,12 @@ struct SimConfig {
   ServiceConfig services;
   ModelConfig models;
 
+  PlatformConfig platform_config() const {
+    auto config = platform;
+    config.wave_on_replay = services.lightsss.enabled;
+    return config;
+  }
+
   void register_options(OptionSet &options) {
     platform.register_options(options);
     options.add("image", &image_path,

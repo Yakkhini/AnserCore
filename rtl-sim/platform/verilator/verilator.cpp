@@ -41,7 +41,7 @@ Platform::Platform(const PlatformConfig &config, int argc, char **argv)
   context.fatalOnError(false);
 #if defined(EMU_HAS_TRACE)
   // Tracing must be enabled before reset, even if the file opens on replay.
-  if (config.dump_wave) {
+  if (config.dump_wave || config.wave_on_replay) {
     context.traceEverOn(true);
   }
 #endif
@@ -56,7 +56,10 @@ void Platform::finish() { impl->dut->final(); }
 void Platform::prepare_clone() { impl->dut->prepareClone(); }
 void Platform::at_clone() { impl->dut->atClone(); }
 
-void Platform::reset() {
+void Platform::start() {
+  if (config.dump_wave && !config.wave_on_replay)
+    open_waveform();
+
   impl->dut->reset = 1;
   for (uint32_t cycle = 0; cycle < config.reset_cycles; ++cycle) {
     tick();
@@ -69,9 +72,6 @@ void Platform::reset() {
 void Platform::open_waveform() {
 #if defined(EMU_HAS_TRACE)
   auto &waveform = impl->waveform;
-  if (!config.dump_wave || waveform) {
-    return;
-  }
   std::string path = config.wave_path;
   if (path.empty()) {
 #if defined(EMU_TRACE_FST)
@@ -113,10 +113,9 @@ void Platform::tick() {
 void PlatformConfig::register_options(OptionSet &options) {
   options.add("reset-cycles", &reset_cycles,
               "reset for N cycles before the main loop (default 50)");
-  options.add(
-      "dump-wave", &dump_wave,
-      "record rising edges (with --lightsss, only during error replay)");
+  options.add("dump-wave", &dump_wave,
+              "record from reset unless --lightsss selects replay only");
   options.add("dump-wave-full", &dump_wave_full,
-              "record both half-cycles; requires --dump-wave");
+              "record both half-cycles with --dump-wave or --lightsss");
   options.add("wave-path", &wave_path, "waveform output path");
 }

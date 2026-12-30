@@ -135,7 +135,7 @@ void LightSSSService::finish(bool error, uint64_t cycle) {
 
 void LightSSSConfig::register_options(OptionSet &options) {
   options.add("lightsss", &enabled,
-              "replay the oldest retained checkpoint on error");
+              "on error, replay the oldest checkpoint with waveform recording");
   options.add("lightsss-slots", &slots,
               "number of checkpoint processes (default 2)");
   options.add("lightsss-interval", &interval,

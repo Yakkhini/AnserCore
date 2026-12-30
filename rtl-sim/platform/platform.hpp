@@ -16,6 +16,7 @@ class OptionSet;
 struct PlatformConfig {
   uint32_t reset_cycles = 50;
   bool dump_wave = false;
+  bool wave_on_replay = false;
   bool dump_wave_full = false;
   std::string wave_path;
 
@@ -27,7 +28,8 @@ public:
   Platform(const PlatformConfig &config, int argc, char **argv);
   ~Platform();
 
-  void reset();
+  // Start waveform recording if requested, then reset the DUT.
+  void start();
   void tick();
   bool has_finished() const;
   bool has_error() const;

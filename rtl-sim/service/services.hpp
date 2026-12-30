@@ -26,7 +26,6 @@ struct Services {
   Services(Services &&) = delete;
   Services &operator=(Services &&) = delete;
 
-  bool defer_waveform() const { return lightsss != nullptr; }
   // At cycle boundaries, starting at zero before the first post-reset tick.
   bool has_finished(uint64_t cycle) const;
   [[nodiscard]] bool checkpoint_due() const;

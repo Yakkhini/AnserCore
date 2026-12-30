@@ -25,9 +25,12 @@ public:
   int run();
 
 private:
+  void start();
+  void run_cycles();
   bool has_error() const;
   bool has_finished() const;
-  void checkpoint();
+  void checkpoint_if_due();
+  void begin_replay();
   int finish();
 
   Models models;
