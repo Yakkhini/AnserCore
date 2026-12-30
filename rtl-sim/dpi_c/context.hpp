@@ -6,9 +6,9 @@
 
 #pragma once
 
-#include "simulation/state.hpp"
-
+#include <atomic>
 #include <cstdio>
+#include <exception>
 #include <new>
 #include <stdexcept>
 #include <system_error>
@@ -22,9 +22,8 @@ struct Models;
 class DPIContext {
 public:
   Models &models;
-  SimState &state;
 
-  DPIContext(Models &models, SimState &state) : models(models), state(state) {
+  explicit DPIContext(Models &models) : models(models) {
     if (active)
       throw std::logic_error("a DPI context is already bound");
     active = this;
@@ -32,6 +31,16 @@ public:
   ~DPIContext() { active = nullptr; }
   DPIContext(const DPIContext &) = delete;
   DPIContext &operator=(const DPIContext &) = delete;
+
+  bool has_error() const noexcept { return failed.load(); }
+
+  // After an external failure, final blocks must not change the models.
+  void disable() noexcept { disabled = true; }
+
+  void rethrow_host_error() const {
+    if (host_error)
+      std::rethrow_exception(host_error);
+  }
 
   // Never propagate a C++ exception across the DPI boundary. Return zeroed
   // outputs until control returns to the simulation loop.
@@ -42,25 +51,34 @@ public:
       std::fprintf(stderr, "%s: no active DPI context\n", name);
       return Result();
     }
-    if (active->state.failed())
+    if (active->disabled || active->has_error())
       return Result();
     // Model checks are replayable. Host resource errors must instead
     // reach main after the callbacks return.
     try {
       return callback(*active);
     } catch (const std::system_error &) {
-      active->state.defer_error();
+      active->defer_host_error();
     } catch (const std::bad_alloc &) {
-      active->state.defer_error();
+      active->defer_host_error();
     } catch (const std::exception &e) {
-      if (active->state.fail())
+      if (!active->failed.exchange(true))
         std::fprintf(stderr, "%s: %s\n", name, e.what());
     } catch (...) {
-      active->state.defer_error();
+      active->defer_host_error();
     }
     return Result();
   }
 
 private:
+  // Only the first failing callback reports a diagnostic or saves an exception.
+  void defer_host_error() noexcept {
+    if (!failed.exchange(true))
+      host_error = std::current_exception();
+  }
+
   inline static DPIContext *active = nullptr;
+  bool disabled = false;
+  std::atomic<bool> failed{false};
+  std::exception_ptr host_error;
 };

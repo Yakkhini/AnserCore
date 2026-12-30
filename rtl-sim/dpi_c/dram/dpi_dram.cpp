@@ -13,7 +13,7 @@
 
 extern "C" void dram_tick() {
   DPIContext::invoke(__func__,
-                     [&](DPIContext &dpi) { dpi.models.dram->tick(); });
+                     [&](DPIContext &dpi) { dpi.models.dram.tick(); });
 }
 
 // Preserve the RTL memory port ABI: offsets are RAM-relative byte addresses.
@@ -27,14 +27,14 @@ extern "C" unsigned char memory_request(DpiLong offset, unsigned int id,
     if (!dpi.models.memory.contains(offset, LINE_BYTES))
       throw std::out_of_range("request outside RAM at offset " +
                               std::to_string(offset));
-    return dpi.models.dram->request(offset, is_write != 0, id);
+    return dpi.models.dram.request(offset, is_write != 0, id);
   });
 }
 
 extern "C" DpiLong memory_response(unsigned char is_write) {
   return DPIContext::invoke(__func__, [&](DPIContext &dpi) -> uint64_t {
     uint32_t id = 0;
-    if (!dpi.models.dram->complete(is_write != 0, &id))
+    if (!dpi.models.dram.complete(is_write != 0, &id))
       return 0;
     // Bit 32 distinguishes a completion for ID zero from an empty queue.
     return (1ull << 32) | id;

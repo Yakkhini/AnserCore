@@ -8,8 +8,6 @@
 
 #include <autoconf.h>
 
-#include <memory>
-
 #ifdef CONFIG_SOFT_BACKEND
 #include "model/backend/backend.hpp"
 #endif
@@ -45,5 +43,5 @@ struct Models {
 #ifdef CONFIG_SOFT_BACKEND
   SoftBackend backend;
 #endif
-  std::unique_ptr<DRAMModel> dram;
+  DRAMModel dram;
 };

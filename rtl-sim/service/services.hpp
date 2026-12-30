@@ -12,7 +12,6 @@
 #include <memory>
 
 class OptionSet;
-class SimState;
 
 struct ServiceConfig {
   LightSSSConfig lightsss;
@@ -21,23 +20,20 @@ struct ServiceConfig {
 };
 
 struct Services {
-  explicit Services(SimState &state) : state(state) {}
+  explicit Services(const ServiceConfig &config);
   Services(const Services &) = delete;
   Services &operator=(const Services &) = delete;
   Services(Services &&) = delete;
   Services &operator=(Services &&) = delete;
 
-  // Start once, after the models have their initial state.
-  void start(const ServiceConfig &config);
   bool defer_waveform() const { return lightsss != nullptr; }
   // At cycle boundaries, starting at zero before the first post-reset tick.
-  void on_cycle(uint64_t cycle);
+  bool has_finished(uint64_t cycle) const;
   [[nodiscard]] bool checkpoint_due() const;
   // Only when a checkpoint is due and the platform is quiescent.
   [[nodiscard]] CheckpointRole checkpoint() { return lightsss->checkpoint(); }
-  void finish(uint64_t cycle);
+  void finish(bool failed, uint64_t cycle);
 
 private:
-  SimState &state;
   std::unique_ptr<LightSSSService> lightsss;
 };

@@ -24,19 +24,23 @@ struct PlatformConfig {
 
 class Platform {
 public:
-  virtual ~Platform() = default;
-  virtual void reset() = 0;
-  virtual void tick() = 0;
-  virtual bool has_finished() = 0;
-  virtual bool has_error() = 0;
-  virtual void finish() = 0;
-  virtual void open_waveform() = 0;
-  // Quiesce worker threads before fork, then restore them in both processes.
-  virtual void prepare_clone() = 0;
-  virtual void at_clone() = 0;
-};
+  Platform(const PlatformConfig &config, int argc, char **argv);
+  ~Platform();
 
-std::unique_ptr<Platform> create_platform(const PlatformConfig &config,
-                                          int argc, char **argv);
+  void reset();
+  void tick();
+  bool has_finished() const;
+  bool has_error() const;
+  void finish();
+  void open_waveform();
+  // Quiesce worker threads before fork, then restore them in both processes.
+  void prepare_clone();
+  void at_clone();
+
+private:
+  struct Impl;
+  PlatformConfig config;
+  std::unique_ptr<Impl> impl;
+};
 
 #endif

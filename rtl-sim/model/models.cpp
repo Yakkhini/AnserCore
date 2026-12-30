@@ -16,5 +16,5 @@ Models::Models(const ModelConfig &config)
 #ifdef CONFIG_SOFT_BACKEND
       backend({memory, mmu, clint, plic, uart}, PMAParams::RAM_BASE),
 #endif
-      dram(create_dram(config.dram)) {
+      dram(config.dram) {
 }

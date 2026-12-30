@@ -18,25 +18,22 @@
 #include "model/dram/dram.hpp"
 #include "simulation/options.hpp"
 
-namespace {
+struct DRAMModel::Impl {
+  explicit Impl(const DRAMConfig &config)
+      : model(config.ini_path, config.output_dir) {}
 
-class DRAMSim3Model final : public DRAMModel {
-public:
-  explicit DRAMSim3Model(const DRAMConfig &config);
-
-  bool request(uint64_t address, bool is_write, uint32_t id) override;
-  void tick() override { model->tick(); }
-  bool complete(bool is_write, uint32_t *id) override;
-
-private:
-  std::unique_ptr<CoDRAMsim3> model;
+  ComplexCoDRAMsim3 model;
 };
+
+namespace {
 
 struct DRAMMetadata {
   uint32_t id;
 };
 
-DRAMSim3Model::DRAMSim3Model(const DRAMConfig &config) {
+} // namespace
+
+DRAMModel::DRAMModel(const DRAMConfig &config) {
   if (config.ini_path.empty())
     throw std::invalid_argument("missing --dramsim3-ini");
   if (config.output_dir.empty())
@@ -47,18 +44,21 @@ DRAMSim3Model::DRAMSim3Model(const DRAMConfig &config) {
     throw std::runtime_error("cannot read DRAMSim3 config file " +
                              config.ini_path);
   std::filesystem::create_directory(config.output_dir);
-  model =
-      std::make_unique<ComplexCoDRAMsim3>(config.ini_path, config.output_dir);
+  impl = std::make_unique<Impl>(config);
 }
 
-bool DRAMSim3Model::request(uint64_t address, bool is_write, uint32_t id) {
-  if (!model->will_accept(address, is_write)) {
+DRAMModel::~DRAMModel() = default;
+
+void DRAMModel::tick() { impl->model.tick(); }
+
+bool DRAMModel::request(uint64_t address, bool is_write, uint32_t id) {
+  if (!impl->model.will_accept(address, is_write)) {
     return false;
   }
   auto *metadata = new DRAMMetadata;
   metadata->id = id;
   auto *dram_request = new CoDRAMRequest(address, is_write, metadata);
-  if (!model->add_request(dram_request)) {
+  if (!impl->model.add_request(dram_request)) {
     delete metadata;
     delete dram_request;
     return false;
@@ -66,9 +66,9 @@ bool DRAMSim3Model::request(uint64_t address, bool is_write, uint32_t id) {
   return true;
 }
 
-bool DRAMSim3Model::complete(bool is_write, uint32_t *id) {
-  CoDRAMResponse *response =
-      is_write ? model->check_write_response() : model->check_read_response();
+bool DRAMModel::complete(bool is_write, uint32_t *id) {
+  CoDRAMResponse *response = is_write ? impl->model.check_write_response()
+                                      : impl->model.check_read_response();
   if (response == nullptr) {
     return false;
   }
@@ -80,15 +80,9 @@ bool DRAMSim3Model::complete(bool is_write, uint32_t *id) {
   return true;
 }
 
-} // namespace
-
 void DRAMConfig::register_options(OptionSet &options) {
   options.add("dramsim3-ini", &ini_path, "DRAMSim3 configuration file");
   options.add("dramsim3-outdir", &output_dir, "DRAMSim3 output directory");
-}
-
-std::unique_ptr<DRAMModel> create_dram(const DRAMConfig &config) {
-  return std::make_unique<DRAMSim3Model>(config);
 }
 
 #endif
