@@ -8,6 +8,13 @@ import chisel3._
 import chisel3.util._
 import ansercore.{AnserModule, FrontendMMUIO}
 
+// Transport capacity, independent of the number of implemented PMP entries.
+object MMUControl {
+  val PMPEntries  = 64
+  val PMPCfgWords = PMPEntries / 8
+  val PMPWidth    = (PMPCfgWords + PMPEntries) * 64
+}
+
 // The producer can be either a software hart or an RTL CSR file.
 class MMUControl extends Bundle {
   val privilege = UInt(2.W)
@@ -16,8 +23,8 @@ class MMUControl extends Bundle {
   val sum       = Bool()
   val mxr       = Bool()
   val satp      = UInt(64.W)
-  val pmpcfg    = Vec(2, UInt(64.W))
-  val pmpaddr   = Vec(16, UInt(64.W))
+  val pmpcfg    = Vec(MMUControl.PMPCfgWords, UInt(64.W))
+  val pmpaddr   = Vec(MMUControl.PMPEntries, UInt(64.W))
 
   // Physical PCs are unsigned; paged fetches use canonical virtual addresses.
   def fetchAddress(addr: UInt): UInt = {
@@ -26,7 +33,7 @@ class MMUControl extends Bundle {
   }
 }
 
-private class SoftMMUDpi extends ExtModule {
+private class SoftMMUDpi extends ExtModule(Map("PMP_ENTRIES" -> MMUControl.PMPEntries)) {
   val clock       = IO(Input(Clock()))
   val reset       = IO(Input(Bool()))
   val valid       = IO(Input(Bool()))
@@ -36,7 +43,7 @@ private class SoftMMUDpi extends ExtModule {
   val sum         = IO(Input(Bool()))
   val mxr         = IO(Input(Bool()))
   val satp        = IO(Input(UInt(64.W)))
-  val pmp         = IO(Input(UInt((18 * 64).W)))
+  val pmp         = IO(Input(UInt(MMUControl.PMPWidth.W)))
   val vaddr       = IO(Input(UInt(64.W)))
   val pmpAddr     = IO(Input(UInt(64.W)))
   val pmaAddr     = IO(Input(UInt(64.W)))

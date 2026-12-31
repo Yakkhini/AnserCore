@@ -5,6 +5,7 @@
  */
 
 #include "dpi_c/context.hpp"
+#include "dpi_c/mmu/pmp.hpp"
 #include "model/models.hpp"
 
 #include <algorithm>
@@ -46,22 +47,23 @@ bool decode_bit(uint8_t raw, const char *field) {
   return raw != 0;
 }
 
-// Packed RV64 pmpcfg words followed by one pmpaddr per PMP entry.
-static_assert(CONFIG_PMP_ENTRIES == 16,
-              "PMP layout must match the RTL DPI ports");
-using PMPWords = std::array<uint64_t, PMP::CFG_WORDS + CONFIG_PMP_ENTRIES>;
+PMP unpack_pmp(const DpiLong *words) {
+  std::array<uint64_t, PMP::CFG_WORDS> cfg;
+  std::array<uint64_t, CONFIG_PMP_ENTRIES> addr;
+  std::copy_n(words, cfg.size(), cfg.begin());
+  std::copy_n(words + dpi::PMP_CFG_WORDS, addr.size(), addr.begin());
+  return PMP(cfg.data(), addr.data());
+}
 
 MMUContext context(uint8_t privilege, uint8_t mpp, uint8_t mprv,
                    const DpiLong *words) {
-  PMPWords packed;
-  std::copy_n(words, packed.size(), packed.begin());
   return {decode_privilege(privilege, "privilege"),
           decode_privilege(mpp, "mpp"),
           decode_bit(mprv, "mprv"),
           false,
           false,
           {},
-          PMP(packed.data(), packed.data() + PMP::CFG_WORDS)};
+          unpack_pmp(words)};
 }
 } // namespace
 

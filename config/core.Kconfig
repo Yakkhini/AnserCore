@@ -9,11 +9,12 @@ comment "Base ISA: RV64GC with M/S/U privilege modes"
 
 choice
     prompt "Maximum paging mode"
+    default SV57 if "$(CONFIG_SOFT_BACKEND_SV57)" = "y"
     default SV48 if "$(CONFIG_SOFT_BACKEND_SV48)" = "y"
     default SV39
     help
-      Select the highest paging mode accepted by satp. Bare and Sv39
-      remain available when Sv48 is selected.
+      Select the highest paging mode accepted by satp. Bare and all
+      smaller paging modes remain available.
 
 config SV39
     bool "Sv39"
@@ -21,24 +22,48 @@ config SV39
 config SV48
     bool "Sv48"
 
+config SV57
+    bool "Sv57"
+
 endchoice
 
 config SV_MODE
     int
+    default 57 if SV57
     default 48 if SV48
     default 39
 
-comment "Physical address width: 56 bits (fixed)"
-
 config PA_BITS
-    int
+    int "Physical address width (bits)"
+    range 32 56
     default 56
+    help
+      The RAM window starts at 0x80000000. Its full extent must fit
+      in the selected physical address space.
 
-comment "PMP: 16 entries, 4 KiB granularity (fixed)"
+choice
+    prompt "PMP entries"
+    default PMP_16
+
+config PMP_NONE
+    bool "0 (disabled)"
+
+config PMP_16
+    bool "16"
+
+config PMP_64
+    bool "64"
+
+endchoice
 
 config PMP_ENTRIES
     int
+    default 0 if PMP_NONE
+    default 64 if PMP_64
     default 16
+
+comment "PMP granularity: 4 KiB (fixed)"
+    depends on !PMP_NONE
 
 config PMP_GRANULARITY_BYTES
     int
@@ -46,14 +71,9 @@ config PMP_GRANULARITY_BYTES
 
 endmenu
 
-menu "Microarchitecture Configuration"
-
-comment "Cache line size: 64 bytes (fixed)"
-
+# Microarchitecture: shared by the AXI refill and DRAM models.
 config CACHELINE_BYTES
     int
     default 64
-
-endmenu
 
 endmenu

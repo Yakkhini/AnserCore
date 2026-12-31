@@ -9,6 +9,7 @@
 #ifdef CONFIG_SOFT_BACKEND
 
 #include "dpi_c/context.hpp"
+#include "dpi_c/mmu/pmp.hpp"
 #include "model/models.hpp"
 
 #include <algorithm>
@@ -57,17 +58,20 @@ extern "C" void backend_step(DpiLong pc, unsigned int inst,
   *mmio = result.mmio;
 }
 
-extern "C" void backend_mmu_control(unsigned char *privilege, DpiLong *mstatus,
-                                    DpiLong *satp, DpiLong *pmpcfg,
-                                    DpiLong *pmpaddr) {
+extern "C" void backend_read_mmu(unsigned char *privilege, DpiLong *mstatus,
+                                 DpiLong *satp, DpiLong *pmp) {
   auto control = DPIContext::invoke(__func__, [](DPIContext &dpi) {
     return dpi.models.backend.mmu_control();
   });
   *privilege = static_cast<unsigned char>(control.privilege);
   *mstatus = control.mstatus;
   *satp = control.satp;
-  std::copy(control.pmpcfg.begin(), control.pmpcfg.end(), pmpcfg);
-  std::copy(control.pmpaddr.begin(), control.pmpaddr.end(), pmpaddr);
+  auto *addr = pmp + dpi::PMP_CFG_WORDS;
+  auto cfg_end = std::copy(control.pmpcfg.begin(), control.pmpcfg.end(), pmp);
+  auto addr_end =
+      std::copy(control.pmpaddr.begin(), control.pmpaddr.end(), addr);
+  std::fill(cfg_end, addr, 0);
+  std::fill(addr_end, addr + dpi::PMP_ENTRIES, 0);
 }
 
 #endif

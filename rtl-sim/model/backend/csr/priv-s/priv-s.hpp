@@ -33,7 +33,10 @@ inline bool satp_accessible(const HartState &hart, const CsrDesc &) {
 }
 
 inline void write_satp(HartState &hart, const CsrDesc &, CsrWrite update) {
-  uint64_t value = update.apply(hart.csr.satp);
+  // satp.PPN only implements the physical page number bits.
+  constexpr uint64_t PPN_MASK = (1ull << (CONFIG_PA_BITS - 12)) - 1;
+  constexpr uint64_t MODE_ASID = ALL << 44;
+  uint64_t value = update.apply(hart.csr.satp) & (MODE_ASID | PPN_MASK);
   switch (SATP::decode_mode(value)) {
   case SATPMode::BARE:
   case SATPMode::SV39:

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MulanPSL-2.0
 
 module SoftMMUDpi #(
-  localparam int PMP_ENTRIES = 16,
+  parameter int PMP_ENTRIES,
   localparam int PMP_WORDS = PMP_ENTRIES + PMP_ENTRIES / 8
 )(
   input clock, reset, valid, mprv, sum, mxr,
