@@ -17,20 +17,6 @@ enum class ParseStatus {
   ERROR,
 };
 
-enum class ValueKind {
-  FLAG,
-  NUMBER,
-  TEXT,
-};
-
-struct RegisteredOption {
-  std::string name;
-  std::string help;
-  char short_name;
-  ValueKind kind;
-  void *context;
-};
-
 class OptionSet {
 public:
   void add(const char *name, bool *value, const char *help = nullptr,
@@ -44,6 +30,20 @@ public:
   void print(const char *program_name) const;
 
 private:
+  enum class ValueKind {
+    FLAG,
+    NUMBER,
+    TEXT,
+  };
+
+  struct RegisteredOption {
+    std::string name;
+    std::string help;
+    char short_name;
+    ValueKind kind;
+    void *context;
+  };
+
   bool takes_value(ValueKind kind) const;
   bool assign(const RegisteredOption &option, const char *value) const;
 

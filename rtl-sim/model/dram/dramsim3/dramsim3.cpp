@@ -15,6 +15,7 @@
 #include <stdexcept>
 
 #include "cosimulation.h"
+#include "model/dram/config.hpp"
 #include "model/dram/dram.hpp"
 #include "simulation/options.hpp"
 

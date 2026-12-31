@@ -7,22 +7,10 @@
 #ifndef SIM_MODEL_DRAM_DRAM_HPP
 #define SIM_MODEL_DRAM_DRAM_HPP
 
-#include <autoconf.h>
-
 #include <cstdint>
 #include <memory>
-#include <string>
 
-class OptionSet;
-
-struct DRAMConfig {
-#ifdef CONFIG_DRAM_BACKEND_DRAMSIM3
-  std::string ini_path;
-  std::string output_dir;
-#endif
-
-  void register_options(OptionSet &options);
-};
+struct DRAMConfig;
 
 class DRAMModel {
 public:

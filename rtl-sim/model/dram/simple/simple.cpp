@@ -12,6 +12,7 @@
 #include <deque>
 #include <memory>
 
+#include "model/dram/config.hpp"
 #include "model/dram/dram.hpp"
 
 struct DRAMModel::Impl {

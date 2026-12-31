@@ -15,18 +15,10 @@
 #include "model/device/plic.hpp"
 #include "model/device/uart.hpp"
 #include "model/dram/dram.hpp"
-#include "model/memory/config.hpp"
 #include "model/memory/memory.hpp"
 #include "model/mmu/mmu.hpp"
 
-class OptionSet;
-
-struct ModelConfig {
-  MemoryConfig memory;
-  DRAMConfig dram;
-
-  void register_options(OptionSet &options);
-};
+struct ModelConfig;
 
 struct Models {
   explicit Models(const ModelConfig &config);

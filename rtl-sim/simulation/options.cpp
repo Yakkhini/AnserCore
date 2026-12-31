@@ -82,14 +82,15 @@ ParseStatus OptionSet::parse(int argc, char **argv) {
   pointers.push_back(nullptr);
 
   std::string short_options = ":h";
+  // Keep long-only option IDs outside the range of short option characters.
+  constexpr int LONG_OPTION_BASE = 1000;
   std::vector<option> long_options;
   long_options.push_back(option{"help", no_argument, nullptr, 'h'});
   for (size_t index = 0; index < items.size(); ++index) {
     const RegisteredOption &item = items[index];
-    // Long options without a short name use 1000 + row, above any character
-    // code.
-    int value =
-        item.short_name != 0 ? item.short_name : static_cast<int>(1000 + index);
+    int value = item.short_name != 0
+                    ? item.short_name
+                    : LONG_OPTION_BASE + static_cast<int>(index);
     long_options.push_back(
         option{item.name.c_str(),
                takes_value(item.kind) ? required_argument : no_argument,
@@ -110,24 +111,19 @@ ParseStatus OptionSet::parse(int argc, char **argv) {
     case 'h':
       return ParseStatus::HELP;
     case '?':
-      if (optopt != 0) {
-        std::fprintf(stderr, "unknown option: -%c\n", optopt);
-      } else {
-        std::fprintf(stderr, "unknown option: %s\n", pointers[optind - 1]);
-      }
+    case ':': {
+      const char *message =
+          value == ':' ? "option requires a value" : "unknown option";
+      if (optopt != 0 && optopt < LONG_OPTION_BASE)
+        std::fprintf(stderr, "%s: -%c\n", message, optopt);
+      else
+        std::fprintf(stderr, "%s: %s\n", message, pointers[optind - 1]);
       return ParseStatus::ERROR;
-    case ':':
-      if (optopt != 0) {
-        std::fprintf(stderr, "option requires a value: -%c\n", optopt);
-      } else {
-        std::fprintf(stderr, "option requires a value: %s\n",
-                     pointers[optind - 1]);
-      }
-      return ParseStatus::ERROR;
+    }
     default: {
       const RegisteredOption *matched;
-      if (value >= 1000) {
-        matched = &items[static_cast<size_t>(value - 1000)];
+      if (value >= LONG_OPTION_BASE) {
+        matched = &items[static_cast<size_t>(value - LONG_OPTION_BASE)];
       } else {
         for (const RegisteredOption &item : items) {
           if (item.short_name == value) {

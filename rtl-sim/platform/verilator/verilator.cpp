@@ -7,11 +7,13 @@
 #include <verilated.h>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <stdexcept>
 #include <string>
 
 #include "VTop.h"
+#include "platform/config.hpp"
 #include "platform/platform.hpp"
 #include "simulation/options.hpp"
 
@@ -53,10 +55,23 @@ Platform::~Platform() = default;
 bool Platform::has_finished() const { return impl->context.gotFinish(); }
 bool Platform::has_error() const { return impl->context.gotError(); }
 void Platform::finish() { impl->dut->final(); }
-void Platform::prepare_clone() { impl->dut->prepareClone(); }
-void Platform::at_clone() { impl->dut->atClone(); }
 
-void Platform::start() {
+CheckpointRole
+Platform::checkpoint(const std::function<CheckpointRole()> &save) {
+  auto &dut = *impl->dut;
+  dut.prepareClone();
+  CheckpointRole role;
+  try {
+    role = save();
+  } catch (...) {
+    dut.atClone();
+    throw;
+  }
+  dut.atClone();
+  return role;
+}
+
+void Platform::reset() {
   if (config.dump_wave && !config.wave_on_replay)
     open_waveform();
 

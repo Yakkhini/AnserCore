@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <system_error>
 
+#include "service/lightsss/config.hpp"
 #include "simulation/options.hpp"
 
 namespace {
@@ -69,7 +70,14 @@ CheckpointRole LightSSSService::checkpoint() {
   }
   if (pid > 0) {
     close(channel[1]);
-    children.push_back({pid, channel[0]});
+    Checkpoint child{pid, channel[0]};
+    try {
+      children.push_back(child);
+    } catch (...) {
+      // The service cannot reap a child it failed to record.
+      retire(child);
+      throw;
+    }
     if (children.size() > slots) {
       retire(children.front());
       children.pop_front();

@@ -7,37 +7,28 @@
 #ifndef SIM_PLATFORM_PLATFORM_HPP
 #define SIM_PLATFORM_PLATFORM_HPP
 
-#include <cstdint>
+#include "platform/config.hpp"
+#include "simulation/checkpoint.hpp"
+
+#include <functional>
 #include <memory>
-#include <string>
-
-class OptionSet;
-
-struct PlatformConfig {
-  uint32_t reset_cycles = 50;
-  bool dump_wave = false;
-  bool wave_on_replay = false;
-  bool dump_wave_full = false;
-  std::string wave_path;
-
-  void register_options(OptionSet &options);
-};
 
 class Platform {
 public:
   Platform(const PlatformConfig &config, int argc, char **argv);
   ~Platform();
 
-  // Start waveform recording if requested, then reset the DUT.
-  void start();
+  // Reset once after the image and DPI callbacks are ready.
+  void reset();
   void tick();
   bool has_finished() const;
   bool has_error() const;
   void finish();
   void open_waveform();
-  // Quiesce worker threads before fork, then restore them in both processes.
-  void prepare_clone();
-  void at_clone();
+
+  // Keep workers stopped until the parent continues or the child replays.
+  [[nodiscard]] CheckpointRole
+  checkpoint(const std::function<CheckpointRole()> &save);
 
 private:
   struct Impl;

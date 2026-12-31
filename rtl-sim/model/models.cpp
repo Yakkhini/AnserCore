@@ -6,6 +6,11 @@
 
 #include "model/models.hpp"
 
+#include "model/config.hpp"
+#ifdef CONFIG_SOFT_BACKEND
+#include "model/mmu/params.hpp"
+#endif
+
 void ModelConfig::register_options(OptionSet &options) {
   memory.register_options(options);
   dram.register_options(options);

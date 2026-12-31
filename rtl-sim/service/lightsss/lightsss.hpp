@@ -7,21 +7,13 @@
 #ifndef SIM_SERVICE_LIGHTSSS_HPP
 #define SIM_SERVICE_LIGHTSSS_HPP
 
+#include "simulation/checkpoint.hpp"
+
 #include <cstdint>
 #include <deque>
 #include <optional>
 
-class OptionSet;
-
-enum class CheckpointRole { PARENT, REPLAY };
-
-struct LightSSSConfig {
-  bool enabled = false;
-  uint32_t slots = 2;
-  uint32_t interval = 10;
-
-  void register_options(OptionSet &options);
-};
+struct LightSSSConfig;
 
 class LightSSSService {
 public:
@@ -31,7 +23,7 @@ public:
   LightSSSService &operator=(const LightSSSService &) = delete;
 
   [[nodiscard]] bool checkpoint_due() const;
-  CheckpointRole checkpoint();
+  [[nodiscard]] CheckpointRole checkpoint();
   bool replay_complete(uint64_t cycle) const {
     return failure_cycle && cycle >= *failure_cycle;
   }

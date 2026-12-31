@@ -6,21 +6,17 @@
 
 #pragma once
 
-#include "service/lightsss/lightsss.hpp"
+#include "simulation/checkpoint.hpp"
 
 #include <cstdint>
 #include <memory>
 
-class OptionSet;
-
-struct ServiceConfig {
-  LightSSSConfig lightsss;
-
-  void register_options(OptionSet &options);
-};
+class LightSSSService;
+struct ServiceConfig;
 
 struct Services {
   explicit Services(const ServiceConfig &config);
+  ~Services();
   Services(const Services &) = delete;
   Services &operator=(const Services &) = delete;
   Services(Services &&) = delete;
@@ -30,7 +26,7 @@ struct Services {
   bool has_finished(uint64_t cycle) const;
   [[nodiscard]] bool checkpoint_due() const;
   // Only when a checkpoint is due and the platform is quiescent.
-  [[nodiscard]] CheckpointRole checkpoint() { return lightsss->checkpoint(); }
+  [[nodiscard]] CheckpointRole checkpoint();
   void finish(bool failed, uint64_t cycle);
 
 private:

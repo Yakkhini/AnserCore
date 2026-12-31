@@ -9,9 +9,7 @@
 #include <atomic>
 #include <cstdio>
 #include <exception>
-#include <new>
 #include <stdexcept>
-#include <system_error>
 #include <type_traits>
 
 using DpiLong = unsigned long long; // SystemVerilog longint unsigned
@@ -34,16 +32,8 @@ public:
 
   bool has_error() const noexcept { return failed.load(); }
 
-  // After an external failure, final blocks must not change the models.
-  void disable() noexcept { disabled = true; }
-
-  void rethrow_host_error() const {
-    if (host_error)
-      std::rethrow_exception(host_error);
-  }
-
-  // Never propagate a C++ exception across the DPI boundary. Return zeroed
-  // outputs until control returns to the simulation loop.
+  // Keep exceptions inside DPI. After the first failure, return zeroed
+  // outputs without touching the models again.
   template <typename Callback>
   static auto invoke(const char *name, Callback callback) noexcept {
     using Result = std::invoke_result_t<Callback, DPIContext &>;
@@ -51,34 +41,25 @@ public:
       std::fprintf(stderr, "%s: no active DPI context\n", name);
       return Result();
     }
-    if (active->disabled || active->has_error())
+    if (active->has_error())
       return Result();
-    // Model checks are replayable. Host resource errors must instead
-    // reach main after the callbacks return.
+
     try {
       return callback(*active);
-    } catch (const std::system_error &) {
-      active->defer_host_error();
-    } catch (const std::bad_alloc &) {
-      active->defer_host_error();
     } catch (const std::exception &e) {
-      if (!active->failed.exchange(true))
-        std::fprintf(stderr, "%s: %s\n", name, e.what());
+      active->fail(name, e.what());
     } catch (...) {
-      active->defer_host_error();
+      active->fail(name, "unknown exception");
     }
     return Result();
   }
 
 private:
-  // Only the first failing callback reports a diagnostic or saves an exception.
-  void defer_host_error() noexcept {
+  void fail(const char *name, const char *reason) noexcept {
     if (!failed.exchange(true))
-      host_error = std::current_exception();
+      std::fprintf(stderr, "%s: %s\n", name, reason);
   }
 
   inline static DPIContext *active = nullptr;
-  bool disabled = false;
   std::atomic<bool> failed{false};
-  std::exception_ptr host_error;
 };
