@@ -12,6 +12,7 @@
 #include "service/services.hpp"
 
 #include <cstdint>
+#include <optional>
 
 struct SimConfig;
 
@@ -38,4 +39,6 @@ private:
 
   // Completed ticks since reset, inherited by each checkpoint.
   uint64_t cycle = 0;
+  // Only the replay process has a target, in the same units as cycle.
+  std::optional<uint64_t> replay_until;
 };

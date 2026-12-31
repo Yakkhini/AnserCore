@@ -9,6 +9,7 @@
 #include "model/backend/hart.hpp"
 #include "model/backend/port.hpp"
 #include "model/backend/types.hpp"
+#include "model/isa_state.hpp"
 
 // One hart. Each accepted step clocks the devices once, even on a trap.
 class SoftBackend {

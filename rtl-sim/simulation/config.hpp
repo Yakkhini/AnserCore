@@ -7,8 +7,8 @@
 #pragma once
 
 #include "model/config.hpp"
-#include "platform/config.hpp"
-#include "service/config.hpp"
+#include "platform/platform.hpp"
+#include "service/services.hpp"
 #include "simulation/options.hpp"
 
 #include <string>

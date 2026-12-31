@@ -6,13 +6,20 @@
 
 #pragma once
 
-#include "simulation/checkpoint.hpp"
+#include "service/lightsss/config.hpp"
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 class LightSSSService;
-struct ServiceConfig;
+class OptionSet;
+
+struct ServiceConfig {
+  LightSSSConfig lightsss;
+
+  void register_options(OptionSet &options);
+};
 
 struct Services {
   explicit Services(const ServiceConfig &config);
@@ -23,11 +30,13 @@ struct Services {
   Services &operator=(Services &&) = delete;
 
   // At cycle boundaries, starting at zero before the first post-reset tick.
-  bool has_finished(uint64_t cycle) const;
   [[nodiscard]] bool checkpoint_due() const;
   // Only when a checkpoint is due and the platform is quiescent.
-  [[nodiscard]] CheckpointRole checkpoint();
-  void finish(bool failed, uint64_t cycle);
+  // Returns the target cycle on replay, or no value in the original run.
+  [[nodiscard]] std::optional<uint64_t> checkpoint();
+  // Request replay before finish(), which waits for it to complete.
+  void replay(uint64_t cycle);
+  void finish();
 
 private:
   std::unique_ptr<LightSSSService> lightsss;

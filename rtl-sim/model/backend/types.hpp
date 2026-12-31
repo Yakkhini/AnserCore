@@ -6,7 +6,6 @@
 
 #pragma once
 
-#include "model/isa_state.hpp"
 #include "model/mmu/types.hpp"
 
 #include <array>

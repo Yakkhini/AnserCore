@@ -11,6 +11,7 @@
 #include "model/backend/csr/pmp/pmp.hpp"
 #include "model/backend/csr/priv-m/priv-m.hpp"
 #include "model/backend/csr/priv-s/priv-s.hpp"
+#include "model/isa_state.hpp"
 
 #include <array>
 

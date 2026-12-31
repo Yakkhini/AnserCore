@@ -13,7 +13,6 @@
 #include <string>
 
 #include "VTop.h"
-#include "platform/config.hpp"
 #include "platform/platform.hpp"
 #include "simulation/options.hpp"
 
@@ -56,19 +55,11 @@ bool Platform::has_finished() const { return impl->context.gotFinish(); }
 bool Platform::has_error() const { return impl->context.gotError(); }
 void Platform::finish() { impl->dut->final(); }
 
-CheckpointRole
-Platform::checkpoint(const std::function<CheckpointRole()> &save) {
+void Platform::checkpoint(const std::function<void()> &save) {
   auto &dut = *impl->dut;
   dut.prepareClone();
-  CheckpointRole role;
-  try {
-    role = save();
-  } catch (...) {
-    dut.atClone();
-    throw;
-  }
+  save();
   dut.atClone();
-  return role;
 }
 
 void Platform::reset() {

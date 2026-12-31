@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include <optional>
 #include <stdexcept>
 #include <system_error>
 
@@ -43,18 +44,24 @@ LightSSSService::LightSSSService(const LightSSSConfig &config)
     throw std::invalid_argument("--lightsss-slots must be positive");
   if (config.interval == 0 || config.interval > 24u * 60u * 60u)
     throw std::invalid_argument("--lightsss-interval must be 1..86400 seconds");
+
+  // Recording a child must not allocate after fork() succeeds.
+  children.reserve(slots);
 }
 
 LightSSSService::~LightSSSService() {
-  // Also reap waiting children if the simulation exits via an exception.
-  clear_children();
+  // Release the other snapshots before waiting for the oldest to replay.
+  while (!children.empty()) {
+    retire(children.back());
+    children.pop_back();
+  }
 }
 
 bool LightSSSService::checkpoint_due() const {
-  return !failure_cycle && now_milliseconds() >= next_checkpoint;
+  return now_milliseconds() >= next_checkpoint;
 }
 
-CheckpointRole LightSSSService::checkpoint() {
+std::optional<uint64_t> LightSSSService::checkpoint() {
   // A cycle number starts replay; EOF discards the checkpoint.
   int channel[2];
   if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, channel) < 0)
@@ -70,20 +77,13 @@ CheckpointRole LightSSSService::checkpoint() {
   }
   if (pid > 0) {
     close(channel[1]);
-    Checkpoint child{pid, channel[0]};
-    try {
-      children.push_back(child);
-    } catch (...) {
-      // The service cannot reap a child it failed to record.
-      retire(child);
-      throw;
-    }
-    if (children.size() > slots) {
+    if (children.size() == slots) {
       retire(children.front());
-      children.pop_front();
+      children.erase(children.begin());
     }
+    children.push_back({pid, channel[0]});
     next_checkpoint = now_milliseconds() + interval_milliseconds;
-    return CheckpointRole::PARENT;
+    return std::nullopt;
   }
 
   // Only the parent may keep the other checkpoints alive.
@@ -91,16 +91,15 @@ CheckpointRole LightSSSService::checkpoint() {
   for (auto &child : children)
     close(child.fd);
   children.clear();
-  uint64_t cycle;
+  uint64_t target_cycle;
   ssize_t bytes;
   do {
-    bytes = recv(channel[1], &cycle, sizeof(cycle), 0);
+    bytes = recv(channel[1], &target_cycle, sizeof(target_cycle), 0);
   } while (bytes < 0 && errno == EINTR);
   close(channel[1]);
-  if (bytes != sizeof(cycle))
+  if (bytes != sizeof(target_cycle))
     _exit(bytes == 0 ? 0 : 1);
-  failure_cycle = cycle;
-  return CheckpointRole::REPLAY;
+  return target_cycle;
 }
 
 void LightSSSService::retire(Checkpoint child) {
@@ -109,36 +108,20 @@ void LightSSSService::retire(Checkpoint child) {
   }
 }
 
-void LightSSSService::clear_children() {
-  // Release the other snapshots before waiting for the oldest to replay.
-  while (!children.empty()) {
-    retire(children.back());
-    children.pop_back();
-  }
-}
-
-void LightSSSService::finish(bool error, uint64_t cycle) {
-  if (failure_cycle) {
-    if (!error)
-      std::fprintf(stderr,
-                   "LightSSS: replay ended at cycle %" PRIu64
-                   " (target %" PRIu64 ") without reporting an error\n",
-                   cycle, *failure_cycle);
+void LightSSSService::replay(uint64_t cycle) {
+  if (children.empty())
     return;
-  }
-  if (error && !children.empty()) {
-    auto &oldest = children.front();
-    std::printf("LightSSS: replay checkpoint %d through cycle %" PRIu64 "\n",
-                oldest.pid, cycle);
-    flush_stdio();
-    ssize_t bytes;
-    do {
-      bytes = send(oldest.fd, &cycle, sizeof(cycle), MSG_NOSIGNAL);
-    } while (bytes < 0 && errno == EINTR);
-    if (bytes < 0)
-      std::perror("LightSSS replay");
-  }
-  clear_children();
+
+  const auto &oldest = children.front();
+  std::printf("LightSSS: replay checkpoint %d through cycle %" PRIu64 "\n",
+              oldest.pid, cycle);
+  flush_stdio();
+  ssize_t bytes;
+  do {
+    bytes = send(oldest.fd, &cycle, sizeof(cycle), MSG_NOSIGNAL);
+  } while (bytes < 0 && errno == EINTR);
+  if (bytes < 0)
+    std::perror("LightSSS replay");
 }
 
 void LightSSSConfig::register_options(OptionSet &options) {

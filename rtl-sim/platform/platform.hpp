@@ -7,11 +7,22 @@
 #ifndef SIM_PLATFORM_PLATFORM_HPP
 #define SIM_PLATFORM_PLATFORM_HPP
 
-#include "platform/config.hpp"
-#include "simulation/checkpoint.hpp"
-
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <string>
+
+class OptionSet;
+
+struct PlatformConfig {
+  uint32_t reset_cycles = 50;
+  bool dump_wave = false;
+  bool wave_on_replay = false;
+  bool dump_wave_full = false;
+  std::string wave_path;
+
+  void register_options(OptionSet &options);
+};
 
 class Platform {
 public:
@@ -26,9 +37,9 @@ public:
   void finish();
   void open_waveform();
 
-  // Keep workers stopped until the parent continues or the child replays.
-  [[nodiscard]] CheckpointRole
-  checkpoint(const std::function<CheckpointRole()> &save);
+  // Run save synchronously while the worker threads are stopped.
+  // If checkpointing throws, the platform may only be destroyed.
+  void checkpoint(const std::function<void()> &save);
 
 private:
   struct Impl;

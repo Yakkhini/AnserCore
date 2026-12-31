@@ -6,8 +6,10 @@
 
 #include "service/services.hpp"
 
-#include "service/config.hpp"
 #include "service/lightsss/lightsss.hpp"
+
+#include <cstdint>
+#include <optional>
 
 void ServiceConfig::register_options(OptionSet &options) {
   lightsss.register_options(options);
@@ -20,17 +22,17 @@ Services::Services(const ServiceConfig &config) {
 
 Services::~Services() = default;
 
-bool Services::has_finished(uint64_t cycle) const {
-  return lightsss && lightsss->replay_complete(cycle);
-}
-
 bool Services::checkpoint_due() const {
   return lightsss && lightsss->checkpoint_due();
 }
 
-CheckpointRole Services::checkpoint() { return lightsss->checkpoint(); }
-
-void Services::finish(bool failed, uint64_t cycle) {
-  if (lightsss)
-    lightsss->finish(failed, cycle);
+std::optional<uint64_t> Services::checkpoint() {
+  return lightsss->checkpoint();
 }
+
+void Services::replay(uint64_t cycle) {
+  if (lightsss)
+    lightsss->replay(cycle);
+}
+
+void Services::finish() { lightsss.reset(); }

@@ -6,10 +6,10 @@
 
 #include "simulation/simulation.hpp"
 
-#include "simulation/checkpoint.hpp"
 #include "simulation/config.hpp"
 #include "simulation/image.hpp"
 
+#include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 
@@ -31,7 +31,7 @@ int Simulation::run() {
 }
 
 void Simulation::tick() {
-  if (services.checkpoint_due())
+  if (!replay_until && services.checkpoint_due())
     checkpoint();
 
   platform.tick();
@@ -39,8 +39,8 @@ void Simulation::tick() {
 }
 
 void Simulation::checkpoint() {
-  auto role = platform.checkpoint([this] { return services.checkpoint(); });
-  if (role == CheckpointRole::REPLAY) {
+  platform.checkpoint([this] { replay_until = services.checkpoint(); });
+  if (replay_until) {
     // The parent already printed these bytes. Keep the UART itself running.
     models.uart.set_output(nullptr);
     platform.open_waveform();
@@ -52,14 +52,22 @@ bool Simulation::has_error() const {
 }
 
 bool Simulation::has_finished() const {
-  return platform.has_finished() || services.has_finished(cycle);
+  return platform.has_finished() || (replay_until && cycle >= *replay_until);
 }
 
 int Simulation::finish() {
   platform.finish();
 
   // A final block can turn a normal stop into a failure.
-  bool failed = has_error();
-  services.finish(failed, cycle);
+  const bool failed = has_error();
+  if (failed && !replay_until)
+    services.replay(cycle);
+  else if (replay_until && !failed)
+    std::fprintf(stderr,
+                 "LightSSS: replay ended at cycle %" PRIu64 " (target %" PRIu64
+                 ") without reporting an error\n",
+                 cycle, *replay_until);
+
+  services.finish();
   return failed;
 }
