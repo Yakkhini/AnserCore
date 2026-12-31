@@ -7,14 +7,16 @@
 #include "model/mmu/mmu.hpp"
 
 namespace {
-constexpr uint64_t GRAIN_MASK = (1ull << CONFIG_PMP_GRANULE) - 1;
+// pmpaddr encodes physical addresses in units of four bytes.
+constexpr uint64_t GRAIN_MASK = CONFIG_PMP_GRANULARITY_BYTES / 4 - 1;
 } // namespace
 
 PMPConfig::PMPConfig(uint8_t raw) : value(raw & (LOCK | MATCH | R | W | X)) {
   if (!(value & R))
     value &= ~W;
-  if (CONFIG_PMP_GRANULE != 0 && match() == PMPMatch::NA4)
-    value &= ~MATCH;
+  // When NA4 is unavailable, a write selecting it reads back as NAPOT.
+  if (CONFIG_PMP_GRANULARITY_BYTES > 4 && match() == PMPMatch::NA4)
+    value |= MATCH;
 }
 
 bool PMPConfig::allows(AccessType kind) const {

@@ -3,13 +3,17 @@
 
 menu "Processor Configuration"
 
+menu "ISA Configuration"
+
+comment "Base ISA: RV64GC with M/S/U privilege modes"
+
 choice
-    prompt "Maximum paging mode for SoftBackend"
+    prompt "Maximum paging mode"
     default SV48 if "$(CONFIG_SOFT_BACKEND_SV48)" = "y"
     default SV39
     help
-      The software hart accepts Bare and Sv39, and optionally Sv48.
-      The RTL frontend currently carries 48-bit virtual addresses.
+      Select the highest paging mode accepted by satp. Bare and Sv39
+      remain available when Sv48 is selected.
 
 config SV39
     bool "Sv39"
@@ -24,22 +28,32 @@ config SV_MODE
     default 48 if SV48
     default 39
 
-# Fixed to match the current RTL and DPI interfaces.
+comment "Physical address width: 56 bits (fixed)"
+
 config PA_BITS
     int
     default 56
+
+comment "PMP: 16 entries, 4 KiB granularity (fixed)"
 
 config PMP_ENTRIES
     int
     default 16
 
-# Grain G: the minimum PMP region size is 2^(G + 2) bytes.
-config PMP_GRANULE
+config PMP_GRANULARITY_BYTES
     int
-    default 0
+    default 4096
+
+endmenu
+
+menu "Microarchitecture Configuration"
+
+comment "Cache line size: 64 bytes (fixed)"
 
 config CACHELINE_BYTES
     int
     default 64
+
+endmenu
 
 endmenu
