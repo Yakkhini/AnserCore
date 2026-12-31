@@ -11,7 +11,6 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
@@ -113,8 +112,6 @@ void LightSSSService::replay(uint64_t cycle) {
     return;
 
   const auto &oldest = children.front();
-  std::printf("LightSSS: replay checkpoint %d through cycle %" PRIu64 "\n",
-              oldest.pid, cycle);
   flush_stdio();
   ssize_t bytes;
   do {

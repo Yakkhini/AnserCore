@@ -44,6 +44,10 @@ void Simulation::checkpoint() {
     // The parent already printed these bytes. Keep the UART itself running.
     models.uart.set_output(nullptr);
     platform.open_waveform();
+    std::fprintf(stderr,
+                 "Simulation: replay started at cycle %" PRIu64
+                 " (target %" PRIu64 ")\n",
+                 cycle, *replay_until);
   }
 }
 
@@ -62,11 +66,6 @@ int Simulation::finish() {
   const bool failed = has_error();
   if (failed && !replay_until)
     services.replay(cycle);
-  else if (replay_until && !failed)
-    std::fprintf(stderr,
-                 "LightSSS: replay ended at cycle %" PRIu64 " (target %" PRIu64
-                 ") without reporting an error\n",
-                 cycle, *replay_until);
 
   services.finish();
   return failed;
