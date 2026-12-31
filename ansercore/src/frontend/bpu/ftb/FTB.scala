@@ -51,13 +51,16 @@ class FTB extends FTBModule with FTBHelper with FrontendHelper {
 
   // Training S2 compares tags, selects the way and writes the entry.
   // Latch the way data, address fields and pending slot when S1 is valid.
-  val s2TrainValid   = RegNext(s1TrainValid, false.B)
-  val s2TrainSlots   = RegEnable(s1TrainSlots, s1TrainValid)
-  val s2TrainEntries = s1TrainEntries.map(RegEnable(_, s1TrainValid))
-  val s2TrainBank    = RegEnable(s1TrainBank, s1TrainValid)
-  val s2TrainSetIdx  = RegEnable(s1TrainSetIdx, s1TrainValid)
-  val s2TrainTag     = RegEnable(s1TrainTag, s1TrainValid)
-  s0TrainReady := !(s2TrainValid && s2TrainBank === s0TrainBank)
+  val s2TrainValid        = RegNext(s1TrainValid, false.B)
+  val s2TrainSlots        = RegEnable(s1TrainSlots, s1TrainValid)
+  val s2TrainEntries      = s1TrainEntries.map(RegEnable(_, s1TrainValid))
+  val s2TrainBank         = RegEnable(s1TrainBank, s1TrainValid)
+  val s2TrainSetIdx       = RegEnable(s1TrainSetIdx, s1TrainValid)
+  val s2TrainTag          = RegEnable(s1TrainTag, s1TrainValid)
+  // A read must observe older writes to its set before selecting a replacement way.
+  val s1TrainSetConflict  = s1TrainValid && s1TrainBank === s0TrainBank && s1TrainSetIdx === s0TrainSetIdx
+  val s2TrainBankConflict = s2TrainValid && s2TrainBank === s0TrainBank
+  s0TrainReady := !(s1TrainSetConflict || s2TrainBankConflict)
 
   // Use the old entry for hit detection and way selection. The new slot comes from S0.
   storage.io.trainWriteReq.valid               := s2TrainValid

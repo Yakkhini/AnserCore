@@ -31,11 +31,15 @@ menuconfig:
     menuconfig Kconfig
     test -f .config
 
-# Generate SystemVerilog files under out/verilog
+# Generate the selected simulation top and the synthesis RTL
 sv:
     #!/usr/bin/env zsh
     set -e
-    mill -i ansercore.run
+    args=()
+    if [[ "${CONFIG_SOFT_BACKEND:-n}" == y ]]; then
+        args+=(--soft-backend)
+    fi
+    mill -i ansercore.run "${args[@]}"
     echo "SystemVerilog files are generated."
 
 # Build the simulator using existing RTL (after just sv)
@@ -62,3 +66,11 @@ core-sim: compile
 # Clean build outputs under out
 clean:
     rm -rf out
+
+# Generate the standalone backend without changing the reference simulator top.
+sv-backend:
+    mill -i ansercore.runMain ansercore.backend.BackendMain out/backend
+
+# Generate the real frontend/backend composition with system ports exposed.
+sv-frontend-backend:
+    mill -i ansercore.runMain ansercore.FrontendBackendMain out/frontend-backend --mem=external-test

@@ -15,6 +15,14 @@ class CircularQueuePtr[T <: CircularQueuePtr[T]](val entries: Int) extends Bundl
   val flag      = Bool()
   val value     = UInt(PTR_WIDTH.W)
 
+  final def toUInt: UInt            = Cat(flag, value)
+  final def next: T                 = this + 1.U
+  final def isAfter(that:  T): Bool = this > that
+  final def isBefore(that: T): Bool = this < that
+
+  private def checkSize(that: T): Unit =
+    require(entries == that.entries, "circular pointer capacities must match")
+
   override def toPrintable: Printable =
     p"$flag:$value"
 
@@ -22,7 +30,7 @@ class CircularQueuePtr[T <: CircularQueuePtr[T]](val entries: Int) extends Bundl
     val entries = this.entries
     val new_ptr = Wire(this.asInstanceOf[T].cloneType)
     if (isPow2(entries)) {
-      new_ptr := (Cat(this.flag, this.value) + v).asTypeOf(new_ptr)
+      new_ptr := (toUInt + v).asTypeOf(new_ptr)
     } else {
       val new_value    = this.value +& v
       val diff         = Cat(0.U(1.W), new_value).asSInt - Cat(0.U(1.W), entries.U.asTypeOf(new_value)).asSInt
@@ -41,41 +49,41 @@ class CircularQueuePtr[T <: CircularQueuePtr[T]](val entries: Int) extends Bundl
     new_ptr
   }
 
-  final def ===(that: T): Bool =
-    this.flag === that.flag &&
-      this.value === that.value
+  final def samePtr(that: T): Bool = {
+    checkSize(that)
+    flag === that.flag && value === that.value
+  }
 
+  final def ===(that: T): Bool    = samePtr(that)
   final def ===(that: UInt): Bool = this.value === that
-
-  final def =/=(that: T): Bool =
-    this.flag =/= that.flag ||
-      this.value =/= that.value
+  final def =/=(that: T): Bool    = !(this === that)
 
   final def >(that: T): Bool = {
-    val differentFlag = this.flag ^ that.flag
-    val compare       = this.value > that.value
-    differentFlag ^ compare
+    checkSize(that)
+    (flag ^ that.flag) ^ (value > that.value)
   }
 
   final def <(that: T): Bool = {
-    val differentFlag = this.flag ^ that.flag
-    val compare       = this.value < that.value
-    differentFlag ^ compare
+    checkSize(that)
+    (flag ^ that.flag) ^ (value < that.value)
   }
 
-  final def >=(that: T): Bool = {
-    val differentFlag = this.flag ^ that.flag
-    val compare       = this.value >= that.value
-    differentFlag ^ compare
-  }
-
-  final def <=(that: T): Bool = {
-    val differentFlag = this.flag ^ that.flag
-    val compare       = this.value <= that.value
-    differentFlag ^ compare
-  }
+  final def >=(that: T): Bool = !(this < that)
+  final def <=(that: T): Bool = !(this > that)
 
   def toOH: UInt = UIntToOH(value, entries)
+}
+
+object CircularQueuePtr {
+
+  /** Explicit flag/value decoding; never depend on Bundle field packing order. */
+  def fromUInt[T <: CircularQueuePtr[T]](bits: UInt, gen: T): T = {
+    require(bits.getWidth == -1 || bits.getWidth == gen.PTR_WIDTH + 1, "circular pointer width mismatch")
+    val result = Wire(gen)
+    result.flag  := bits(gen.PTR_WIDTH)
+    result.value := bits(gen.PTR_WIDTH - 1, 0)
+    result
+  }
 }
 
 //No Circular flag
@@ -138,13 +146,15 @@ object OneHotQueuePtr {
 trait HasCircularQueuePtrHelper {
 
   def isEmpty[T <: CircularQueuePtr[T]](enq_ptr: T, deq_ptr: T): Bool =
-    enq_ptr === deq_ptr
+    enq_ptr.samePtr(deq_ptr)
 
-  def isFull[T <: CircularQueuePtr[T]](enq_ptr: T, deq_ptr: T): Bool =
+  def isFull[T <: CircularQueuePtr[T]](enq_ptr: T, deq_ptr: T): Bool = {
+    require(enq_ptr.entries == deq_ptr.entries, "circular pointer capacities must match")
     (enq_ptr.flag =/= deq_ptr.flag) && (enq_ptr.value === deq_ptr.value)
+  }
 
   def distanceBetween[T <: CircularQueuePtr[T]](enq_ptr: T, deq_ptr: T): UInt = {
-    assert(enq_ptr.entries == deq_ptr.entries)
+    require(enq_ptr.entries == deq_ptr.entries, "circular pointer capacities must match")
     Mux(enq_ptr.flag === deq_ptr.flag, enq_ptr.value - deq_ptr.value, enq_ptr.entries.U + enq_ptr.value - deq_ptr.value)
   }
 
@@ -180,3 +190,5 @@ trait HasCircularQueuePtrHelper {
 
   def isNotBefore[T <: CircularQueuePtr[T]](left: T, right: T): Bool = left >= right
 }
+
+object CircularQueuePtrHelper extends HasCircularQueuePtrHelper

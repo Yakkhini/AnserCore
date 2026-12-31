@@ -111,6 +111,7 @@
             pkgs.scalafmt
             pkgs.scalafix
             pkgs.verible
+            pkgs.prek
           ];
 
           language.c = {

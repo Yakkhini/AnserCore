@@ -28,3 +28,8 @@ docs/html
 .cache/
 install/
 third_party/
+.bsp/
+.scala-build/
+.bloop/
+out/
+build/

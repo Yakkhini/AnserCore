@@ -27,10 +27,14 @@ build:
     softfloat="$INSTALL_DIR/repo/berkeley-softfloat-3"
     build="$softfloat/build/Linux-x86_64-GCC"
     make -C "$build" clean
-    make -C "$build" -j "$BUILD_JOBS" SPECIALIZE_TYPE=RISCV
-    mkdir -p "$INSTALL_DIR/include/softfloat"
+    # Keep the upstream optimization flags. DPI shared objects need PIC, and
+    # concurrent evaluators must not share rounding mode or exception flags.
+    make -C "$build" -j "$BUILD_JOBS" SPECIALIZE_TYPE=RISCV -f Makefile -f - \
+        <<< 'SOFTFLOAT_OPTS += -fPIC -DTHREAD_LOCAL=_Thread_local'
+    mkdir -p "$INSTALL_DIR/include/softfloat" "$INSTALL_DIR/share/ansercore"
     cp -f "$softfloat"/source/include/{softfloat,softfloat_types}.h "$INSTALL_DIR/include/softfloat/"
     cp -f "$build/softfloat.a" "$INSTALL_DIR/lib/libsoftfloat.a"
+    cp -f "$softfloat/COPYING.txt" "$INSTALL_DIR/share/ansercore/SoftFloat-LICENSE"
 
     # xxx placeholder for future dependency build targets. Adhere following rules when adding new dependencies:
     #
