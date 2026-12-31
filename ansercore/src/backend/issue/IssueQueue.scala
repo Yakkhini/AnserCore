@@ -43,25 +43,25 @@ class IssueQueue(
     entry.status.fuType     := uop.fuType
     entry.status.issued     := false.B
     entry.status.hasIssued  := false.B
-    entry.status.issueTimer := IssueTimer.saturated.U(IssueTimer.width.W)
+    entry.status.issueTimer := IssueTimer.Saturated.U(IssueTimer.Width.W)
     entry.status.deqPortIdx := 0.U
     for (j <- 0 until iq.numSrc) {
       val srcType = uop.srcType(j)
       val isReg   = SrcType.isRegister(srcType)
-      val useRc   = if (params.enableRegCache) uop.useRegCache.get(j) else false.B
+      val useRC   = if (params.enableRegCache) uop.useRegCache.get(j) else false.B
       entry.status.srcStatus(j).psrc              := uop.psrc(j)
       entry.status.srcStatus(j).srcType           := srcType
       entry.status.srcStatus(j).srcState          := Mux(
         !isReg || (SrcType.isInteger(srcType) && uop.psrc(j) === 0.U),
-        SourceState.ready.U,
-        Mux(LoadShouldCancel(uop.srcLoadDependency(j), io.ldCancel), SourceState.waiting.U, uop.srcState(j)),
+        SourceState.Ready.U,
+        Mux(LoadShouldCancel(uop.srcLoadDependency(j), io.ldCancel), SourceState.Waiting.U, uop.srcState(j)),
       )
       entry.status.srcStatus(j).dataSources       := MuxCase(
-        DataSource.registerFile.U(DataSource.width.W),
+        DataSource.RegisterFile.U(DataSource.Width.W),
         Seq(
-          (!isReg)                                            -> DataSource.immediate.U(DataSource.width.W),
-          (SrcType.isInteger(srcType) && uop.psrc(j) === 0.U) -> DataSource.zero.U(DataSource.width.W),
-          useRc                                               -> DataSource.regCache.U(DataSource.width.W),
+          (!isReg)                                            -> DataSource.Immediate.U(DataSource.Width.W),
+          (SrcType.isInteger(srcType) && uop.psrc(j) === 0.U) -> DataSource.Zero.U(DataSource.Width.W),
+          useRC                                               -> DataSource.RegCache.U(DataSource.Width.W),
         ),
       )
       entry.status.srcStatus(j).srcLoadDependency := VecInit(
@@ -83,7 +83,7 @@ class IssueQueue(
         if (iq.readsInt && !iq.sourceReadsInt(s)) {
           assert(!SrcType.isInteger(src) || io.enq(i).bits.psrc(s) === 0.U, "integer source has no WB path")
         }
-        if (iq.readsFp && !iq.sourceReadsFp(s)) {
+        if (iq.readsFP && !iq.sourceReadsFP(s)) {
           assert(!SrcType.isFloating(src), "floating source has no WB path")
         }
       }
@@ -127,8 +127,8 @@ class IssueQueue(
   val enqFireVec  = VecInit((0 until numEnq).map(i => io.enq(i).fire))
 
   val fuBusyMaskVec  = Wire(Vec(numDeq, UInt(numEntries.W)))
-  val intWbMaskVec   = Wire(Vec(numDeq, UInt(numEntries.W)))
-  val fpWbMaskVec    = Wire(Vec(numDeq, UInt(numEntries.W)))
+  val intWBMaskVec   = Wire(Vec(numDeq, UInt(numEntries.W)))
+  val fpWBMaskVec    = Wire(Vec(numDeq, UInt(numEntries.W)))
   val deqCanIssueVec = Wire(Vec(numDeq, UInt(numEntries.W)))
 
   val deqBeforeDly = Wire(
@@ -154,8 +154,8 @@ class IssueQueue(
     deqPort:   Int,
     enabled:   UInt,
     deqValid:  Bool,
-  ): FuBusyTableWrite = {
-    val write   = Module(new FuBusyTableWrite(latencies, latWidth))
+  ): FUBusyTableWrite = {
+    val write   = Module(new FUBusyTableWrite(latencies, latWidth))
     val mask    = enabled & ~entries.io.cancelled
     val grant   = entries.io.deqSelOH(deqPort).bits
     val columns = latencies.toSeq.groupBy(_._2)
@@ -178,7 +178,7 @@ class IssueQueue(
 
   /** Each call creates an independent read side; FU uses local occupancy and WB uses central occupancy. */
   private def makeBusyMask(latencies: Map[Int, Int], busyTable: UInt): UInt = {
-    val read = Module(new FuBusyTableRead(latencies, numEntries, latWidth))
+    val read = Module(new FUBusyTableRead(latencies, numEntries, latWidth))
     read.io.fuBusyTable := busyTable
     read.io.fuTypeVec   := fuTypeVec
     read.io.mask
@@ -188,8 +188,8 @@ class IssueQueue(
     val exu = iq.exus(d)
 
     // ---- FuBusyTable ----
-    val needFuBusy = exu.fuLatencyMap.values.toSet.size > 1
-    if (needFuBusy) {
+    val needFUBusy = exu.fuLatencyMap.values.toSet.size > 1
+    if (needFUBusy) {
       val write = makeBusyTableWrite(exu.fuLatencyMap, d, Fill(numEntries, true.B), deqBeforeDly(d).valid)
       fuBusyMaskVec(d) := makeBusyMask(exu.fuLatencyMap, write.io.busyTable)
     } else {
@@ -199,48 +199,48 @@ class IssueQueue(
     // ---- Integer writeback reservations ----
     // EXUs may share writeback ports, so even single-latency EXUs must emit reservation vectors.
     // The central busy table merges them for cross-cycle conflicts; data0 arbitrates same-cycle candidates.
-    val intWbTableEn = exu.writesInt && exu.intWbLatencyMap.nonEmpty
+    val intWBTableEn = exu.writesInt && exu.intWBLatencyMap.nonEmpty
     val intTable     = Wire(UInt(latWidth.W))
-    if (intWbTableEn) {
+    if (intWBTableEn) {
       val write = makeBusyTableWrite(
-        exu.intWbLatencyMap,
+        exu.intWBLatencyMap,
         d,
         entries.io.intWrites,
         deqBeforeDly(d).valid && deqBeforeDly(d).bits.common.intWen,
       )
       intTable        := write.io.busyTable
-      intWbMaskVec(d) := makeBusyMask(exu.intWbLatencyMap, io.wbBusyTableRead(d).intWbBusyTable)
+      intWBMaskVec(d) := makeBusyMask(exu.intWBLatencyMap, io.wbBusyTableRead(d).intWBBusyTable)
     } else {
       intTable        := 0.U
-      intWbMaskVec(d) := 0.U
+      intWBMaskVec(d) := 0.U
     }
 
     // ---- Floating-point writeback reservations ----
-    val fpWbTableEn = exu.writesFp && exu.fpWbLatencyMap.nonEmpty
+    val fpWBTableEn = exu.writesFP && exu.fpWBLatencyMap.nonEmpty
     val fpTable     = Wire(UInt(latWidth.W))
-    if (fpWbTableEn) {
+    if (fpWBTableEn) {
       val write = makeBusyTableWrite(
-        exu.fpWbLatencyMap,
+        exu.fpWBLatencyMap,
         d,
         entries.io.fpWrites,
         deqBeforeDly(d).valid && deqBeforeDly(d).bits.common.fpWen,
       )
       fpTable        := write.io.busyTable
-      fpWbMaskVec(d) := makeBusyMask(exu.fpWbLatencyMap, io.wbBusyTableRead(d).fpWbBusyTable)
+      fpWBMaskVec(d) := makeBusyMask(exu.fpWBLatencyMap, io.wbBusyTableRead(d).fpWBBusyTable)
     } else {
       fpTable        := 0.U
-      fpWbMaskVec(d) := 0.U
+      fpWBMaskVec(d) := 0.U
     }
 
-    io.wbBusyTableWrite(d).intWbBusyTable := intTable
-    io.wbBusyTableWrite(d).fpWbBusyTable  := fpTable
+    io.wbBusyTableWrite(d).intWBBusyTable := intTable
+    io.wbBusyTableWrite(d).fpWBBusyTable  := fpTable
 
     // Combine busy-table masks and port fuType filtering.
     val acceptVec   = VecInit((0 until numEntries).map(e => iq.portAccepts(d, fuTypeVec(e))))
     // An uncertain busy slot masks only the same FU; a busy DIV must not block MUL on the same exit.
     val exuBusyMask = VecInit(fuTypeVec.map(t => (t & io.exuBusy(d)).orR)).asUInt
     deqCanIssueVec(d) := canIssueVec.asUInt & (~fuBusyMaskVec(d)).asUInt &
-      (~intWbMaskVec(d)).asUInt & (~fpWbMaskVec(d)).asUInt &
+      (~intWBMaskVec(d)).asUInt & (~fpWBMaskVec(d)).asUInt &
       (~exuBusyMask).asUInt & acceptVec.asUInt
   }
 
@@ -314,8 +314,8 @@ class IssueQueue(
     val payload = entry.bits.payload
 
     for (s <- 0 until params.numSrc) {
-      deqBeforeDly(d).bits.srcType(s)            := SrcType.none.U
-      deqBeforeDly(d).bits.common.dataSources(s) := DataSource.zero.U
+      deqBeforeDly(d).bits.srcType(s)            := SrcType.None.U
+      deqBeforeDly(d).bits.common.dataSources(s) := DataSource.Zero.U
     }
     for (s <- 0 until iq.numSrc) {
       deqBeforeDly(d).bits.srcType(s)            := entry.bits.srcType(s)
@@ -332,18 +332,21 @@ class IssueQueue(
     common.fuType          := entry.bits.fuType
     common.fuOpType        := payload.fuOpType
     common.raw.foreach(_ := payload.instr)
-    common.usesPc.foreach(_ := payload.usesPcField.getOrElse(payload.instr(6, 0) === "h17".U))
+    common.usesPC.foreach(_ := payload.usesPCField.getOrElse(payload.instr(6, 0) === "h17".U))
     common.rm.foreach(_ := payload.instr(14, 12))
     common.aqrl.foreach(_ := payload.instr(26, 25))
     common.imm             := entry.bits.imm
-    common.isRvcField.foreach(_ := payload.instIsRvc)
+    common.isRVCField.foreach(_ := payload.instIsRVC)
     common.robIdx          := entry.bits.robIdx
     common.robUopIdx       := payload.robUopIdx
     common.pdest           := payload.pdest
     common.intWen          := payload.intWen
     common.fpWen           := payload.fpWen
     common.commitSelfFlush := payload.commitSelfFlush
-    common.anchor.foreach { a => a.ftqPtr := payload.ftqPtr; a.ftqOffset := payload.ftqOffset }
+    common.anchor.foreach { a =>
+      a.ftqPtr    := payload.ftqPtr
+      a.ftqOffset := payload.ftqOffset
+    }
     common.lqIndex.foreach(_ := payload.lqIdx)
     common.sqIndex.foreach(_ := payload.sqIdx)
     common.loadDependency  := entry.bits.loadDependency
@@ -388,7 +391,7 @@ class IssueQueue(
   // ------------------------------------------------------------------
   for (d <- 0 until numDeq) {
     val exu = iq.exus(d)
-    if (exu.hasIssueWakeup && exu.wakeupFuLatencySet == Set(0) && !exu.isFpExeUnit) {
+    if (exu.hasIssueWakeup && exu.wakeupFULatencySet == Set(0) && !exu.isFPExeUnit) {
       // A fixed, immediate producer has exactly the Data0 lifetime. The
       // issue register already contains its payload and redirect filter.
       val request = io.deq(d)
@@ -400,15 +403,15 @@ class IssueQueue(
       out.bits.fpWen          := request.bits.common.fpWen
       out.bits.loadDependency := request.bits.common.loadDependency
       out.bits.is0Lat         := true.B
-      when(request.valid)(assert(exu.isFixedFu(request.bits.common.fuType), "unexpected immediate producer"))
+      when(request.valid)(assert(exu.isFixedFU(request.bits.common.fuType), "unexpected immediate producer"))
     } else if (exu.hasIssueWakeup) {
       // Reuse the Data0 register. A latency-one producer is checked
       // for Data0 failure immediately and broadcasts at the next edge.
-      val fromData0 = !exu.wakeupFuLatencySet.contains(0)
+      val fromData0 = !exu.wakeupFULatencySet.contains(0)
       val valid     = if (fromData0) io.deq(d).valid else deqBeforeDly(d).valid
       val producer  = if (fromData0) io.deq(d).bits.common else deqBeforeDly(d).bits.common
-      val eligible  = valid && !(exu.isFpExeUnit.B && producer.intWen)
-      val latencies = exu.wakeupFuLatencySet.toSeq.sorted
+      val eligible  = valid && !(exu.isFPExeUnit.B && producer.intWen)
+      val latencies = exu.wakeupFULatencySet.toSeq.sorted
       val latencyOH = VecInit(latencies.map { lat =>
         val matching = exu.fuLatencyMap.collect { case (fu, delay) if delay == lat => fu }.toSeq
         eligible && matching.map(fu => producer.fuType === fu.U).reduce(_ || _)
@@ -417,7 +420,7 @@ class IssueQueue(
       val lat       = Mux1H(latencyOH, latencies.map(_.U))
       assert(PopCount(latencyOH) <= 1.U, "multiple predicted latencies for one issue")
       val wq        = Module(
-        new MultiWakeupQueue(exu.wakeupFuLatencySet, params, fromData0 = fromData0, earlyFlush = earlyFlush)
+        new MultiWakeupQueue(exu.wakeupFULatencySet, params, fromData0 = fromData0, earlyFlush = earlyFlush)
       )
       wq.nextFlush.foreach(_ := nextFlush.get)
       wq.killSelected.foreach(_ := killSelected.get(d))

@@ -15,11 +15,11 @@ import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles.{BundleParams, DecodedInst}
-import ansercore.backend.exu.csr.CsrDecodeState
+import ansercore.backend.exu.csr.CSRDecodeState
 
 /** Pure combinational decode group: one DecodeUnit per rename lane. */
 class DecodeGroupIO(val params: BundleParams = BundleParams()) extends Bundle {
-  val fromCsr = Input(new CsrDecodeState)
+  val fromCSR = Input(new CSRDecodeState)
 
   /** Group transaction accepted by the Backend T1 register. */
   val accept = Input(Bool())
@@ -44,7 +44,7 @@ class DecodeGroup(val params: BundleParams = BundleParams()) extends Module {
       )
     }
     decoder.io.enq.ctrlFlow := io.in(lane).bits
-    decoder.io.enq.fromCsr  := io.fromCsr
+    decoder.io.enq.fromCSR  := io.fromCSR
     io.out(lane)            := decoder.io.deq.decodedInst
     io.in(lane).ready       := io.accept
   }

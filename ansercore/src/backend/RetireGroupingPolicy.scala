@@ -12,9 +12,9 @@ import ansercore.backend.Bundles._
   */
 object RetireGroupingPolicy {
   def safe(fu: UInt, hasException: Bool, waitForward: Bool, blockBackward: Bool, flush: Bool): Bool = {
-    val reviewed = fu === FuType.alu.U || fu === FuType.mul.U || fu === FuType.div.U ||
-      fu === FuType.bku.U || fu === FuType.fmac.U || fu === FuType.falu.U ||
-      fu === FuType.fdiv.U || fu === FuType.fcvt.U
+    val reviewed = fu === FUType.ALU.U || fu === FUType.MUL.U || fu === FUType.DIV.U ||
+      fu === FUType.BKU.U || fu === FUType.FMAC.U || fu === FUType.FALU.U ||
+      fu === FUType.FDIV.U || fu === FUType.FCVT.U
     reviewed && !hasException && !waitForward && !blockBackward && !flush
   }
   def safe(inst: DecodedInst): Bool                                                                 =
@@ -22,6 +22,6 @@ object RetireGroupingPolicy {
   def safe(inst: DynInst): Bool                                                                     =
     safe(inst.fuType, inst.hasException, inst.waitForward, inst.blockBackward, inst.commitSelfFlush)
   def adjacent(a: DecodedInst, b: DecodedInst): Bool                                                =
-    a.ftqPtr === b.ftqPtr && !a.isLastInFtqEntry &&
-      (a.commitFtqOffset +& Mux(b.instr(1, 0) =/= 3.U, 1.U, 2.U)) === b.ftqOffset
+    a.ftqPtr === b.ftqPtr && !a.isLastInFTQEntry &&
+      (a.commitFTQOffset +& Mux(b.instr(1, 0) =/= 3.U, 1.U, 2.U)) === b.ftqOffset
 }

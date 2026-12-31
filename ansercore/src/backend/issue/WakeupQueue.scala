@@ -28,10 +28,10 @@ trait WakeupPipePolicy[T <: Data] {
   def advance(bits:     T, stage: Int):                     T
 }
 
-object IqWakeupPipePolicy {
-  def apply(params: BundleParams): WakeupPipePolicy[IqWakeUp] =
-    new WakeupPipePolicy[IqWakeUp] {
-      def shouldFlush(bits: IqWakeUp, stage: Int, flush: WakeupFlush): Bool = {
+object IQWakeupPipePolicy {
+  def apply(params: BundleParams): WakeupPipePolicy[IQWakeUp] =
+    new WakeupPipePolicy[IQWakeUp] {
+      def shouldFlush(bits: IQWakeUp, stage: Int, flush: WakeupFlush): Bool = {
         val redirectFlush = IssueUtils.flushByIndex(bits.robIdx, flush.redirect)
         val loadFlush     = if (stage == 0) false.B else LoadShouldCancel(bits.loadDependency, flush.ldCancel)
         val stageFlush    =
@@ -40,7 +40,7 @@ object IqWakeupPipePolicy {
         redirectFlush || loadFlush || stageFlush
       }
 
-      def advance(bits: IqWakeUp, stage: Int): IqWakeUp = {
+      def advance(bits: IQWakeUp, stage: Int): IQWakeUp = {
         if (stage == 0) bits
         else {
           val next = WireInit(bits)
@@ -95,19 +95,19 @@ class WakeupPipe[T <: Data](
 }
 
 /** IQ-specific policy wrapper; the shared core remains payload-agnostic. */
-class IqWakeupPipe(val depth: Int, val params: BundleParams = BundleParams(), fromData0: Boolean = false)
+class IQWakeupPipe(val depth: Int, val params: BundleParams = BundleParams(), fromData0: Boolean = false)
     extends Module {
   val io = IO(new Bundle {
     val flush = Input(new WakeupFlush(params))
-    val enq   = Input(Valid(new IqWakeUp(params)))
-    val deq   = Output(Valid(new IqWakeUp(params)))
+    val enq   = Input(Valid(new IQWakeUp(params)))
+    val deq   = Output(Valid(new IQWakeUp(params)))
   })
 
   val pipe = Module(
     new WakeupPipe(
       depth,
-      new IqWakeUp(params),
-      IqWakeupPipePolicy(params),
+      new IQWakeUp(params),
+      IQWakeupPipePolicy(params),
       params,
       firstStage = if (fromData0) 1 else 0,
     )
@@ -123,7 +123,7 @@ class LoadWakeupPipe(val params: BundleParams, earlyFlush: Boolean = false) exte
   val io        = IO(new Bundle {
     val in    = Input(Valid(new LoadWakeup(params)))
     val flush = Input(Valid(new RenameRedirect(params)))
-    val out   = Output(Valid(new IqWakeUp(params)))
+    val out   = Output(Valid(new IQWakeUp(params)))
   })
 
   val pipe  = Module(
@@ -169,17 +169,17 @@ class MultiWakeupQueue(
   val io = IO(new Bundle {
     val flush = Input(new WakeupFlush(params))
     val enq   = Flipped(Valid(new Bundle {
-      val uop       = new IqWakeUp(params)
+      val uop       = new IQWakeUp(params)
       val lat       = UInt(log2Ceil(params.maxLatency + 1).W)
       val latencyOH = Option.when(fromData0)(UInt(latencySet.size.W))
     }))
-    val deq   = Output(Valid(new IqWakeUp(params)))
+    val deq   = Output(Valid(new IQWakeUp(params)))
   })
 
   val nextFlush    = Option.when(earlyFlush)(IO(Input(Valid(new RenameRedirect(params)))))
   val killSelected = Option.when(earlyFlush && latencySet.contains(0))(IO(Input(Bool())))
   val sortedLat    = latencySet.toSeq.sorted
-  val pipes        = sortedLat.map(d => Module(new IqWakeupPipe(d, params, fromData0 = fromData0)))
+  val pipes        = sortedLat.map(d => Module(new IQWakeupPipe(d, params, fromData0 = fromData0)))
 
   pipes.zip(sortedLat).foreach { case (pipe, lat) =>
     pipe.io.flush := io.flush
@@ -200,7 +200,7 @@ class MultiWakeupQueue(
 
   val merged    = Mux1H(pipeValid, pipeBits)
   val outValid  = RegInit(false.B)
-  val outBits   = Reg(new IqWakeUp(params))
+  val outBits   = Reg(new IQWakeUp(params))
   // Entry has already aged latency0 dependencies for data0; do not shift again.
   // Positive latencies recheck redirect at their pipe output. Only the
   // combinational zero-latency pipe needs a check at this boundary.

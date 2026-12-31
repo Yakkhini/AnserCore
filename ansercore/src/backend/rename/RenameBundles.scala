@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
 // SPDX-License-Identifier: MulanPSL-2.0
 
-/* Self-contained rename interfaces (design section 4.2). RabCommitInfo retains rfWen/fpWen/isMove without vector
+/* Self-contained rename interfaces (design section 4.2). RABCommitInfo retains rfWen/fpWen/isMove without vector
  * fields. SnapshotPort uses local parameters rather than global RenameSnapshotNum. FusionInfo carries scalar
  * macro-fusion source-2 selection.
  */
@@ -13,28 +13,28 @@ import ansercore.backend.Bundles
 import ansercore.backend.Bundles.BundleParams
 import RenameParams._
 
-/** Early RAT request matching Decode's RatReadRequest; data stays inside Rename. */
-class RatReadRequest(val addrWidth: Int) extends Bundle {
+/** Early RAT request matching Decode's RATReadRequest; data stays inside Rename. */
+class RATReadRequest(val addrWidth: Int) extends Bundle {
   val hold = Bool()
   val addr = UInt(addrWidth.W)
 }
 
 /** RAT read port: Decode drives the address and RAT returns data. */
-class RatReadPort(val addrWidth: Int, val dataWidth: Int) extends Bundle {
+class RATReadPort(val addrWidth: Int, val dataWidth: Int) extends Bundle {
   val hold = Input(Bool())
   val addr = Input(UInt(addrWidth.W))
   val data = Output(UInt(dataWidth.W))
 }
 
 /** RAT write port shared by speculative rename/walk and architectural commit updates. */
-class RatWritePort(val addrWidth: Int, val dataWidth: Int) extends Bundle {
+class RATWritePort(val addrWidth: Int, val dataWidth: Int) extends Bundle {
   val wen  = Bool()
   val addr = UInt(addrWidth.W)
   val data = UInt(dataWidth.W)
 }
 
 /** RAT/FreeList metadata for one commit or rollback item. */
-class RabCommitInfo(val params: BundleParams = BundleParams()) extends Bundle {
+class RABCommitInfo(val params: BundleParams = BundleParams()) extends Bundle {
   val ldest  = UInt(params.logicalRegWidth.W)
   val pdest  = UInt(params.physicalRegWidth.W)
   val rfWen  = Bool()
@@ -43,12 +43,12 @@ class RabCommitInfo(val params: BundleParams = BundleParams()) extends Bundle {
 }
 
 /** Commit and rollback information returned by ROB to Rename. */
-class RabCommitIO(val params: BundleParams = BundleParams()) extends Bundle {
+class RABCommitIO(val params: BundleParams = BundleParams()) extends Bundle {
   val isCommit    = Bool()
-  val commitValid = Vec(rabCommitWidth, Bool())
+  val commitValid = Vec(RABCommitWidth, Bool())
   val isWalk      = Bool()
-  val walkValid   = Vec(rabCommitWidth, Bool())
-  val info        = Vec(rabCommitWidth, new RabCommitInfo(params))
+  val walkValid   = Vec(RABCommitWidth, Bool())
+  val info        = Vec(RABCommitWidth, new RABCommitInfo(params))
 }
 
 /** RAT/FreeList snapshot enqueue, dequeue, recovery and flush controls. */
@@ -57,7 +57,7 @@ class SnapshotPort(val params: BundleParams = BundleParams()) extends Bundle {
   val snptDeq    = Bool()
   val useSnpt    = Bool()
   val snptSelect = UInt(snapshotSelectWidth.W)
-  val flushVec   = Vec(renameSnapshotNum, Bool())
+  val flushVec   = Vec(RenameSnapshotNum, Bool())
 }
 
 /** Redirect summary containing the target ROB index and whether to flush that instruction itself. */

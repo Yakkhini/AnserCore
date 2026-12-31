@@ -6,7 +6,7 @@ package ansercore.mem.softMem
 import ansercore.backend.Bundles._
 import ansercore.backend.dispatch.DispatchParams
 import ansercore.backend.issue.{IssueParams, Load, StoreAddress, StoreData}
-import ansercore.backend.rob.RobParams
+import ansercore.backend.rob.ROBParams
 import ansercore.mem.MemFeedbackAction
 import chisel3._
 import chisel3.util.{log2Ceil, Cat}
@@ -21,14 +21,14 @@ object SoftMemDpiLayout {
 /** Field offsets are in bits, starting with the low bit of svBitVecVal[0]. */
 final private[softMem] class SoftMemDpiLayout(p: BundleParams) {
   require(p.xlen == 64 && p.queueIndexWidth <= 8)
-  val roles       = IssueParams.memExus.map(_.memRole.get)
+  val roles       = IssueParams.memEXUs.map(_.memRole.get)
   val loads       = roles.count(_ == Load)
   val sta         = roles.count(_ == StoreAddress)
   val stdPorts    = roles.count(_ == StoreData)
   val completions = IssueParams.lsuCompletionWidth
   require(loads == p.loadPipelineWidth && sta > 0 && stdPorts > 0)
   require(roles == Seq.fill(loads)(Load) ++ Seq.fill(sta)(StoreAddress) ++ Seq.fill(stdPorts)(StoreData))
-  require(IssueParams.memFeedbackExus == IssueParams.memExus.take(loads + sta))
+  require(IssueParams.memFeedbackEXUs == IssueParams.memEXUs.take(loads + sta))
 
   final class Group(val name: String, val lanes: Int, val fields: Seq[(String, Int)]) {
     val stride = fields.map(_._2).sum
@@ -64,15 +64,15 @@ final private[softMem] class SoftMemDpiLayout(p: BundleParams) {
   private val key   = id ++ Seq("lq" -> p.queueIndexWidth, "sq" -> p.queueIndexWidth)
   private val valid = Seq("valid" -> 1)
   private val meta  =
-    key ++ Seq("owns" -> 2, "op" -> FuOpType.width, "pdest" -> pr, "intWen" -> 1, "fpWen" -> 1, "aqrl" -> 2)
-  private val count = RobParams.from(p).commitCountWidth
+    key ++ Seq("owns" -> 2, "op" -> FUOpType.Width, "pdest" -> pr, "intWen" -> 1, "fpWen" -> 1, "aqrl" -> 2)
+  private val count = ROBParams.from(p).commitCountWidth
   private val fault = Seq("fault" -> p.exceptionBits, "value" -> p.xlen, "mmio" -> 1)
   val retire        = new Group("retire", 1, Seq("head" -> rb, "count" -> count, "loads" -> count, "stores" -> count))
   val redirect      = new Group("redirect", 1, valid ++ Seq("rob" -> rb, "itself" -> 1))
   val alloc         = new Group("alloc", p.renameWidth, valid ++ meta)
   val request       = new Group("request", roles.size, valid ++ meta ++ Seq("operand" -> p.xlen, "disp" -> 12))
   val grant         = new Group("grant", 1, valid ++ id)
-  val maintenance   = new Group("maintenance", 1, valid ++ id ++ Seq("op" -> FuOpType.width, "taken" -> 1))
+  val maintenance   = new Group("maintenance", 1, valid ++ id ++ Seq("op" -> FUOpType.Width, "taken" -> 1))
   val inputs        = Seq(retire, redirect, alloc, request, grant, maintenance)
   val ready         = new Group("ready", roles.size, valid)
   val feedback      =
@@ -86,7 +86,7 @@ final private[softMem] class SoftMemDpiLayout(p: BundleParams) {
   val release       = new Group(
     "release",
     1,
-    Seq("loads" -> log2Ceil(DispatchParams.lqEntries + 1), "stores" -> log2Ceil(DispatchParams.sqEntries + 1)),
+    Seq("loads" -> log2Ceil(DispatchParams.LQEntries + 1), "stores" -> log2Ceil(DispatchParams.SQEntries + 1)),
   )
   val permission    = new Group("permission", 1, valid ++ id)
   val done          = new Group("done", 1, valid ++ id ++ Seq("mmioBusy" -> 1))
@@ -174,15 +174,15 @@ final private[softMem] class SoftMemDpiLayout(p: BundleParams) {
        |inline constexpr unsigned version = 1;
        |inline constexpr unsigned inputBits = $inBits, outputBits = $outBits;
        |inline constexpr unsigned loads = $loads, sta = $sta, stdPorts = $stdPorts;
-       |inline constexpr unsigned robEntries = ${RobParams.from(p).robSize};
-       |inline constexpr unsigned lqEntries = ${DispatchParams.lqEntries}, sqEntries = ${DispatchParams.sqEntries};
+       |inline constexpr unsigned robEntries = ${ROBParams.from(p).robSize};
+       |inline constexpr unsigned lqEntries = ${DispatchParams.LQEntries}, sqEntries = ${DispatchParams.SQEntries};
        |inline constexpr unsigned commitWidth = ${p.commitWidth};
        |inline constexpr unsigned retryIq = ${MemFeedbackAction.retryIq.litValue};
        |inline constexpr unsigned releaseIq = ${MemFeedbackAction.releaseIq.litValue};
        |inline constexpr unsigned fence = ${FenceOpType.fence.litValue}, fenceI = ${FenceOpType.fenceI.litValue};
-       |inline constexpr unsigned sfence = ${FenceOpType.sfenceVma.litValue}, pauseHint = ${FenceOpType.pause.litValue};
-       |inline constexpr unsigned loadMisaligned = ${ExceptionBits.loadMisaligned}, loadAccess = ${ExceptionBits.loadAccessFault}, loadPage = ${ExceptionBits.loadPageFault};
-       |inline constexpr unsigned storeMisaligned = ${ExceptionBits.storeMisaligned}, storeAccess = ${ExceptionBits.storeAccessFault}, storePage = ${ExceptionBits.storePageFault};
+       |inline constexpr unsigned sfence = ${FenceOpType.sfenceVMA.litValue}, pauseHint = ${FenceOpType.pause.litValue};
+       |inline constexpr unsigned loadMisaligned = ${ExceptionBits.LoadMisaligned}, loadAccess = ${ExceptionBits.LoadAccessFault}, loadPage = ${ExceptionBits.LoadPageFault};
+       |inline constexpr unsigned storeMisaligned = ${ExceptionBits.StoreMisaligned}, storeAccess = ${ExceptionBits.StoreAccessFault}, storePage = ${ExceptionBits.StorePageFault};
        |struct Code { Op op; unsigned encoding; };
        |inline constexpr Code codes[] = {
        |$codes

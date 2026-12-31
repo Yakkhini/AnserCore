@@ -26,19 +26,19 @@ class RenameTableIO(val params: BundleParams, val isInteger: Boolean) extends Bu
   val replayIdle     = Output(Bool())
   val readPorts      =
     Vec(
-      (if (isInteger) intReadPorts else fpReadPorts) * params.renameWidth,
-      new RatReadPort(tableWidth, params.physicalRegWidth),
+      (if (isInteger) IntReadPorts else FPReadPorts) * params.renameWidth,
+      new RATReadPort(tableWidth, params.physicalRegWidth),
     )
-  val specWritePorts = Vec(rabCommitWidth, Input(new RatWritePort(tableWidth, params.physicalRegWidth)))
-  val archWritePorts = Vec(rabCommitWidth, Input(new RatWritePort(tableWidth, params.physicalRegWidth)))
-  val oldPdest       = Vec(rabCommitWidth, Output(UInt(params.physicalRegWidth.W)))
-  val needFree       = Vec(rabCommitWidth, Output(Bool()))
+  val specWritePorts = Vec(RABCommitWidth, Input(new RATWritePort(tableWidth, params.physicalRegWidth)))
+  val archWritePorts = Vec(RABCommitWidth, Input(new RATWritePort(tableWidth, params.physicalRegWidth)))
+  val oldPdest       = Vec(RABCommitWidth, Output(UInt(params.physicalRegWidth.W)))
+  val needFree       = Vec(RABCommitWidth, Output(Bool()))
   val snpt           = Input(new SnapshotPort(params))
   val debugRdata     = Vec(32, Output(UInt(params.physicalRegWidth.W)))
   val debugSpecRdata = Vec(32, Output(UInt(params.physicalRegWidth.W)))
 
   val snapshotFull     = Output(Bool())
-  val snapshotValids   = Output(Vec(renameSnapshotNum, Bool()))
+  val snapshotValids   = Output(Vec(RenameSnapshotNum, Bool()))
   val snapshotEnqIndex = Output(UInt(snapshotSelectWidth.W))
 }
 
@@ -57,8 +57,8 @@ class RenameTable(val isInteger: Boolean, val params: BundleParams = BundleParam
   val specTableNext = WireInit(specTable)
   val archTable     = RegInit(initTable)
   val archTableNext = WireDefault(archTable)
-  val oldPdest      = RegInit(VecInit(Seq.fill(rabCommitWidth)(0.U(params.physicalRegWidth.W))))
-  val needFree      = RegInit(VecInit(Seq.fill(rabCommitWidth)(false.B)))
+  val oldPdest      = RegInit(VecInit(Seq.fill(RABCommitWidth)(0.U(params.physicalRegWidth.W))))
+  val needFree      = RegInit(VecInit(Seq.fill(RABCommitWidth)(false.B)))
 
   // T0 specWritePorts take effect as t1WSpec in T1; reads register their address in T0 and access the table in T1.
   // Bypass T0 write data into the T1 read result.
@@ -141,7 +141,7 @@ class RenameTable(val isInteger: Boolean, val params: BundleParams = BundleParam
       free := VecInit(archTable.map(_ =/= old)).asUInt.andR && !blockedByDuplicate
     }
   } else {
-    needFree := VecInit(Seq.fill(rabCommitWidth)(false.B))
+    needFree := VecInit(Seq.fill(RABCommitWidth)(false.B))
   }
 
   io.oldPdest       := oldPdest
@@ -163,8 +163,8 @@ class RenameTable(val isInteger: Boolean, val params: BundleParams = BundleParam
 }
 
 class RenameTableManagerIO(val params: BundleParams) extends Bundle {
-  val intAddrWidth = log2Ceil(intLogicRegs)
-  val fpAddrWidth  = log2Ceil(fpLogicRegs)
+  val intAddrWidth = log2Ceil(IntLogicRegs)
+  val fpAddrWidth  = log2Ceil(FPLogicRegs)
 
   val redirect       = Input(Bool())
   val cancelRecovery = Input(Bool())
@@ -173,101 +173,101 @@ class RenameTableManagerIO(val params: BundleParams) extends Bundle {
   val commitSafeNext = Output(Bool())
   val replaySafeNext = Output(Bool())
   val replayIdle     = Output(Bool())
-  val rabCommits     = Input(new RabCommitIO(params))
+  val rabCommits     = Input(new RABCommitIO(params))
   val snpt           = Input(new SnapshotPort(params))
 
   val intReadPorts   =
     Vec(
       params.renameWidth,
-      Vec(RenameParams.intReadPorts, new RatReadPort(intAddrWidth, params.physicalRegWidth)),
+      Vec(RenameParams.IntReadPorts, new RATReadPort(intAddrWidth, params.physicalRegWidth)),
     )
   val fpReadPorts    =
-    Vec(params.renameWidth, Vec(RenameParams.fpReadPorts, new RatReadPort(fpAddrWidth, params.physicalRegWidth)))
+    Vec(params.renameWidth, Vec(RenameParams.FPReadPorts, new RATReadPort(fpAddrWidth, params.physicalRegWidth)))
   val intRenamePorts =
-    Vec(params.renameWidth, Input(new RatWritePort(intAddrWidth, params.physicalRegWidth)))
+    Vec(params.renameWidth, Input(new RATWritePort(intAddrWidth, params.physicalRegWidth)))
   val fpRenamePorts  =
-    Vec(params.renameWidth, Input(new RatWritePort(fpAddrWidth, params.physicalRegWidth)))
+    Vec(params.renameWidth, Input(new RATWritePort(fpAddrWidth, params.physicalRegWidth)))
 
-  val intOldPdest  = Vec(rabCommitWidth, Output(UInt(params.physicalRegWidth.W)))
-  val fpOldPdest   = Vec(rabCommitWidth, Output(UInt(params.physicalRegWidth.W)))
-  val intNeedFree  = Vec(rabCommitWidth, Output(Bool()))
-  val debugIntRat  = Vec(intLogicRegs, Output(UInt(params.physicalRegWidth.W)))
-  val debugFpRat   = Vec(fpLogicRegs, Output(UInt(params.physicalRegWidth.W)))
-  val debugIntSpec = Vec(intLogicRegs, Output(UInt(params.physicalRegWidth.W)))
-  val debugFpSpec  = Vec(fpLogicRegs, Output(UInt(params.physicalRegWidth.W)))
+  val intOldPdest  = Vec(RABCommitWidth, Output(UInt(params.physicalRegWidth.W)))
+  val fpOldPdest   = Vec(RABCommitWidth, Output(UInt(params.physicalRegWidth.W)))
+  val intNeedFree  = Vec(RABCommitWidth, Output(Bool()))
+  val debugIntRAT  = Vec(IntLogicRegs, Output(UInt(params.physicalRegWidth.W)))
+  val debugFPRAT   = Vec(FPLogicRegs, Output(UInt(params.physicalRegWidth.W)))
+  val debugIntSpec = Vec(IntLogicRegs, Output(UInt(params.physicalRegWidth.W)))
+  val debugFPSpec  = Vec(FPLogicRegs, Output(UInt(params.physicalRegWidth.W)))
 }
 
 /** Wrap both RATs, read ports and commit/walk write ports. */
 class RenameTableManager(val params: BundleParams = BundleParams()) extends Module {
   require(
-    params.renameWidth == rabCommitWidth,
+    params.renameWidth == RABCommitWidth,
     "walk and rename write ports must share the same speculative write-port group",
   )
 
   val io = IO(new RenameTableManagerIO(params))
 
-  val intRat = Module(new RenameTable(isInteger = true, params))
-  val fpRat  = Module(new RenameTable(isInteger = false, params))
+  val intRAT = Module(new RenameTable(isInteger = true, params))
+  val fpRAT  = Module(new RenameTable(isInteger = false, params))
 
-  for (rat <- Seq(intRat, fpRat)) {
+  for (rat <- Seq(intRAT, fpRAT)) {
     rat.io.redirect       := io.redirect
     rat.io.cancelRecovery := io.cancelRecovery
     rat.io.snpt           := io.snpt
   }
-  io.installed   := intRat.io.installed && fpRat.io.installed
-  io.restoreDone := intRat.io.restoreDone && fpRat.io.restoreDone
+  io.installed   := intRAT.io.installed && fpRAT.io.installed
+  io.restoreDone := intRAT.io.restoreDone && fpRAT.io.restoreDone
   // Every retired RAB mapping writes either the integer or the FP RAT.
   // Only the extra integer reference check needs a register after that beat.
   // The RAB commit strobe denotes a nonempty prefix. No lane-count
   // comparison belongs on the path back to the recovery controller.
   val sending     = io.rabCommits.isCommit
   assert(!sending || io.rabCommits.commitValid.head, "RAB commit must start at lane zero")
-  val checkingInt = RegNext(intRat.io.archWritePorts.map(_.wen).reduce(_ || _), false.B)
+  val checkingInt = RegNext(intRAT.io.archWritePorts.map(_.wen).reduce(_ || _), false.B)
   io.commitSafeNext := !sending && !checkingInt
   assert(
-    io.commitSafeNext === (intRat.io.commitSafeNext && fpRat.io.commitSafeNext),
+    io.commitSafeNext === (intRAT.io.commitSafeNext && fpRAT.io.commitSafeNext),
     "RAB retirement must identify the pending RAT writes",
   )
-  io.replaySafeNext := intRat.io.replaySafeNext && fpRat.io.replaySafeNext
+  io.replaySafeNext := intRAT.io.replaySafeNext && fpRAT.io.replaySafeNext
   // The free lists also block a walk with no valid lanes. Check the
   // shared walk strobe directly, without re-encoding the lane count.
-  io.replayIdle     := intRat.io.replayIdle && fpRat.io.replayIdle && !io.rabCommits.isWalk
-  assert(intRat.io.restoreDone === fpRat.io.restoreDone, "integer and floating restores lost synchronization")
+  io.replayIdle     := intRAT.io.replayIdle && fpRAT.io.replayIdle && !io.rabCommits.isWalk
+  assert(intRAT.io.restoreDone === fpRAT.io.restoreDone, "integer and floating restores lost synchronization")
 
-  intRat.io.readPorts.zip(io.intReadPorts.flatten).foreach { case (ratPort, port) =>
+  intRAT.io.readPorts.zip(io.intReadPorts.flatten).foreach { case (ratPort, port) =>
     ratPort.hold := port.hold
     ratPort.addr := port.addr
     port.data    := ratPort.data
   }
-  fpRat.io.readPorts.zip(io.fpReadPorts.flatten).foreach { case (ratPort, port) =>
+  fpRAT.io.readPorts.zip(io.fpReadPorts.flatten).foreach { case (ratPort, port) =>
     ratPort.hold := port.hold
     ratPort.addr := port.addr
     port.data    := ratPort.data
   }
 
-  for (i <- 0 until rabCommitWidth) {
+  for (i <- 0 until RABCommitWidth) {
     val info        = io.rabCommits.info(i)
     val commitValid = io.rabCommits.commitValid(i)
     val walkValid   = io.rabCommits.walkValid(i)
 
     // Update architectural mappings at commit.
-    intRat.io.archWritePorts(i).wen  := io.rabCommits.isCommit && commitValid && info.rfWen
-    intRat.io.archWritePorts(i).addr := info.ldest
-    intRat.io.archWritePorts(i).data := info.pdest
-    fpRat.io.archWritePorts(i).wen   := io.rabCommits.isCommit && commitValid && info.fpWen
-    fpRat.io.archWritePorts(i).addr  := info.ldest
-    fpRat.io.archWritePorts(i).data  := info.pdest
+    intRAT.io.archWritePorts(i).wen  := io.rabCommits.isCommit && commitValid && info.rfWen
+    intRAT.io.archWritePorts(i).addr := info.ldest
+    intRAT.io.archWritePorts(i).data := info.pdest
+    fpRAT.io.archWritePorts(i).wen   := io.rabCommits.isCommit && commitValid && info.fpWen
+    fpRAT.io.archWritePorts(i).addr  := info.ldest
+    fpRAT.io.archWritePorts(i).data  := info.pdest
 
     // Replay and ordinary rename own disjoint beats.
-    intRat.io.specWritePorts(i).wen  := io.rabCommits.isWalk && walkValid && info.rfWen
-    intRat.io.specWritePorts(i).addr := info.ldest
-    intRat.io.specWritePorts(i).data := info.pdest
-    fpRat.io.specWritePorts(i).wen   := io.rabCommits.isWalk && walkValid && info.fpWen
-    fpRat.io.specWritePorts(i).addr  := info.ldest
-    fpRat.io.specWritePorts(i).data  := info.pdest
+    intRAT.io.specWritePorts(i).wen  := io.rabCommits.isWalk && walkValid && info.rfWen
+    intRAT.io.specWritePorts(i).addr := info.ldest
+    intRAT.io.specWritePorts(i).data := info.pdest
+    fpRAT.io.specWritePorts(i).wen   := io.rabCommits.isWalk && walkValid && info.fpWen
+    fpRAT.io.specWritePorts(i).addr  := info.ldest
+    fpRAT.io.specWritePorts(i).data  := info.pdest
   }
 
-  for ((spec, rename) <- intRat.io.specWritePorts.zip(io.intRenamePorts)) {
+  for ((spec, rename) <- intRAT.io.specWritePorts.zip(io.intRenamePorts)) {
     // Select the address and data in parallel with normal admission.
     when(!io.rabCommits.isWalk) {
       spec.wen  := rename.wen
@@ -275,7 +275,7 @@ class RenameTableManager(val params: BundleParams = BundleParams()) extends Modu
       spec.data := rename.data
     }
   }
-  for ((spec, rename) <- fpRat.io.specWritePorts.zip(io.fpRenamePorts)) {
+  for ((spec, rename) <- fpRAT.io.specWritePorts.zip(io.fpRenamePorts)) {
     // Select the address and data in parallel with normal admission.
     when(!io.rabCommits.isWalk) {
       spec.wen  := rename.wen
@@ -284,15 +284,15 @@ class RenameTableManager(val params: BundleParams = BundleParams()) extends Modu
     }
   }
 
-  io.intOldPdest  := intRat.io.oldPdest
-  io.fpOldPdest   := fpRat.io.oldPdest
-  io.intNeedFree  := intRat.io.needFree
-  io.debugIntRat  := intRat.io.debugRdata
-  io.debugFpRat   := fpRat.io.debugRdata
-  io.debugIntSpec := intRat.io.debugSpecRdata
-  io.debugFpSpec  := fpRat.io.debugSpecRdata
+  io.intOldPdest  := intRAT.io.oldPdest
+  io.fpOldPdest   := fpRAT.io.oldPdest
+  io.intNeedFree  := intRAT.io.needFree
+  io.debugIntRAT  := intRAT.io.debugRdata
+  io.debugFPRAT   := fpRAT.io.debugRdata
+  io.debugIntSpec := intRAT.io.debugSpecRdata
+  io.debugFPSpec  := fpRAT.io.debugSpecRdata
 
-  assert(intRat.io.snapshotFull === fpRat.io.snapshotFull, "integer/floating RAT snapshot fullness differs")
-  assert(intRat.io.snapshotValids === fpRat.io.snapshotValids, "integer/floating RAT snapshot valids differ")
-  assert(intRat.io.snapshotEnqIndex === fpRat.io.snapshotEnqIndex, "integer/floating RAT snapshot indices differ")
+  assert(intRAT.io.snapshotFull === fpRAT.io.snapshotFull, "integer/floating RAT snapshot fullness differs")
+  assert(intRAT.io.snapshotValids === fpRAT.io.snapshotValids, "integer/floating RAT snapshot valids differ")
+  assert(intRAT.io.snapshotEnqIndex === fpRAT.io.snapshotEnqIndex, "integer/floating RAT snapshot indices differ")
 }

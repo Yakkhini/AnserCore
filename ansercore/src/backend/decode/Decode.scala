@@ -14,8 +14,8 @@ import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles._
-import ansercore.backend.Bundles.{BundleParams, CommitType, DecodedInst, FuOpType, FuType, ImmType, SrcType}
-import ansercore.backend.exu.csr.CsrDecodeState
+import ansercore.backend.Bundles.{BundleParams, CommitType, DecodedInst, FUOpType, FUType, ImmType, SrcType}
+import ansercore.backend.exu.csr.CSRDecodeState
 
 /* Bit-pattern helpers replacing Rocket's implicit conversions. Patterns contain no wildcards (all-one mask), so
  * value yields the constant and mask.bitLength gives the width.
@@ -34,10 +34,10 @@ object Bits {
 
 /** Internal exception bitmap positions used after decoding the shared frontend packet. */
 object DecodeExceptionBits {
-  val illegalInstruction = ExceptionBits.illegalInstruction
-  val fetchMisaligned    = ExceptionBits.fetchMisaligned
-  val fetchAccessFault   = ExceptionBits.fetchAccessFault
-  val fetchPageFault     = ExceptionBits.fetchPageFault
+  val IllegalInstruction = ExceptionBits.IllegalInstruction
+  val FetchMisaligned    = ExceptionBits.FetchMisaligned
+  val FetchAccessFault   = ExceptionBits.FetchAccessFault
+  val FetchPageFault     = ExceptionBits.FetchPageFault
 }
 
 /* Zfa double-precision operations and Zicbop prefetch use Bundles FALUOpType/LSUOpType. */
@@ -66,17 +66,17 @@ abstract class DecodeBase {
  * values so generate/default/widths stay synchronized when columns change.
  */
 final case class Decode(
-  sources:           Seq[Int] = Seq(SrcType.none, SrcType.none, SrcType.none),
-  fuType:            Int      = FuType.other,
-  fuOpType:          BitPat   = FuOpType.X,
-  immType:           Int      = ImmType.none,
+  sources:           Seq[Int] = Seq(SrcType.None, SrcType.None, SrcType.None),
+  fuType:            Int      = FUType.Other,
+  fuOpType:          BitPat   = FUOpType.X,
+  immType:           Int      = ImmType.None,
   intWen:            Boolean  = false,
   fpWen:             Boolean  = false,
   isIllegal:         Boolean  = false,
   waitForward:       Boolean  = false,
   blockBackward:     Boolean  = false,
   commitSelfFlush:   Boolean  = false,
-  canRobCompress:    Boolean  = false,
+  canROBCompress:    Boolean  = false,
   needsRoundingMode: Boolean  = false,
 ) extends DecodeBase {
   require(sources.length == 3, "scalar decode entries must describe three source slots")
@@ -98,7 +98,7 @@ object Decode {
     waitForward:                 Boolean,
     blockBackward:               Boolean,
     commitSelfFlush:             Boolean,
-    canRobCompress:              Boolean,
+    canROBCompress:              Boolean,
     needsRoundingMode:           Boolean,
   ): Decode = Decode(
     sources           = sources,
@@ -111,7 +111,7 @@ object Decode {
     waitForward       = waitForward,
     blockBackward     = blockBackward,
     commitSelfFlush   = commitSelfFlush,
-    canRobCompress    = canRobCompress,
+    canROBCompress    = canROBCompress,
     needsRoundingMode = needsRoundingMode,
   )
 }
@@ -160,20 +160,20 @@ object DecodeColumns {
   import Column._
 
   val all: Seq[Column] = Seq(
-    Enum("src0", SrcType.width, SrcType.none, _.sources(0)),
-    Enum("src1", SrcType.width, SrcType.none, _.sources(1)),
-    Enum("src2", SrcType.width, SrcType.none, _.sources(2)),
-    Enum("fuType", FuType.width, FuType.other, _.fuType),
-    Raw("fuOpType", FuOpType.width, FuOpType.X, _.fuOpType),
+    Enum("src0", SrcType.Width, SrcType.None, _.sources(0)),
+    Enum("src1", SrcType.Width, SrcType.None, _.sources(1)),
+    Enum("src2", SrcType.Width, SrcType.None, _.sources(2)),
+    Enum("fuType", FUType.Width, FUType.Other, _.fuType),
+    Raw("fuOpType", FUOpType.Width, FUOpType.X, _.fuOpType),
     Bool("intWen", false, _.intWen),
     Bool("fpWen", false, _.fpWen),
     Bool("isIllegal", true, _.isIllegal),
     Bool("blockBackward", false, _.blockBackward),
     Bool("commitSelfFlush", false, _.commitSelfFlush),
-    Bool("canRobCompress", false, _.canRobCompress),
+    Bool("canROBCompress", false, _.canROBCompress),
     Bool("waitForward", false, _.waitForward),
     Bool("needsRoundingMode", false, _.needsRoundingMode),
-    Enum("immType", ImmType.width, ImmType.none, _.immType),
+    Enum("immType", ImmType.Width, ImmType.None, _.immType),
   )
 
   val index: Map[String, Int] = all.map(_.name).zipWithIndex.toMap
@@ -186,13 +186,13 @@ object DecodeColumns {
 
 /* Common source-kind combinations shared by extension decode tables. */
 trait DecodeSources {
-  val noSources        = Seq(SrcType.none, SrcType.none, SrcType.none)
-  val integerUnary     = Seq(SrcType.integer, SrcType.none, SrcType.none)
-  val integerBinary    = Seq(SrcType.integer, SrcType.integer, SrcType.none)
-  val integerImmediate = Seq(SrcType.integer, SrcType.immediate, SrcType.none)
-  val floatingUnary    = Seq(SrcType.floating, SrcType.none, SrcType.none)
-  val floatingBinary   = Seq(SrcType.floating, SrcType.floating, SrcType.none)
-  val floatingTernary  = Seq(SrcType.floating, SrcType.floating, SrcType.floating)
+  val noSources        = Seq(SrcType.None, SrcType.None, SrcType.None)
+  val integerUnary     = Seq(SrcType.Integer, SrcType.None, SrcType.None)
+  val integerBinary    = Seq(SrcType.Integer, SrcType.Integer, SrcType.None)
+  val integerImmediate = Seq(SrcType.Integer, SrcType.Immediate, SrcType.None)
+  val floatingUnary    = Seq(SrcType.Floating, SrcType.None, SrcType.None)
+  val floatingBinary   = Seq(SrcType.Floating, SrcType.Floating, SrcType.None)
+  val floatingTernary  = Seq(SrcType.Floating, SrcType.Floating, SrcType.Floating)
 
   /* Convenience constructor for one instruction-pattern-to-decoded-row entry. */
   def entry(
@@ -200,13 +200,13 @@ trait DecodeSources {
     sources:           Seq[Int],
     fu:                Int,
     op:                UInt,
-    imm:               Int     = ImmType.none,
+    imm:               Int     = ImmType.None,
     intWen:            Boolean = false,
     fpWen:             Boolean = false,
     waitForward:       Boolean = false,
     blockBackward:     Boolean = false,
     commitSelfFlush:   Boolean = false,
-    canRobCompress:    Boolean = false,
+    canROBCompress:    Boolean = false,
     needsRoundingMode: Boolean = false,
   ): (BitPat, DecodeBase) = pattern -> Decode.fromUInt(
     sources,
@@ -219,13 +219,13 @@ trait DecodeSources {
     waitForward,
     blockBackward,
     commitSelfFlush,
-    canRobCompress,
+    canROBCompress,
     needsRoundingMode,
   )
 }
 
-/* 32-bit scalar RVB23 instruction patterns; RvcExpander expands compressed instructions before lookup. */
-object Riscv {
+/* 32-bit scalar RVB23 instruction patterns; RVCExpander expands compressed instructions before lookup. */
+object RISCV {
   def wildcards(count: Int): String                                                 = "?" * count
   def pattern(bits:    String): BitPat                                              = BitPat("b" + bits)
   def masked(value: BigInt, mask: BigInt): BitPat                                   = {
@@ -251,7 +251,7 @@ object Riscv {
   def storeType(funct3: String, opcode: String = "0100011"): BitPat                 =
     pattern(s"${wildcards(7)}${wildcards(5)}${wildcards(5)}$funct3${wildcards(5)}$opcode")
   def fpType(funct7:   String, funct3: String): BitPat                              = rType(funct7, funct3, "1010011")
-  def fpFma(fmt:       String, opcode: String): BitPat                              = pattern(s"${wildcards(5)}$fmt${wildcards(18)}$opcode")
+  def fpFMA(fmt:       String, opcode: String): BitPat                              = pattern(s"${wildcards(5)}$fmt${wildcards(18)}$opcode")
   def atomicType(funct5: String, funct3: String, rs2: String = "?????"): BitPat     =
     pattern(s"$funct5??$rs2${wildcards(5)}$funct3${wildcards(5)}0101111")
 
@@ -431,14 +431,14 @@ object Riscv {
   val FLEQ_D    = fpType("1010001", "100")
   val FLTQ_D    = fpType("1010001", "101")
   val FCLASS_D  = pattern("111000100000?????001?????1010011")
-  val FMADD_S   = fpFma("00", "1000011")
-  val FMSUB_S   = fpFma("00", "1000111")
-  val FNMSUB_S  = fpFma("00", "1001011")
-  val FNMADD_S  = fpFma("00", "1001111")
-  val FMADD_D   = fpFma("01", "1000011")
-  val FMSUB_D   = fpFma("01", "1000111")
-  val FNMSUB_D  = fpFma("01", "1001011")
-  val FNMADD_D  = fpFma("01", "1001111")
+  val FMADD_S   = fpFMA("00", "1000011")
+  val FMSUB_S   = fpFMA("00", "1000111")
+  val FNMSUB_S  = fpFMA("00", "1001011")
+  val FNMADD_S  = fpFMA("00", "1001111")
+  val FMADD_D   = fpFMA("01", "1000011")
+  val FMSUB_D   = fpFMA("01", "1000111")
+  val FNMSUB_D  = fpFMA("01", "1001011")
+  val FNMADD_D  = fpFMA("01", "1001111")
   val FMV_X_W   = pattern("111000000000?????000?????1010011")
   val FMV_W_X   = pattern("111100000000?????000?????1010011")
   val FMV_X_D   = pattern("111000100000?????000?????1010011")
@@ -517,113 +517,269 @@ object Riscv {
 
 /* Integer, multiply/divide, control-flow, atomic and memory operations. */
 object IntDecode extends DecodeConstants with DecodeSources {
-  import Riscv._
-  import FuType.{alu, brh, div, jmp, ldu, mou, mul, stu}
+  import RISCV._
 
   val decodeArray: Array[(BitPat, DecodeBase)] = Array(
     // RV64I memory operations.
-    entry(LB, integerImmediate, ldu, LSUOpType.lb, ImmType.i, intWen                                         = true),
-    entry(LH, integerImmediate, ldu, LSUOpType.lh, ImmType.i, intWen                                         = true),
-    entry(LW, integerImmediate, ldu, LSUOpType.lw, ImmType.i, intWen                                         = true),
-    entry(LD, integerImmediate, ldu, LSUOpType.ld, ImmType.i, intWen                                         = true),
-    entry(LBU, integerImmediate, ldu, LSUOpType.lbu, ImmType.i, intWen                                       = true),
-    entry(LHU, integerImmediate, ldu, LSUOpType.lhu, ImmType.i, intWen                                       = true),
-    entry(LWU, integerImmediate, ldu, LSUOpType.lwu, ImmType.i, intWen                                       = true),
-    entry(SB, integerBinary, stu, LSUOpType.sb, ImmType.s),
-    entry(SH, integerBinary, stu, LSUOpType.sh, ImmType.s),
-    entry(SW, integerBinary, stu, LSUOpType.sw, ImmType.s),
-    entry(SD, integerBinary, stu, LSUOpType.sd, ImmType.s),
-    entry(LUI, Seq(SrcType.none, SrcType.immediate, SrcType.none), alu, ALUOpType.lui, ImmType.u, intWen     = true),
-    entry(AUIPC, Seq(SrcType.none, SrcType.immediate, SrcType.none), alu, ALUOpType.auipc, ImmType.u, intWen = true),
+    entry(LB, integerImmediate, FUType.LDU, LSUOpType.lb, ImmType.I, intWen                                     = true),
+    entry(LH, integerImmediate, FUType.LDU, LSUOpType.lh, ImmType.I, intWen                                     = true),
+    entry(LW, integerImmediate, FUType.LDU, LSUOpType.lw, ImmType.I, intWen                                     = true),
+    entry(LD, integerImmediate, FUType.LDU, LSUOpType.ld, ImmType.I, intWen                                     = true),
+    entry(LBU, integerImmediate, FUType.LDU, LSUOpType.lbu, ImmType.I, intWen                                   = true),
+    entry(LHU, integerImmediate, FUType.LDU, LSUOpType.lhu, ImmType.I, intWen                                   = true),
+    entry(LWU, integerImmediate, FUType.LDU, LSUOpType.lwu, ImmType.I, intWen                                   = true),
+    entry(SB, integerBinary, FUType.STU, LSUOpType.sb, ImmType.S),
+    entry(SH, integerBinary, FUType.STU, LSUOpType.sh, ImmType.S),
+    entry(SW, integerBinary, FUType.STU, LSUOpType.sw, ImmType.S),
+    entry(SD, integerBinary, FUType.STU, LSUOpType.sd, ImmType.S),
+    entry(LUI, Seq(SrcType.None, SrcType.Immediate, SrcType.None), FUType.ALU, ALUOpType.lui, ImmType.U, intWen = true),
+    entry(
+      AUIPC,
+      Seq(SrcType.None, SrcType.Immediate, SrcType.None),
+      FUType.ALU,
+      ALUOpType.auipc,
+      ImmType.U,
+      intWen                                                                                                    = true,
+    ),
     // RV64I arithmetic operations.
-    entry(ADDI, integerImmediate, alu, ALUOpType.add, ImmType.i, intWen                                      = true, canRobCompress = true),
-    entry(SLTI, integerImmediate, alu, ALUOpType.slt, ImmType.i, intWen                                      = true, canRobCompress = true),
-    entry(SLTIU, integerImmediate, alu, ALUOpType.sltu, ImmType.i, intWen                                    = true, canRobCompress = true),
-    entry(XORI, integerImmediate, alu, ALUOpType.xor, ImmType.i, intWen                                      = true, canRobCompress = true),
-    entry(ORI, integerImmediate, alu, ALUOpType.or, ImmType.i, intWen                                        = true, canRobCompress = true),
-    entry(ANDI, integerImmediate, alu, ALUOpType.and, ImmType.i, intWen                                      = true, canRobCompress = true),
-    entry(SLLI, integerImmediate, alu, ALUOpType.slli, ImmType.i, intWen                                     = true, canRobCompress = true),
-    entry(SRLI, integerImmediate, alu, ALUOpType.srli, ImmType.i, intWen                                     = true, canRobCompress = true),
-    entry(SRAI, integerImmediate, alu, ALUOpType.srai, ImmType.i, intWen                                     = true, canRobCompress = true),
-    entry(ADD, integerBinary, alu, ALUOpType.add, intWen                                                     = true, canRobCompress = true),
-    entry(SUB, integerBinary, alu, ALUOpType.sub, intWen                                                     = true, canRobCompress = true),
-    entry(SLL, integerBinary, alu, ALUOpType.sll, intWen                                                     = true, canRobCompress = true),
-    entry(SLT, integerBinary, alu, ALUOpType.slt, intWen                                                     = true, canRobCompress = true),
-    entry(SLTU, integerBinary, alu, ALUOpType.sltu, intWen                                                   = true, canRobCompress = true),
-    entry(XOR, integerBinary, alu, ALUOpType.xor, intWen                                                     = true, canRobCompress = true),
-    entry(SRL, integerBinary, alu, ALUOpType.srl, intWen                                                     = true, canRobCompress = true),
-    entry(SRA, integerBinary, alu, ALUOpType.sra, intWen                                                     = true, canRobCompress = true),
-    entry(OR, integerBinary, alu, ALUOpType.or, intWen                                                       = true, canRobCompress = true),
-    entry(AND, integerBinary, alu, ALUOpType.and, intWen                                                     = true, canRobCompress = true),
-    entry(ADDIW, integerImmediate, alu, ALUOpType.addw, ImmType.i, intWen                                    = true, canRobCompress = true),
-    entry(SLLIW, integerImmediate, alu, ALUOpType.slliw, ImmType.i, intWen                                   = true, canRobCompress = true),
-    entry(SRLIW, integerImmediate, alu, ALUOpType.srliw, ImmType.i, intWen                                   = true, canRobCompress = true),
-    entry(SRAIW, integerImmediate, alu, ALUOpType.sraiw, ImmType.i, intWen                                   = true, canRobCompress = true),
-    entry(ADDW, integerBinary, alu, ALUOpType.addw, intWen                                                   = true, canRobCompress = true),
-    entry(SUBW, integerBinary, alu, ALUOpType.subw, intWen                                                   = true, canRobCompress = true),
-    entry(SLLW, integerBinary, alu, ALUOpType.sllw, intWen                                                   = true, canRobCompress = true),
-    entry(SRLW, integerBinary, alu, ALUOpType.srlw, intWen                                                   = true, canRobCompress = true),
-    entry(SRAW, integerBinary, alu, ALUOpType.sraw, intWen                                                   = true, canRobCompress = true),
+    entry(ADDI, integerImmediate, FUType.ALU, ALUOpType.add, ImmType.I, intWen                                  = true, canROBCompress = true),
+    entry(SLTI, integerImmediate, FUType.ALU, ALUOpType.slt, ImmType.I, intWen                                  = true, canROBCompress = true),
+    entry(SLTIU, integerImmediate, FUType.ALU, ALUOpType.sltu, ImmType.I, intWen                                = true, canROBCompress = true),
+    entry(XORI, integerImmediate, FUType.ALU, ALUOpType.xor, ImmType.I, intWen                                  = true, canROBCompress = true),
+    entry(ORI, integerImmediate, FUType.ALU, ALUOpType.or, ImmType.I, intWen                                    = true, canROBCompress = true),
+    entry(ANDI, integerImmediate, FUType.ALU, ALUOpType.and, ImmType.I, intWen                                  = true, canROBCompress = true),
+    entry(SLLI, integerImmediate, FUType.ALU, ALUOpType.slli, ImmType.I, intWen                                 = true, canROBCompress = true),
+    entry(SRLI, integerImmediate, FUType.ALU, ALUOpType.srli, ImmType.I, intWen                                 = true, canROBCompress = true),
+    entry(SRAI, integerImmediate, FUType.ALU, ALUOpType.srai, ImmType.I, intWen                                 = true, canROBCompress = true),
+    entry(ADD, integerBinary, FUType.ALU, ALUOpType.add, intWen                                                 = true, canROBCompress = true),
+    entry(SUB, integerBinary, FUType.ALU, ALUOpType.sub, intWen                                                 = true, canROBCompress = true),
+    entry(SLL, integerBinary, FUType.ALU, ALUOpType.sll, intWen                                                 = true, canROBCompress = true),
+    entry(SLT, integerBinary, FUType.ALU, ALUOpType.slt, intWen                                                 = true, canROBCompress = true),
+    entry(SLTU, integerBinary, FUType.ALU, ALUOpType.sltu, intWen                                               = true, canROBCompress = true),
+    entry(XOR, integerBinary, FUType.ALU, ALUOpType.xor, intWen                                                 = true, canROBCompress = true),
+    entry(SRL, integerBinary, FUType.ALU, ALUOpType.srl, intWen                                                 = true, canROBCompress = true),
+    entry(SRA, integerBinary, FUType.ALU, ALUOpType.sra, intWen                                                 = true, canROBCompress = true),
+    entry(OR, integerBinary, FUType.ALU, ALUOpType.or, intWen                                                   = true, canROBCompress = true),
+    entry(AND, integerBinary, FUType.ALU, ALUOpType.and, intWen                                                 = true, canROBCompress = true),
+    entry(ADDIW, integerImmediate, FUType.ALU, ALUOpType.addw, ImmType.I, intWen                                = true, canROBCompress = true),
+    entry(SLLIW, integerImmediate, FUType.ALU, ALUOpType.slliw, ImmType.I, intWen                               = true, canROBCompress = true),
+    entry(SRLIW, integerImmediate, FUType.ALU, ALUOpType.srliw, ImmType.I, intWen                               = true, canROBCompress = true),
+    entry(SRAIW, integerImmediate, FUType.ALU, ALUOpType.sraiw, ImmType.I, intWen                               = true, canROBCompress = true),
+    entry(ADDW, integerBinary, FUType.ALU, ALUOpType.addw, intWen                                               = true, canROBCompress = true),
+    entry(SUBW, integerBinary, FUType.ALU, ALUOpType.subw, intWen                                               = true, canROBCompress = true),
+    entry(SLLW, integerBinary, FUType.ALU, ALUOpType.sllw, intWen                                               = true, canROBCompress = true),
+    entry(SRLW, integerBinary, FUType.ALU, ALUOpType.srlw, intWen                                               = true, canROBCompress = true),
+    entry(SRAW, integerBinary, FUType.ALU, ALUOpType.sraw, intWen                                               = true, canROBCompress = true),
     // M extension.
-    entry(MUL, integerBinary, mul, MULOpType.mul, intWen                                                     = true, canRobCompress = true),
-    entry(MULH, integerBinary, mul, MULOpType.mulh, intWen                                                   = true, canRobCompress = true),
-    entry(MULHSU, integerBinary, mul, MULOpType.mulhsu, intWen                                               = true, canRobCompress = true),
-    entry(MULHU, integerBinary, mul, MULOpType.mulhu, intWen                                                 = true, canRobCompress = true),
-    entry(MULW, integerBinary, mul, MULOpType.mulw, intWen                                                   = true, canRobCompress = true),
-    entry(DIV, integerBinary, div, DIVOpType.div, intWen                                                     = true, canRobCompress = true),
-    entry(DIVU, integerBinary, div, DIVOpType.divu, intWen                                                   = true, canRobCompress = true),
-    entry(REM, integerBinary, div, DIVOpType.rem, intWen                                                     = true, canRobCompress = true),
-    entry(REMU, integerBinary, div, DIVOpType.remu, intWen                                                   = true, canRobCompress = true),
-    entry(DIVW, integerBinary, div, DIVOpType.divw, intWen                                                   = true, canRobCompress = true),
-    entry(DIVUW, integerBinary, div, DIVOpType.divuw, intWen                                                 = true, canRobCompress = true),
-    entry(REMW, integerBinary, div, DIVOpType.remw, intWen                                                   = true, canRobCompress = true),
-    entry(REMUW, integerBinary, div, DIVOpType.remuw, intWen                                                 = true, canRobCompress = true),
+    entry(MUL, integerBinary, FUType.MUL, MULOpType.mul, intWen                                                 = true, canROBCompress = true),
+    entry(MULH, integerBinary, FUType.MUL, MULOpType.mulh, intWen                                               = true, canROBCompress = true),
+    entry(MULHSU, integerBinary, FUType.MUL, MULOpType.mulhsu, intWen                                           = true, canROBCompress = true),
+    entry(MULHU, integerBinary, FUType.MUL, MULOpType.mulhu, intWen                                             = true, canROBCompress = true),
+    entry(MULW, integerBinary, FUType.MUL, MULOpType.mulw, intWen                                               = true, canROBCompress = true),
+    entry(DIV, integerBinary, FUType.DIV, DIVOpType.div, intWen                                                 = true, canROBCompress = true),
+    entry(DIVU, integerBinary, FUType.DIV, DIVOpType.divu, intWen                                               = true, canROBCompress = true),
+    entry(REM, integerBinary, FUType.DIV, DIVOpType.rem, intWen                                                 = true, canROBCompress = true),
+    entry(REMU, integerBinary, FUType.DIV, DIVOpType.remu, intWen                                               = true, canROBCompress = true),
+    entry(DIVW, integerBinary, FUType.DIV, DIVOpType.divw, intWen                                               = true, canROBCompress = true),
+    entry(DIVUW, integerBinary, FUType.DIV, DIVOpType.divuw, intWen                                             = true, canROBCompress = true),
+    entry(REMW, integerBinary, FUType.DIV, DIVOpType.remw, intWen                                               = true, canROBCompress = true),
+    entry(REMUW, integerBinary, FUType.DIV, DIVOpType.remuw, intWen                                             = true, canROBCompress = true),
     // Jumps and conditional branches.
-    entry(JAL, Seq(SrcType.none, SrcType.immediate, SrcType.none), jmp, JumpOpType.jal, ImmType.j, intWen    = true),
-    entry(JALR, integerImmediate, jmp, JumpOpType.jalr, ImmType.i, intWen                                    = true),
-    entry(BEQ, integerBinary, brh, BRUOpType.beq, ImmType.b),
-    entry(BNE, integerBinary, brh, BRUOpType.bne, ImmType.b),
-    entry(BLT, integerBinary, brh, BRUOpType.blt, ImmType.b),
-    entry(BGE, integerBinary, brh, BRUOpType.bge, ImmType.b),
-    entry(BLTU, integerBinary, brh, BRUOpType.bltu, ImmType.b),
-    entry(BGEU, integerBinary, brh, BRUOpType.bgeu, ImmType.b),
+    entry(
+      JAL,
+      Seq(SrcType.None, SrcType.Immediate, SrcType.None),
+      FUType.JMP,
+      JumpOpType.jal,
+      ImmType.J,
+      intWen                                                                                                    = true,
+    ),
+    entry(JALR, integerImmediate, FUType.JMP, JumpOpType.jalr, ImmType.I, intWen                                = true),
+    entry(BEQ, integerBinary, FUType.BRH, BRUOpType.beq, ImmType.B),
+    entry(BNE, integerBinary, FUType.BRH, BRUOpType.bne, ImmType.B),
+    entry(BLT, integerBinary, FUType.BRH, BRUOpType.blt, ImmType.B),
+    entry(BGE, integerBinary, FUType.BRH, BRUOpType.bge, ImmType.B),
+    entry(BLTU, integerBinary, FUType.BRH, BRUOpType.bltu, ImmType.B),
+    entry(BGEU, integerBinary, FUType.BRH, BRUOpType.bgeu, ImmType.B),
     // A extension.
-    entry(LR_W, integerUnary, mou, LSUOpType.lrW, intWen                                                     = true, waitForward    = true, blockBackward = true),
-    entry(SC_W, integerBinary, mou, LSUOpType.scW, intWen                                                    = true, waitForward    = true, blockBackward = true),
-    entry(AMOSWAP_W, integerBinary, mou, LSUOpType.amoswapW, intWen                                          = true, waitForward    = true, blockBackward = true),
-    entry(AMOADD_W, integerBinary, mou, LSUOpType.amoaddW, intWen                                            = true, waitForward    = true, blockBackward = true),
-    entry(AMOXOR_W, integerBinary, mou, LSUOpType.amoxorW, intWen                                            = true, waitForward    = true, blockBackward = true),
-    entry(AMOAND_W, integerBinary, mou, LSUOpType.amoandW, intWen                                            = true, waitForward    = true, blockBackward = true),
-    entry(AMOOR_W, integerBinary, mou, LSUOpType.amoorW, intWen                                              = true, waitForward    = true, blockBackward = true),
-    entry(AMOMIN_W, integerBinary, mou, LSUOpType.amominW, intWen                                            = true, waitForward    = true, blockBackward = true),
-    entry(AMOMINU_W, integerBinary, mou, LSUOpType.amominuW, intWen                                          = true, waitForward    = true, blockBackward = true),
-    entry(AMOMAX_W, integerBinary, mou, LSUOpType.amomaxW, intWen                                            = true, waitForward    = true, blockBackward = true),
-    entry(AMOMAXU_W, integerBinary, mou, LSUOpType.amomaxuW, intWen                                          = true, waitForward    = true, blockBackward = true),
-    entry(LR_D, integerUnary, mou, LSUOpType.lrD, intWen                                                     = true, waitForward    = true, blockBackward = true),
-    entry(SC_D, integerBinary, mou, LSUOpType.scD, intWen                                                    = true, waitForward    = true, blockBackward = true),
-    entry(AMOSWAP_D, integerBinary, mou, LSUOpType.amoswapD, intWen                                          = true, waitForward    = true, blockBackward = true),
-    entry(AMOADD_D, integerBinary, mou, LSUOpType.amoaddD, intWen                                            = true, waitForward    = true, blockBackward = true),
-    entry(AMOXOR_D, integerBinary, mou, LSUOpType.amoxorD, intWen                                            = true, waitForward    = true, blockBackward = true),
-    entry(AMOAND_D, integerBinary, mou, LSUOpType.amoandD, intWen                                            = true, waitForward    = true, blockBackward = true),
-    entry(AMOOR_D, integerBinary, mou, LSUOpType.amoorD, intWen                                              = true, waitForward    = true, blockBackward = true),
-    entry(AMOMIN_D, integerBinary, mou, LSUOpType.amominD, intWen                                            = true, waitForward    = true, blockBackward = true),
-    entry(AMOMINU_D, integerBinary, mou, LSUOpType.amominuD, intWen                                          = true, waitForward    = true, blockBackward = true),
-    entry(AMOMAX_D, integerBinary, mou, LSUOpType.amomaxD, intWen                                            = true, waitForward    = true, blockBackward = true),
-    entry(AMOMAXU_D, integerBinary, mou, LSUOpType.amomaxuD, intWen                                          = true, waitForward    = true, blockBackward = true),
+    entry(LR_W, integerUnary, FUType.MOU, LSUOpType.lrW, intWen                                                 = true, waitForward    = true, blockBackward = true),
+    entry(SC_W, integerBinary, FUType.MOU, LSUOpType.scW, intWen                                                = true, waitForward    = true, blockBackward = true),
+    entry(
+      AMOSWAP_W,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amoswapW,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOADD_W,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amoaddW,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOXOR_W,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amoxorW,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOAND_W,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amoandW,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOOR_W,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amoorW,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOMIN_W,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amominW,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOMINU_W,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amominuW,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOMAX_W,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amomaxW,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOMAXU_W,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amomaxuW,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(LR_D, integerUnary, FUType.MOU, LSUOpType.lrD, intWen                                                 = true, waitForward    = true, blockBackward = true),
+    entry(SC_D, integerBinary, FUType.MOU, LSUOpType.scD, intWen                                                = true, waitForward    = true, blockBackward = true),
+    entry(
+      AMOSWAP_D,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amoswapD,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOADD_D,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amoaddD,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOXOR_D,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amoxorD,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOAND_D,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amoandD,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOOR_D,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amoorD,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOMIN_D,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amominD,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOMINU_D,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amominuD,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOMAX_D,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amomaxD,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
+    entry(
+      AMOMAXU_D,
+      integerBinary,
+      FUType.MOU,
+      LSUOpType.amomaxuD,
+      intWen                                                                                                    = true,
+      waitForward                                                                                               = true,
+      blockBackward                                                                                             = true,
+    ),
   )
 }
 
 /* Mandatory RVB23 B subsets (Zba/Zbb/Zbs) and Zicond. */
 object BitmanipDecode extends DecodeConstants with DecodeSources {
-  import Riscv._
-  import FuType.bku
+  import RISCV._
 
   def bin(pattern: BitPat, op: UInt): (BitPat, DecodeBase) =
-    entry(pattern, integerBinary, bku, op, intWen = true, canRobCompress = true)
+    entry(pattern, integerBinary, FUType.BKU, op, intWen = true, canROBCompress = true)
   def un(pattern: BitPat, op: UInt): (BitPat, DecodeBase)  =
-    entry(pattern, integerUnary, bku, op, intWen = true, canRobCompress = true)
+    entry(pattern, integerUnary, FUType.BKU, op, intWen = true, canROBCompress = true)
   def imm(pattern: BitPat, op: UInt): (BitPat, DecodeBase) =
-    entry(pattern, integerImmediate, bku, op, ImmType.i, intWen = true, canRobCompress = true)
+    entry(pattern, integerImmediate, FUType.BKU, op, ImmType.I, intWen = true, canROBCompress = true)
 
   val decodeArray: Array[(BitPat, DecodeBase)] = Array(
     bin(ADD_UW, BKUOpType.addUw),
@@ -671,24 +827,23 @@ object BitmanipDecode extends DecodeConstants with DecodeSources {
   )
 }
 
-/* Scalar F/D decode. Optional Zfhmin encodings remain reference constants in Riscv but are excluded from
+/* Scalar F/D decode. Optional Zfhmin encodings remain reference constants in RISCV but are excluded from
  * decodeArray. Operations placed in XiangShan's vector pipelines, such as int/FP conversions and FP immediates,
  * map here to scalar fcvt, falu, fmac and fdiv.
  */
-object FpDecode extends DecodeConstants with DecodeSources {
-  import Riscv._
-  import FuType.{falu, fcvt, fdiv, fmac, ldu, stu}
+object FPDecode extends DecodeConstants with DecodeSources {
+  import RISCV._
 
   val fpLoadSource  = integerImmediate
-  val fpStoreSource = Seq(SrcType.integer, SrcType.floating, SrcType.none)
+  val fpStoreSource = Seq(SrcType.Integer, SrcType.Floating, SrcType.None)
 
   def fpBin(
     pattern:            BitPat,
     op:                 UInt,
-    fu:                 Int     = falu,
+    fu:                 Int     = FUType.FALU,
     intWen:             Boolean = false,
-    needsRm:            Boolean = false,
-  ): (BitPat, DecodeBase)                                                         =
+    needsRM:            Boolean = false,
+  ): (BitPat, DecodeBase)                                                                =
     entry(
       pattern,
       floatingBinary,
@@ -696,16 +851,16 @@ object FpDecode extends DecodeConstants with DecodeSources {
       op,
       intWen            = intWen,
       fpWen             = !intWen,
-      canRobCompress    = true,
-      needsRoundingMode = needsRm,
+      canROBCompress    = true,
+      needsRoundingMode = needsRM,
     )
   def fpUn(
     pattern:            BitPat,
     op:                 UInt,
-    fu:                 Int     = falu,
+    fu:                 Int     = FUType.FALU,
     intWen:             Boolean = false,
-    needsRm:            Boolean = false,
-  ): (BitPat, DecodeBase)                                                         =
+    needsRM:            Boolean = false,
+  ): (BitPat, DecodeBase)                                                                =
     entry(
       pattern,
       floatingUnary,
@@ -713,253 +868,267 @@ object FpDecode extends DecodeConstants with DecodeSources {
       op,
       intWen            = intWen,
       fpWen             = !intWen,
-      canRobCompress    = true,
-      needsRoundingMode = needsRm,
+      canROBCompress    = true,
+      needsRoundingMode = needsRM,
     )
-  def fpFmaEntry(pattern: BitPat, op: UInt, fu: Int = fmac): (BitPat, DecodeBase) =
-    entry(pattern, floatingTernary, fu, op, fpWen = true, canRobCompress = true, needsRoundingMode = true)
-  def toInt(pattern: BitPat, op: UInt): (BitPat, DecodeBase)                      =
-    entry(pattern, floatingUnary, fcvt, op, intWen = true, canRobCompress = true, needsRoundingMode = true)
-  def toFp(pattern: BitPat, op: UInt): (BitPat, DecodeBase)                       =
-    entry(pattern, integerUnary, fcvt, op, fpWen = true, canRobCompress = true, needsRoundingMode = true)
+  def fpFMAEntry(pattern: BitPat, op: UInt, fu: Int = FUType.FMAC): (BitPat, DecodeBase) =
+    entry(pattern, floatingTernary, fu, op, fpWen = true, canROBCompress = true, needsRoundingMode = true)
+  def toInt(pattern: BitPat, op: UInt): (BitPat, DecodeBase)                             =
+    entry(pattern, floatingUnary, FUType.FCVT, op, intWen = true, canROBCompress = true, needsRoundingMode = true)
+  def toFP(pattern: BitPat, op: UInt): (BitPat, DecodeBase)                              =
+    entry(pattern, integerUnary, FUType.FCVT, op, fpWen = true, canROBCompress = true, needsRoundingMode = true)
   // Bit moves between integer and FP registers use fcvt without arithmetic.
-  def move(pattern: BitPat, op: UInt, fromInteger: Boolean): (BitPat, DecodeBase) =
+  def move(pattern: BitPat, op: UInt, fromInteger: Boolean): (BitPat, DecodeBase)        =
     entry(
       pattern,
       if (fromInteger) integerUnary else floatingUnary,
-      fcvt,
+      FUType.FCVT,
       op,
       intWen         = !fromInteger,
       fpWen          = fromInteger,
-      canRobCompress = true,
+      canROBCompress = true,
     )
 
   val decodeArray: Array[(BitPat, DecodeBase)] = Array(
     // RVB23U64 mandatory F/D loads and stores.
-    entry(FLW, fpLoadSource, ldu, LSUOpType.flw, ImmType.i, fpWen = true),
-    entry(FLD, fpLoadSource, ldu, LSUOpType.fld, ImmType.i, fpWen = true),
-    entry(FSW, fpStoreSource, stu, LSUOpType.fsw, ImmType.s),
-    entry(FSD, fpStoreSource, stu, LSUOpType.fsd, ImmType.s),
+    entry(FLW, fpLoadSource, FUType.LDU, LSUOpType.flw, ImmType.I, fpWen = true),
+    entry(FLD, fpLoadSource, FUType.LDU, LSUOpType.fld, ImmType.I, fpWen = true),
+    entry(FSW, fpStoreSource, FUType.STU, LSUOpType.fsw, ImmType.S),
+    entry(FSD, fpStoreSource, FUType.STU, LSUOpType.fsd, ImmType.S),
     // Single-precision arithmetic and comparisons.
-    fpBin(FADD_S, FALUOpType.faddS, needsRm                       = true),
-    fpBin(FSUB_S, FALUOpType.fsubS, needsRm                       = true),
-    fpBin(FMUL_S, FMACOpType.fmulS, fu                            = fmac, needsRm = true),
-    fpBin(FDIV_S, FDivSqrtOpType.fdivS, fu                        = fdiv, needsRm = true),
-    fpUn(FSQRT_S, FDivSqrtOpType.fsqrtS, fu                       = fdiv, needsRm = true),
+    fpBin(FADD_S, FALUOpType.faddS, needsRM                              = true),
+    fpBin(FSUB_S, FALUOpType.fsubS, needsRM                              = true),
+    fpBin(FMUL_S, FMACOpType.fmulS, fu                                   = FUType.FMAC, needsRM = true),
+    fpBin(FDIV_S, FDivSqrtOpType.fdivS, fu                               = FUType.FDIV, needsRM = true),
+    fpUn(FSQRT_S, FDivSqrtOpType.fsqrtS, fu                              = FUType.FDIV, needsRM = true),
     fpBin(FMIN_S, FALUOpType.fminS),
     fpBin(FMAX_S, FALUOpType.fmaxS),
     fpBin(FSGNJ_S, FALUOpType.fsgnjS),
     fpBin(FSGNJN_S, FALUOpType.fsgnjnS),
     fpBin(FSGNJX_S, FALUOpType.fsgnjxS),
-    fpBin(FEQ_S, FALUOpType.feqS, intWen                          = true),
-    fpBin(FLE_S, FALUOpType.fleS, intWen                          = true),
-    fpBin(FLT_S, FALUOpType.fltS, intWen                          = true),
-    fpUn(FCLASS_S, FALUOpType.fclassS, intWen                     = true),
+    fpBin(FEQ_S, FALUOpType.feqS, intWen                                 = true),
+    fpBin(FLE_S, FALUOpType.fleS, intWen                                 = true),
+    fpBin(FLT_S, FALUOpType.fltS, intWen                                 = true),
+    fpUn(FCLASS_S, FALUOpType.fclassS, intWen                            = true),
     // Double-precision arithmetic and comparisons.
-    fpBin(FADD_D, FALUOpType.faddD, needsRm                       = true),
-    fpBin(FSUB_D, FALUOpType.fsubD, needsRm                       = true),
-    fpBin(FMUL_D, FMACOpType.fmulD, fu                            = fmac, needsRm = true),
-    fpBin(FDIV_D, FDivSqrtOpType.fdivD, fu                        = fdiv, needsRm = true),
-    fpUn(FSQRT_D, FDivSqrtOpType.fsqrtD, fu                       = fdiv, needsRm = true),
+    fpBin(FADD_D, FALUOpType.faddD, needsRM                              = true),
+    fpBin(FSUB_D, FALUOpType.fsubD, needsRM                              = true),
+    fpBin(FMUL_D, FMACOpType.fmulD, fu                                   = FUType.FMAC, needsRM = true),
+    fpBin(FDIV_D, FDivSqrtOpType.fdivD, fu                               = FUType.FDIV, needsRM = true),
+    fpUn(FSQRT_D, FDivSqrtOpType.fsqrtD, fu                              = FUType.FDIV, needsRM = true),
     fpBin(FMIN_D, FALUOpType.fminD),
     fpBin(FMAX_D, FALUOpType.fmaxD),
     fpBin(FSGNJ_D, FALUOpType.fsgnjD),
     fpBin(FSGNJN_D, FALUOpType.fsgnjnD),
     fpBin(FSGNJX_D, FALUOpType.fsgnjxD),
-    fpBin(FEQ_D, FALUOpType.feqD, intWen                          = true),
-    fpBin(FLE_D, FALUOpType.fleD, intWen                          = true),
-    fpBin(FLT_D, FALUOpType.fltD, intWen                          = true),
-    fpUn(FCLASS_D, FALUOpType.fclassD, intWen                     = true),
+    fpBin(FEQ_D, FALUOpType.feqD, intWen                                 = true),
+    fpBin(FLE_D, FALUOpType.fleD, intWen                                 = true),
+    fpBin(FLT_D, FALUOpType.fltD, intWen                                 = true),
+    fpUn(FCLASS_D, FALUOpType.fclassD, intWen                            = true),
     // FMA.
-    fpFmaEntry(FMADD_S, FMACOpType.fmaddS),
-    fpFmaEntry(FMSUB_S, FMACOpType.fmsubS),
-    fpFmaEntry(FNMSUB_S, FMACOpType.fnmsubS),
-    fpFmaEntry(FNMADD_S, FMACOpType.fnmaddS),
-    fpFmaEntry(FMADD_D, FMACOpType.fmaddD),
-    fpFmaEntry(FMSUB_D, FMACOpType.fmsubD),
-    fpFmaEntry(FNMSUB_D, FMACOpType.fnmsubD),
-    fpFmaEntry(FNMADD_D, FMACOpType.fnmaddD),
+    fpFMAEntry(FMADD_S, FMACOpType.fmaddS),
+    fpFMAEntry(FMSUB_S, FMACOpType.fmsubS),
+    fpFMAEntry(FNMSUB_S, FMACOpType.fnmsubS),
+    fpFMAEntry(FNMADD_S, FMACOpType.fnmaddS),
+    fpFMAEntry(FMADD_D, FMACOpType.fmaddD),
+    fpFMAEntry(FMSUB_D, FMACOpType.fmsubD),
+    fpFMAEntry(FNMSUB_D, FMACOpType.fnmsubD),
+    fpFMAEntry(FNMADD_D, FMACOpType.fnmaddD),
     // Register moves between integer and FP registers.
-    move(FMV_X_W, FCVTOpType.fmvXW, fromInteger                   = false),
-    move(FMV_W_X, FCVTOpType.fmvWX, fromInteger                   = true),
-    move(FMV_X_D, FCVTOpType.fmvXD, fromInteger                   = false),
-    move(FMV_D_X, FCVTOpType.fmvDX, fromInteger                   = true),
+    move(FMV_X_W, FCVTOpType.fmvXW, fromInteger                          = false),
+    move(FMV_W_X, FCVTOpType.fmvWX, fromInteger                          = true),
+    move(FMV_X_D, FCVTOpType.fmvXD, fromInteger                          = false),
+    move(FMV_D_X, FCVTOpType.fmvDX, fromInteger                          = true),
     // Integer/FP conversions.
     toInt(FCVT_W_S, FCVTOpType.fcvtWS),
     toInt(FCVT_WU_S, FCVTOpType.fcvtWuS),
     toInt(FCVT_L_S, FCVTOpType.fcvtLS),
     toInt(FCVT_LU_S, FCVTOpType.fcvtLuS),
-    toFp(FCVT_S_W, FCVTOpType.fcvtSW),
-    toFp(FCVT_S_WU, FCVTOpType.fcvtSWu),
-    toFp(FCVT_S_L, FCVTOpType.fcvtSL),
-    toFp(FCVT_S_LU, FCVTOpType.fcvtSLu),
+    toFP(FCVT_S_W, FCVTOpType.fcvtSW),
+    toFP(FCVT_S_WU, FCVTOpType.fcvtSWu),
+    toFP(FCVT_S_L, FCVTOpType.fcvtSL),
+    toFP(FCVT_S_LU, FCVTOpType.fcvtSLu),
     toInt(FCVT_W_D, FCVTOpType.fcvtWD),
     toInt(FCVT_WU_D, FCVTOpType.fcvtWuD),
     toInt(FCVT_L_D, FCVTOpType.fcvtLD),
     toInt(FCVT_LU_D, FCVTOpType.fcvtLuD),
-    toFp(FCVT_D_W, FCVTOpType.fcvtDW),
-    toFp(FCVT_D_WU, FCVTOpType.fcvtDWu),
-    toFp(FCVT_D_L, FCVTOpType.fcvtDL),
-    toFp(FCVT_D_LU, FCVTOpType.fcvtDLu),
+    toFP(FCVT_D_W, FCVTOpType.fcvtDW),
+    toFP(FCVT_D_WU, FCVTOpType.fcvtDWu),
+    toFP(FCVT_D_L, FCVTOpType.fcvtDL),
+    toFP(FCVT_D_LU, FCVTOpType.fcvtDLu),
     // FP format conversions between S and D.
-    fpUn(FCVT_S_D, FCVTOpType.fcvtSD, fu                          = fcvt, needsRm = true),
-    fpUn(FCVT_D_S, FCVTOpType.fcvtDS, fu                          = fcvt, needsRm = true),
+    fpUn(FCVT_S_D, FCVTOpType.fcvtSD, fu                                 = FUType.FCVT, needsRM = true),
+    fpUn(FCVT_D_S, FCVTOpType.fcvtDS, fu                                 = FUType.FCVT, needsRM = true),
   )
 }
 
 /* Zfa scalar instructions required by RVB23. */
 object ZfaDecode extends DecodeConstants with DecodeSources {
-  import Riscv._
-  import FuType.{falu, fcvt}
+  import RISCV._
 
   val decodeArray: Array[(BitPat, DecodeBase)] = Array(
-    entry(FLI_S, noSources, falu, FALUOpType.fliS, imm                   = ImmType.fli, fpWen   = true, canRobCompress = true),
-    entry(FLI_D, noSources, falu, FALUOpType.fliD, imm                   = ImmType.fli, fpWen   = true, canRobCompress = true),
-    entry(FMINM_S, floatingBinary, falu, FALUOpType.fminmS, fpWen        = true, canRobCompress = true),
-    entry(FMAXM_S, floatingBinary, falu, FALUOpType.fmaxmS, fpWen        = true, canRobCompress = true),
-    entry(FMINM_D, floatingBinary, falu, FALUOpType.fminmD, fpWen        = true, canRobCompress = true),
-    entry(FMAXM_D, floatingBinary, falu, FALUOpType.fmaxmD, fpWen        = true, canRobCompress = true),
-    entry(FLEQ_S, floatingBinary, falu, FALUOpType.fleqS, intWen         = true, canRobCompress = true),
-    entry(FLTQ_S, floatingBinary, falu, FALUOpType.fltqS, intWen         = true, canRobCompress = true),
-    entry(FLEQ_D, floatingBinary, falu, FALUOpType.fleqD, intWen         = true, canRobCompress = true),
-    entry(FLTQ_D, floatingBinary, falu, FALUOpType.fltqD, intWen         = true, canRobCompress = true),
+    entry(FLI_S, noSources, FUType.FALU, FALUOpType.fliS, imm                   = ImmType.FLI, fpWen   = true, canROBCompress = true),
+    entry(FLI_D, noSources, FUType.FALU, FALUOpType.fliD, imm                   = ImmType.FLI, fpWen   = true, canROBCompress = true),
+    entry(FMINM_S, floatingBinary, FUType.FALU, FALUOpType.fminmS, fpWen        = true, canROBCompress = true),
+    entry(FMAXM_S, floatingBinary, FUType.FALU, FALUOpType.fmaxmS, fpWen        = true, canROBCompress = true),
+    entry(FMINM_D, floatingBinary, FUType.FALU, FALUOpType.fminmD, fpWen        = true, canROBCompress = true),
+    entry(FMAXM_D, floatingBinary, FUType.FALU, FALUOpType.fmaxmD, fpWen        = true, canROBCompress = true),
+    entry(FLEQ_S, floatingBinary, FUType.FALU, FALUOpType.fleqS, intWen         = true, canROBCompress = true),
+    entry(FLTQ_S, floatingBinary, FUType.FALU, FALUOpType.fltqS, intWen         = true, canROBCompress = true),
+    entry(FLEQ_D, floatingBinary, FUType.FALU, FALUOpType.fleqD, intWen         = true, canROBCompress = true),
+    entry(FLTQ_D, floatingBinary, FUType.FALU, FALUOpType.fltqD, intWen         = true, canROBCompress = true),
     entry(
       FROUND_S,
       floatingUnary,
-      fcvt,
+      FUType.FCVT,
       FCVTOpType.froundS,
-      fpWen                                                              = true,
-      canRobCompress                                                     = true,
-      needsRoundingMode                                                  = true,
+      fpWen                                                                     = true,
+      canROBCompress                                                            = true,
+      needsRoundingMode                                                         = true,
     ),
     entry(
       FROUND_D,
       floatingUnary,
-      fcvt,
+      FUType.FCVT,
       FCVTOpType.froundD,
-      fpWen                                                              = true,
-      canRobCompress                                                     = true,
-      needsRoundingMode                                                  = true,
+      fpWen                                                                     = true,
+      canROBCompress                                                            = true,
+      needsRoundingMode                                                         = true,
     ),
     entry(
       FROUNDNX_S,
       floatingUnary,
-      fcvt,
+      FUType.FCVT,
       FCVTOpType.froundnxS,
-      fpWen                                                              = true,
-      canRobCompress                                                     = true,
-      needsRoundingMode                                                  = true,
+      fpWen                                                                     = true,
+      canROBCompress                                                            = true,
+      needsRoundingMode                                                         = true,
     ),
     entry(
       FROUNDNX_D,
       floatingUnary,
-      fcvt,
+      FUType.FCVT,
       FCVTOpType.froundnxD,
-      fpWen                                                              = true,
-      canRobCompress                                                     = true,
-      needsRoundingMode                                                  = true,
+      fpWen                                                                     = true,
+      canROBCompress                                                            = true,
+      needsRoundingMode                                                         = true,
     ),
-    entry(FCVTMOD_W_D, floatingUnary, fcvt, FCVTOpType.fcvtmodWD, intWen = true, canRobCompress = true),
+    entry(FCVTMOD_W_D, floatingUnary, FUType.FCVT, FCVTOpType.fcvtmodWD, intWen = true, canROBCompress = true),
   )
 }
 
 /* System, ordering, cache-management, Svinval, Zawrs, Zicbop and Zimop operations. */
 object SystemDecode extends DecodeConstants with DecodeSources {
-  import Riscv._
-  import FuType.{alu, csr, fence, stu}
+  import RISCV._
 
   val decodeArray: Array[(BitPat, DecodeBase)] = Array(
     // Zicsr: the Z immediate stores the CSR address; raw instr preserves rs1/zimm and rd for CSR execution.
     entry(
       CSRRW,
-      Seq(SrcType.integer, SrcType.immediate, SrcType.none),
-      csr,
+      Seq(SrcType.Integer, SrcType.Immediate, SrcType.None),
+      FUType.CSR,
       CSROpType.csrrw,
-      ImmType.z,
-      intWen                                                                         = true,
-      waitForward                                                                    = true,
-      blockBackward                                                                  = true,
+      ImmType.Z,
+      intWen                                                                                = true,
+      waitForward                                                                           = true,
+      blockBackward                                                                         = true,
     ),
     entry(
       CSRRS,
-      Seq(SrcType.integer, SrcType.immediate, SrcType.none),
-      csr,
+      Seq(SrcType.Integer, SrcType.Immediate, SrcType.None),
+      FUType.CSR,
       CSROpType.csrrs,
-      ImmType.z,
-      intWen                                                                         = true,
-      waitForward                                                                    = true,
-      blockBackward                                                                  = true,
+      ImmType.Z,
+      intWen                                                                                = true,
+      waitForward                                                                           = true,
+      blockBackward                                                                         = true,
     ),
     entry(
       CSRRC,
-      Seq(SrcType.integer, SrcType.immediate, SrcType.none),
-      csr,
+      Seq(SrcType.Integer, SrcType.Immediate, SrcType.None),
+      FUType.CSR,
       CSROpType.csrrc,
-      ImmType.z,
-      intWen                                                                         = true,
-      waitForward                                                                    = true,
-      blockBackward                                                                  = true,
+      ImmType.Z,
+      intWen                                                                                = true,
+      waitForward                                                                           = true,
+      blockBackward                                                                         = true,
     ),
     entry(
       CSRRWI,
-      Seq(SrcType.immediate, SrcType.immediate, SrcType.none),
-      csr,
+      Seq(SrcType.Immediate, SrcType.Immediate, SrcType.None),
+      FUType.CSR,
       CSROpType.csrrwi,
-      ImmType.z,
-      intWen                                                                         = true,
-      waitForward                                                                    = true,
-      blockBackward                                                                  = true,
+      ImmType.Z,
+      intWen                                                                                = true,
+      waitForward                                                                           = true,
+      blockBackward                                                                         = true,
     ),
     entry(
       CSRRSI,
-      Seq(SrcType.immediate, SrcType.immediate, SrcType.none),
-      csr,
+      Seq(SrcType.Immediate, SrcType.Immediate, SrcType.None),
+      FUType.CSR,
       CSROpType.csrrsi,
-      ImmType.z,
-      intWen                                                                         = true,
-      waitForward                                                                    = true,
-      blockBackward                                                                  = true,
+      ImmType.Z,
+      intWen                                                                                = true,
+      waitForward                                                                           = true,
+      blockBackward                                                                         = true,
     ),
     entry(
       CSRRCI,
-      Seq(SrcType.immediate, SrcType.immediate, SrcType.none),
-      csr,
+      Seq(SrcType.Immediate, SrcType.Immediate, SrcType.None),
+      FUType.CSR,
       CSROpType.csrrci,
-      ImmType.z,
-      intWen                                                                         = true,
-      waitForward                                                                    = true,
-      blockBackward                                                                  = true,
+      ImmType.Z,
+      intWen                                                                                = true,
+      waitForward                                                                           = true,
+      blockBackward                                                                         = true,
     ),
-    entry(ECALL, noSources, csr, CSROpType.ecall, blockBackward                      = true, commitSelfFlush = true),
-    entry(EBREAK, noSources, csr, CSROpType.ebreak, blockBackward                    = true, commitSelfFlush = true),
-    entry(SRET, noSources, csr, CSROpType.sret, waitForward                          = true, blockBackward   = true, commitSelfFlush = true),
-    entry(MRET, noSources, csr, CSROpType.mret, waitForward                          = true, blockBackward   = true, commitSelfFlush = true),
-    entry(WFI, noSources, csr, CSROpType.wfi, waitForward                            = true, blockBackward   = true),
-    entry(WRS_NTO, noSources, csr, CSROpType.wrsNto, blockBackward                   = true),
-    entry(WRS_STO, noSources, csr, CSROpType.wrsSto, blockBackward                   = true),
+    entry(ECALL, noSources, FUType.CSR, CSROpType.ecall, blockBackward                      = true, commitSelfFlush = true),
+    entry(EBREAK, noSources, FUType.CSR, CSROpType.ebreak, blockBackward                    = true, commitSelfFlush = true),
+    entry(
+      SRET,
+      noSources,
+      FUType.CSR,
+      CSROpType.sret,
+      waitForward                                                                           = true,
+      blockBackward                                                                         = true,
+      commitSelfFlush                                                                       = true,
+    ),
+    entry(
+      MRET,
+      noSources,
+      FUType.CSR,
+      CSROpType.mret,
+      waitForward                                                                           = true,
+      blockBackward                                                                         = true,
+      commitSelfFlush                                                                       = true,
+    ),
+    entry(WFI, noSources, FUType.CSR, CSROpType.wfi, waitForward                            = true, blockBackward   = true),
+    entry(WRS_NTO, noSources, FUType.CSR, CSROpType.wrsNTO, blockBackward                   = true),
+    entry(WRS_STO, noSources, FUType.CSR, CSROpType.wrsSTO, blockBackward                   = true),
     // Ordering and cache management.
-    entry(PAUSE, noSources, fence, FenceOpType.pause, blockBackward                  = true, commitSelfFlush = true),
+    entry(PAUSE, noSources, FUType.Fence, FenceOpType.pause, blockBackward                  = true, commitSelfFlush = true),
     // PAUSE has the FENCE opcode shape; keep it before the generic FENCE row.
-    entry(FENCE, noSources, fence, FenceOpType.fence, blockBackward                  = true, commitSelfFlush = true),
-    entry(FENCE_I, noSources, fence, FenceOpType.fenceI, blockBackward               = true, commitSelfFlush = true),
-    entry(SFENCE_VMA, integerBinary, fence, FenceOpType.sfenceVma, blockBackward     = true, commitSelfFlush = true),
-    entry(CBO_INVAL, integerUnary, stu, LSUOpType.cboInval, ImmType.s, blockBackward = true),
-    entry(CBO_CLEAN, integerUnary, stu, LSUOpType.cboClean, ImmType.s, blockBackward = true),
-    entry(CBO_FLUSH, integerUnary, stu, LSUOpType.cboFlush, ImmType.s, blockBackward = true),
-    entry(CBO_ZERO, integerUnary, stu, LSUOpType.cboZero, ImmType.s, blockBackward   = true),
+    entry(FENCE, noSources, FUType.Fence, FenceOpType.fence, blockBackward                  = true, commitSelfFlush = true),
+    entry(FENCE_I, noSources, FUType.Fence, FenceOpType.fenceI, blockBackward               = true, commitSelfFlush = true),
+    entry(SFENCE_VMA, integerBinary, FUType.Fence, FenceOpType.sfenceVMA, blockBackward     = true, commitSelfFlush = true),
+    entry(CBO_INVAL, integerUnary, FUType.STU, LSUOpType.cboInval, ImmType.S, blockBackward = true),
+    entry(CBO_CLEAN, integerUnary, FUType.STU, LSUOpType.cboClean, ImmType.S, blockBackward = true),
+    entry(CBO_FLUSH, integerUnary, FUType.STU, LSUOpType.cboFlush, ImmType.S, blockBackward = true),
+    entry(CBO_ZERO, integerUnary, FUType.STU, LSUOpType.cboZero, ImmType.S, blockBackward   = true),
     // Zihintntl aliases are architecturally no-ops; do not read rs2 as an operand.
-    entry(NTL_P1, noSources, alu, ALUOpType.nop),
-    entry(NTL_PALL, noSources, alu, ALUOpType.nop),
-    entry(NTL_S1, noSources, alu, ALUOpType.nop),
-    entry(NTL_ALL, noSources, alu, ALUOpType.nop),
+    entry(NTL_P1, noSources, FUType.ALU, ALUOpType.nop),
+    entry(NTL_PALL, noSources, FUType.ALU, ALUOpType.nop),
+    entry(NTL_S1, noSources, FUType.ALU, ALUOpType.nop),
+    entry(NTL_ALL, noSources, FUType.ALU, ALUOpType.nop),
     // Zicbop prefetch hints read the base address but do not write a register.
-    entry(PREFETCH_I, integerImmediate, FuType.ldu, LSUOpType.prefetchI, ImmType.i),
-    entry(PREFETCH_R, integerImmediate, FuType.ldu, LSUOpType.prefetchR, ImmType.i),
-    entry(PREFETCH_W, integerImmediate, FuType.ldu, LSUOpType.prefetchW, ImmType.i),
+    entry(PREFETCH_I, integerImmediate, FUType.LDU, LSUOpType.prefetchI, ImmType.I),
+    entry(PREFETCH_R, integerImmediate, FUType.LDU, LSUOpType.prefetchR, ImmType.I),
+    entry(PREFETCH_W, integerImmediate, FUType.LDU, LSUOpType.prefetchW, ImmType.I),
     // Zimop.
     // Standard MOPs write zero to rd and have no architectural source dependency.
-    entry(MOP_R, noSources, alu, ALUOpType.mopR, intWen                              = true, canRobCompress  = true),
-    entry(MOP_RR, noSources, alu, ALUOpType.mopRr, intWen                            = true, canRobCompress  = true),
+    entry(MOP_R, noSources, FUType.ALU, ALUOpType.mopR, intWen                              = true, canROBCompress  = true),
+    entry(MOP_RR, noSources, FUType.ALU, ALUOpType.mopRr, intWen                            = true, canROBCompress  = true),
   )
 }
 
@@ -970,7 +1139,7 @@ object DecodeTables {
   val scalar: Seq[Array[(BitPat, DecodeBase)]] = Seq(
     SystemDecode.decodeArray,
     IntDecode.decodeArray,
-    FpDecode.decodeArray,
+    FPDecode.decodeArray,
     BitmanipDecode.decodeArray,
     ZfaDecode.decodeArray,
   )
@@ -1004,7 +1173,7 @@ object DecodeTables {
  * for PC advancement; this self-contained decoder expands within DecodeUnit before lookup. Also handles
  * mandatory RVB23U64 Zcb/Zcmop; RV32-only C.JAL is excluded.
  */
-class RvcExpander extends Module {
+class RVCExpander extends Module {
   val io = IO(new Bundle {
     val in      = Input(UInt(16.W))
     val out     = Output(UInt(32.W))
@@ -1115,7 +1284,7 @@ class RvcExpander extends Module {
 
   def buildQ1: UInt = {
     val sub      = c(6, 5)
-    val miscAlu  = MuxCase(
+    val miscALU  = MuxCase(
       0.U(32.W),
       Seq(
         (c(11, 10) === "b00".U)                                     -> iType(0x13, 5, rs1Prime, rs1Prime, Cat(0.U(6.W), shamt6)),
@@ -1175,7 +1344,7 @@ class RvcExpander extends Module {
         (funct3 === "b010".U)               -> iType(0x13, 0, rd, x0, imm6I),
         (funct3 === "b011".U && rd === 2.U) -> addi16sp,
         (funct3 === "b011".U)               -> uType(0x37, rd, luiImm20),
-        (funct3 === "b100".U)               -> miscAlu,
+        (funct3 === "b100".U)               -> miscALU,
         (funct3 === "b101".U)               -> jType(x0, Cat(Fill(9, cjImm(11)), cjImm)),
         (funct3 === "b110".U)               -> bType(0, rs1Prime, x0, cbImm),
         (funct3 === "b111".U)               -> bType(1, rs1Prime, x0, cbImm),
@@ -1246,7 +1415,7 @@ class DecodeUnitEnqIO(val params: BundleParams = BundleParams()) extends Bundle 
   // Frontend instructions may still be compressed; the low 16 bits then contain the instruction.
   val ctrlFlow = Input(new InstPacket)
   // CSR supplies stable state predicates; address/privilege checks stay in CSR execution.
-  val fromCsr  = Input(new CsrDecodeState)
+  val fromCSR  = Input(new CSRDecodeState)
 }
 
 class DecodeUnitDeqIO(val params: BundleParams = BundleParams()) extends Bundle {
@@ -1273,7 +1442,7 @@ class DecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   val isCompressed = ctrlFlow.inst(1, 0) =/= "b11".U
 
   // Expand compressed instructions; use the raw 32-bit word otherwise.
-  val rvc = Module(new RvcExpander)
+  val rvc = Module(new RVCExpander)
   rvc.io.in := ctrlFlow.inst(15, 0)
   val instruction = Mux(isCompressed, rvc.io.out, ctrlFlow.inst)
 
@@ -1309,7 +1478,7 @@ class DecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   val rowIllegal        = colBit("isIllegal")
   val blockBackward     = colBit("blockBackward")
   val commitSelfFlush   = colBit("commitSelfFlush")
-  val canRobCompress    = colBit("canRobCompress")
+  val canROBCompress    = colBit("canROBCompress")
   val waitForward       = colBit("waitForward")
   val needsRoundingMode = colBit("needsRoundingMode")
   val immType           = col("immType")
@@ -1324,12 +1493,12 @@ class DecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   // Preserve identity metadata even for illegal instructions.
   decoded.instr                := Mux(isCompressed, Cat(0.U(16.W), ctrlFlow.inst(15, 0)), ctrlFlow.inst)
   decoded.fetchFaultSecondHalf := ctrlFlow.except =/= ansercore.frontend.FrontendExcept.none && !isCompressed && ctrlFlow.endOffset === 0.U
-  decoded.lastIsRvc            := isCompressed
+  decoded.lastIsRVC            := isCompressed
   decoded.retireCount          := 1.U
-  decoded.commitFtqOffset      := ctrlFlow.endOffset
+  decoded.commitFTQOffset      := ctrlFlow.endOffset
   decoded.ftqPtr               := ctrlFlow.ftqPtr
   decoded.ftqOffset            := ctrlFlow.endOffset
-  decoded.isLastInFtqEntry     := ctrlFlow.isLastInFetchBlock
+  decoded.isLastInFTQEntry     := ctrlFlow.isLastInFetchBlock
 
   decoded.fuType          := fuType
   decoded.fuOpType        := fuOpType
@@ -1340,20 +1509,20 @@ class DecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   decoded.waitForward     := waitForward
   decoded.blockBackward   := blockBackward
   decoded.commitSelfFlush := commitSelfFlush
-  decoded.canRobCompress  := canRobCompress
+  decoded.canROBCompress  := canROBCompress
   decoded.immType         := immType
   decoded.imm             := imm
 
   // Derive commitType from fuType without a table column.
   decoded.commitType := MuxCase(
-    CommitType.normal.U,
+    CommitType.Normal.U,
     Seq(
-      (fuType === FuType.ldu.U)   -> CommitType.load.U,
-      (fuType === FuType.stu.U)   -> CommitType.store.U,
-      (fuType === FuType.mou.U)   -> CommitType.atomic.U,
-      (fuType === FuType.fence.U) -> CommitType.fence.U,
-      (fuType === FuType.jmp.U)   -> CommitType.redirect.U,
-      (fuType === FuType.brh.U)   -> CommitType.redirect.U,
+      (fuType === FUType.LDU.U)   -> CommitType.Load.U,
+      (fuType === FUType.STU.U)   -> CommitType.Store.U,
+      (fuType === FUType.MOU.U)   -> CommitType.Atomic.U,
+      (fuType === FUType.Fence.U) -> CommitType.Fence.U,
+      (fuType === FUType.JMP.U)   -> CommitType.Redirect.U,
+      (fuType === FUType.BRH.U)   -> CommitType.Redirect.U,
     ),
   )
 
@@ -1373,32 +1542,32 @@ class DecodeUnit(val params: BundleParams = BundleParams()) extends Module {
   }
 
   val usesFloatingState = fpWen || (0 until 3).map(slot => SrcType.isFloating(col(s"src$slot"))).reduce(_ || _)
-  val reservedRm        = instruction(14, 12) === 5.U || instruction(14, 12) === 6.U
-  val illegalRm         = needsRoundingMode && (
-    reservedRm || (instruction(14, 12) === 7.U && io.enq.fromCsr.frmIllegal)
+  val reservedRM        = instruction(14, 12) === 5.U || instruction(14, 12) === 6.U
+  val illegalRM         = needsRoundingMode && (
+    reservedRM || (instruction(14, 12) === 7.U && io.enq.fromCSR.frmIllegal)
   )
   val csrStateIllegal   =
-    (usesFloatingState && io.enq.fromCsr.fsOff) ||
-      illegalRm ||
-      (fuType === FuType.csr.U && fuOpType === CSROpType.wfi && io.enq.fromCsr.wfiIllegal) ||
-      (fuType === FuType.csr.U && fuOpType === CSROpType.wrsNto && io.enq.fromCsr.wrsNtoIllegal) ||
-      (fuType === FuType.csr.U && fuOpType === CSROpType.sret && io.enq.fromCsr.sretIllegal) ||
-      (fuType === FuType.csr.U && fuOpType === CSROpType.mret && io.enq.fromCsr.mretIllegal) ||
-      (fuType === FuType.fence.U && fuOpType === FenceOpType.sfenceVma && io.enq.fromCsr.sfenceVmaIllegal) ||
-      ((Riscv.CBO_ZERO === instruction) && io.enq.fromCsr.cboZeroIllegal) ||
-      (((Riscv.CBO_CLEAN === instruction) || (Riscv.CBO_FLUSH === instruction)) &&
-        io.enq.fromCsr.cboCleanFlushIllegal) ||
-      ((Riscv.CBO_INVAL === instruction) && io.enq.fromCsr.cboInvalIllegal)
+    (usesFloatingState && io.enq.fromCSR.fsOff) ||
+      illegalRM ||
+      (fuType === FUType.CSR.U && fuOpType === CSROpType.wfi && io.enq.fromCSR.wfiIllegal) ||
+      (fuType === FUType.CSR.U && fuOpType === CSROpType.wrsNTO && io.enq.fromCSR.wrsNTOIllegal) ||
+      (fuType === FUType.CSR.U && fuOpType === CSROpType.sret && io.enq.fromCSR.sretIllegal) ||
+      (fuType === FUType.CSR.U && fuOpType === CSROpType.mret && io.enq.fromCSR.mretIllegal) ||
+      (fuType === FUType.Fence.U && fuOpType === FenceOpType.sfenceVMA && io.enq.fromCSR.sfenceVMAIllegal) ||
+      ((RISCV.CBO_ZERO === instruction) && io.enq.fromCSR.cboZeroIllegal) ||
+      (((RISCV.CBO_CLEAN === instruction) || (RISCV.CBO_FLUSH === instruction)) &&
+        io.enq.fromCSR.cboCleanFlushIllegal) ||
+      ((RISCV.CBO_INVAL === instruction) && io.enq.fromCSR.cboInvalIllegal)
 
   // Illegal conditions: no table match, failed compressed expansion or disallowed CSR/privilege state.
   val illegal        = rowIllegal || (isCompressed && rvc.io.illegal) || csrStateIllegal
-  val illegalMask    = (BigInt(1) << DecodeExceptionBits.illegalInstruction).U(params.exceptionBits.W)
+  val illegalMask    = (BigInt(1) << DecodeExceptionBits.IllegalInstruction).U(params.exceptionBits.W)
   val fetchException = Mux(
     ctrlFlow.except === ansercore.frontend.FrontendExcept.pageFault,
-    (BigInt(1) << DecodeExceptionBits.fetchPageFault).U(params.exceptionBits.W),
+    (BigInt(1) << DecodeExceptionBits.FetchPageFault).U(params.exceptionBits.W),
     Mux(
       ctrlFlow.except === ansercore.frontend.FrontendExcept.accessFault,
-      (BigInt(1) << DecodeExceptionBits.fetchAccessFault).U(params.exceptionBits.W),
+      (BigInt(1) << DecodeExceptionBits.FetchAccessFault).U(params.exceptionBits.W),
       0.U(params.exceptionBits.W),
     ),
   )

@@ -33,7 +33,7 @@ object Bundles {
     /** Integer source slots per lane; scalar int instructions have at most 2. */
     numIntSrc:               Int       = 2,
     /** FP source slots per lane; only FP FMA needs 3 (numSrc defaults to 3). */
-    numFpSrc:                Int       = 3,
+    numFPSrc:                Int       = 3,
     /** Instructions grouped in one frontend block. */
     fetchWidth:              Int       = ansercore.backend.BackendParameters.decodeWidth,
     /** Halfword slots per frontend fetch block. */
@@ -60,7 +60,7 @@ object Bundles {
     /** Maximum execution latency represented by busy tables. */
     maxLatency:              Int       = 16,
     /** Maximum execution units addressable by a source code. */
-    maxExuCount:             Int       = 16,
+    maxEXUCount:             Int       = 16,
     /** Maximum number of replicated wakeup destinations. */
     maxWakeupCopies:         Int       = 2,
     /** Integer RegCache entries. */
@@ -78,7 +78,7 @@ object Bundles {
     require(instructionWidth > 0, "instructionWidth must be positive")
     require(numSrc > 0, "numSrc must be positive")
     require(numIntSrc > 0 && numIntSrc <= numSrc, "numIntSrc must be in (0, numSrc]")
-    require(numFpSrc > 0 && numFpSrc <= numSrc, "numFpSrc must be in (0, numSrc]")
+    require(numFPSrc > 0 && numFPSrc <= numSrc, "numFPSrc must be in (0, numSrc]")
     require(fetchWidth > 0, "fetchWidth must be positive")
     require(predictWidth >= fetchWidth, "predictWidth must cover at least one slot per fetch lane")
     require(ftqEntries == ansercore.backend.BackendParameters.ftqEntries, "FTQ depth must match the shared interface")
@@ -95,7 +95,7 @@ object Bundles {
       "load dependency dimensions must provide two reason bits",
     )
     require(maxLatency > 0, "maximum latency must be positive")
-    require(maxExuCount > 0 && maxWakeupCopies >= 0, "execution-unit parameters are invalid")
+    require(maxEXUCount > 0 && maxWakeupCopies >= 0, "execution-unit parameters are invalid")
     require(intRegCacheEntries > 0, "integer RegCache size must be positive")
 
     /** Width of the FTQ pointer value field. */
@@ -148,43 +148,43 @@ object Bundles {
     require(intLatency > 0 && fpLatency > 0, "execution-unit latencies must be positive")
   }
 
-  /** Issue-queue properties affecting one-hot and wakeup fields. wakeupSourceExuIdx uses local positions in the encoded
+  /** Issue-queue properties affecting one-hot and wakeup fields. wakeupSourceEXUIdx uses local positions in the encoded
     * source field, not a global one-hot hardware field; encoding and decoding must use the same order.
     */
   final case class IssueQueueParams(
     /** Number of entries represented by the address one-hot. */
     numEntries:         Int      = 16,
     /** Execution units that can wake this queue. */
-    wakeupSourceExuIdx: Seq[Int] = Seq.empty,
+    wakeupSourceEXUIdx: Seq[Int] = Seq.empty,
   ) {
     require(numEntries > 0, "numEntries must be positive")
-    require(wakeupSourceExuIdx.forall(_ >= 0), "execution-unit indices must be non-negative")
+    require(wakeupSourceEXUIdx.forall(_ >= 0), "execution-unit indices must be non-negative")
   }
 
   object SrcType {
-    val width     = 2
-    val integer   = 0
-    val floating  = 1
-    val immediate = 2
-    val none      = 3
+    val Width     = 2
+    val Integer   = 0
+    val Floating  = 1
+    val Immediate = 2
+    val None      = 3
 
-    def apply(): UInt = UInt(width.W)
+    def apply(): UInt = UInt(Width.W)
 
-    def isInteger(source: UInt): Bool = source === integer.U
+    def isInteger(source: UInt): Bool = source === Integer.U
 
-    def isFloating(source: UInt): Bool = source === floating.U
+    def isFloating(source: UInt): Bool = source === Floating.U
 
     def isRegister(source: UInt): Bool = isInteger(source) || isFloating(source)
   }
 
   object SourceState {
-    val width   = 1
-    val ready   = 0
-    val waiting = 1
+    val Width   = 1
+    val Ready   = 0
+    val Waiting = 1
 
-    def apply(): UInt = UInt(width.W)
+    def apply(): UInt = UInt(Width.W)
 
-    def isReady(state: UInt): Bool = state === ready.U
+    def isReady(state: UInt): Bool = state === Ready.U
   }
 
   /* Operand source at dequeue. Bit 3 marks a PRF source requiring a physical read port; RegCache uses its own encoding.
@@ -192,117 +192,117 @@ object Bundles {
    * decay order.
    */
   object DataSource {
-    val width = 4
-    val zero  = 0
+    val Width = 4
+    val Zero  = 0
 
     /** Combinational forwarding from the producer EXU's current output, used when an IQ entry issues on its wakeup
-      * cycle. ExuInputPipe registers the BypassNetwork-to-EXU boundary to break combinational loops.
+      * cycle. EXUInputPipe registers the BypassNetwork-to-EXU boundary to break combinational loops.
       */
-    val forward      = 1
-    val bypass       = 2
-    val immediate    = 4
-    val regCache     = 6
-    val registerFile = 8
+    val Forward      = 1
+    val Bypass       = 2
+    val Immediate    = 4
+    val RegCache     = 6
+    val RegisterFile = 8
 
     /** Legacy names kept for the decode-side helper below. */
-    val constant = zero
+    val Constant = Zero
 
-    def apply(): UInt = UInt(width.W)
+    def apply(): UInt = UInt(Width.W)
 
     def readReg(source:      UInt): Bool = source(3)
-    def readRegOH(source:    UInt): Bool = source === registerFile.U
-    def readRegCache(source: UInt): Bool = source === regCache.U
-    def readForward(source:  UInt): Bool = source === forward.U
-    def readBypass(source:   UInt): Bool = source === bypass.U
-    def readImm(source:      UInt): Bool = source === immediate.U
-    def readZero(source:     UInt): Bool = source === zero.U
+    def readRegOH(source:    UInt): Bool = source === RegisterFile.U
+    def readRegCache(source: UInt): Bool = source === RegCache.U
+    def readForward(source:  UInt): Bool = source === Forward.U
+    def readBypass(source:   UInt): Bool = source === Bypass.U
+    def readImm(source:      UInt): Bool = source === Immediate.U
+    def readZero(source:     UInt): Bool = source === Zero.U
   }
 
-  /* Functional-unit class of an instruction. Like XiangShan's scalar FuType, each real class owns one bit and zero
+  /* Functional-unit class of an instruction. Like XiangShan's scalar FUType, each real class owns one bit and zero
    * is reserved for the decode default. Class predicates use OR reductions; the pair (fuType, fuOpType) identifies
    * an operation.
    */
-  object FuType {
+  object FUType {
     private def oneHot(bit: Int): Int = 1 << bit
 
     // Integer / control.  Names intentionally stay short and functional-unit oriented.
-    val jmp   = oneHot(0)
-    val brh   = oneHot(1)
-    val csr   = oneHot(2)
-    val alu   = oneHot(3)
-    val mul   = oneHot(4)
-    val div   = oneHot(5)
-    val fence = oneHot(6)
-    val bku   = oneHot(7)
+    val JMP   = oneHot(0)
+    val BRH   = oneHot(1)
+    val CSR   = oneHot(2)
+    val ALU   = oneHot(3)
+    val MUL   = oneHot(4)
+    val DIV   = oneHot(5)
+    val Fence = oneHot(6)
+    val BKU   = oneHot(7)
 
     // Floating point.
-    val falu = oneHot(8)
-    val fmac = oneHot(9)
-    val fcvt = oneHot(10)
-    val fdiv = oneHot(11)
+    val FALU = oneHot(8)
+    val FMAC = oneHot(9)
+    val FCVT = oneHot(10)
+    val FDIV = oneHot(11)
 
     // Load / store / atomic.  ldu/stu/mou match the XiangShan abbreviations.
-    val ldu = oneHot(12)
-    val stu = oneHot(13)
-    val mou = oneHot(14)
+    val LDU = oneHot(12)
+    val STU = oneHot(13)
+    val MOU = oneHot(14)
 
     /** Zero is the invalid/default table row, not a functional unit. */
-    val other       = 0
-    val memberCount = 15
-    val width       = memberCount
+    val Other       = 0
+    val MemberCount = 15
+    val Width       = MemberCount
 
-    def apply(): UInt = UInt(width.W)
+    def apply(): UInt = UInt(Width.W)
 
     private def isAny(fuType: UInt, values: Int*): Bool =
       values.map(value => fuType(Integer.numberOfTrailingZeros(value))).foldLeft(false.B)(_ || _)
 
-    def isMemory(fuType: UInt): Bool = isAny(fuType, ldu, stu, mou)
+    def isMemory(fuType: UInt): Bool = isAny(fuType, LDU, STU, MOU)
 
-    def isLoadStore(fuType: UInt): Bool = isAny(fuType, ldu, stu)
+    def isLoadStore(fuType: UInt): Bool = isAny(fuType, LDU, STU)
 
-    def isLoad(fuType: UInt): Bool = isAny(fuType, ldu)
+    def isLoad(fuType: UInt): Bool = isAny(fuType, LDU)
 
-    def isStore(fuType: UInt): Bool = isAny(fuType, stu)
+    def isStore(fuType: UInt): Bool = isAny(fuType, STU)
 
-    def isAtomic(fuType: UInt): Bool = isAny(fuType, mou)
+    def isAtomic(fuType: UInt): Bool = isAny(fuType, MOU)
 
     def isAMO(fuType: UInt): Bool = isAtomic(fuType)
 
     // Control flow covers both jumps and conditional branches.
-    def isControlFlow(fuType: UInt): Bool = isAny(fuType, jmp, brh)
+    def isControlFlow(fuType: UInt): Bool = isAny(fuType, JMP, BRH)
 
-    def isJump(fuType: UInt): Bool = isAny(fuType, jmp)
+    def isJump(fuType: UInt): Bool = isAny(fuType, JMP)
 
-    def isBrh(fuType: UInt): Bool = isAny(fuType, brh)
+    def isBRH(fuType: UInt): Bool = isAny(fuType, BRH)
 
-    def isFence(fuType: UInt): Bool = isAny(fuType, fence)
+    def isFence(fuType: UInt): Bool = isAny(fuType, Fence)
 
-    def isCsr(fuType: UInt): Bool = isAny(fuType, csr)
+    def isCSR(fuType: UInt): Bool = isAny(fuType, CSR)
 
-    def isAlu(fuType: UInt): Bool = isAny(fuType, alu)
+    def isALU(fuType: UInt): Bool = isAny(fuType, ALU)
 
-    def isBku(fuType: UInt): Bool = isAny(fuType, bku)
+    def isBKU(fuType: UInt): Bool = isAny(fuType, BKU)
 
-    def isFArith(fuType: UInt): Bool = isAny(fuType, falu, fmac, fcvt, fdiv)
+    def isFArith(fuType: UInt): Bool = isAny(fuType, FALU, FMAC, FCVT, FDIV)
 
-    def isDivSqrt(fuType: UInt): Bool = isAny(fuType, div, fdiv)
+    def isDivSqrt(fuType: UInt): Bool = isAny(fuType, DIV, FDIV)
   }
 
   /* Shared micro-op field, with operation values grouped by functional unit. Values restart in each group, as in
    * XiangShan's operation objects. Consumers must match both fuType and fuOpType. Nine bits leave room for future
    * RVB23 subfields without changing bundle width.
    */
-  object FuOpType {
-    val width = 9
+  object FUOpType {
+    val Width = 9
 
-    def apply(): UInt = UInt(width.W)
+    def apply(): UInt = UInt(Width.W)
 
     def X: BitPat     = BitPat("b1_1111_1111")
     def invalid: UInt = "b1_1111_1111".U
 
     /** Match the complete operation identity, never the group-local opcode alone. */
-    def is(fuType: UInt, op: UInt, expectedFuType: Int, expectedOp: UInt): Bool =
-      (fuType === expectedFuType.U(FuType.width.W)) && (op === expectedOp)
+    def is(fuType: UInt, op: UInt, expectedFUType: Int, expectedOp: UInt): Bool =
+      (fuType === expectedFUType.U(FUType.Width.W)) && (op === expectedOp)
   }
 
   /* Integer ALU, shift and upper-immediate operations. */
@@ -341,10 +341,10 @@ object Bundles {
     def mopR  = "b111_0001".U
     def mopRr = "b111_0010".U
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
-  /* Integer multiply/divide operations share an encoded subspace, distinguished by FuType. Bit 4 separates divide
+  /* Integer multiply/divide operations share an encoded subspace, distinguished by FUType. Bit 4 separates divide
    * from multiply; low bits retain the operation shape, following XiangShan's MDUOpType.
    */
   object MDUOpType {
@@ -364,7 +364,7 @@ object Bundles {
     def divuw = "b10110".U
     def remuw = "b10111".U
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
 
     def isMul(op:       UInt): Bool = !op(4)
     def isDiv(op:       UInt): Bool = op(4)
@@ -401,7 +401,7 @@ object Bundles {
     def jal  = "b00".U
     def jalr = "b01".U
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
   /* Conditional branches. */
@@ -417,7 +417,7 @@ object Bundles {
     def isInvert(op: UInt): Bool = op(0)
     def cmpType(op:  UInt): UInt = op(3, 1)
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
   /* CSR, privileged and Zimop operations. */
@@ -432,30 +432,30 @@ object Bundles {
 
     def ecall  = "b100_000".U
     def ebreak = "b100_001".U
-    def wrsNto = "b100_010".U
-    def wrsSto = "b100_011".U
+    def wrsNTO = "b100_010".U
+    def wrsSTO = "b100_011".U
     def sret   = "b100_100".U
     def mret   = "b100_101".U
     def wfi    = "b100_110".U
 
-    def isCsrAccess(op: UInt): Bool = op(3)
+    def isCSRAccess(op: UInt): Bool = op(3)
     def needImm(op:     UInt): Bool = op(2)
     def csrCmd(op:      UInt): UInt = op(1, 0)
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
   /* Fence and TLB operations. */
   object FenceOpType {
     def fence     = "b10000".U
-    def sfenceVma = "b10001".U
+    def sfenceVMA = "b10001".U
     def fenceI    = "b10010".U
     def pause     = "b10100".U
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
-  /* Loads, stores, atomics, cache management and prefetch. Each FuType subgroup starts at zero; lh and sh may
+  /* Loads, stores, atomics, cache management and prefetch. Each FUType subgroup starts at zero; lh and sh may
    * share an opcode because ldu and stu distinguish them.
    */
   object LSUOpType {
@@ -519,11 +519,11 @@ object Bundles {
     def amocasQ  = "b101100".U
 
     def size(op:  UInt): UInt = op(1, 0)
-    def isLr(op:  UInt): Bool = op === lrW || op === lrD
-    def isSc(op:  UInt): Bool = op === scW || op === scD
-    def isCbo(op: UInt): Bool = op(3, 2) === "b11".U
+    def isLR(op:  UInt): Bool = op === lrW || op === lrD
+    def isSC(op:  UInt): Bool = op === scW || op === scD
+    def isCBO(op: UInt): Bool = op(3, 2) === "b11".U
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
   /* Bit manipulation: Zba/Zbb/Zbs (the RVB23 B set) and Zicond. */
@@ -580,7 +580,7 @@ object Bundles {
     def cpop  = "b10_001100".U
     def cpopw = "b10_001101".U
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
   /* Floating-point add/compare/sign-injection and Zfa arithmetic. */
@@ -625,7 +625,7 @@ object Bundles {
     def format(op: UInt): UInt = op(6, 5)
     def opcode(op: UInt): UInt = op(4, 0)
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
   /* Floating-point fused multiply-add and multiply operations. */
@@ -646,7 +646,7 @@ object Bundles {
     def format(op: UInt): UInt = op(5, 4)
     def opcode(op: UInt): UInt = op(3, 0)
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
   /* Floating-point conversions and register moves. Direction, integer signedness and source/destination formats
@@ -699,10 +699,10 @@ object Bundles {
 
     def kind(op:      UInt): UInt = op(8, 7)
     def isMove(op:    UInt): Bool = kind(op) === "b00".U
-    def isFpToInt(op: UInt): Bool = kind(op) === "b01".U
-    def isIntToFp(op: UInt): Bool = kind(op) === "b10".U
+    def isFPToInt(op: UInt): Bool = kind(op) === "b01".U
+    def isIntToFP(op: UInt): Bool = kind(op) === "b10".U
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
   /* Floating-point divide and square root. */
@@ -716,42 +716,42 @@ object Bundles {
     def format(op: UInt): UInt = op(2, 1)
     def isSqrt(op: UInt): Bool = op(0)
 
-    def apply(): UInt = UInt(FuOpType.width.W)
+    def apply(): UInt = UInt(FUOpType.Width.W)
   }
 
   object ImmType {
-    val width = 3
-    val none  = 0
-    val i     = 1
-    val s     = 2
-    val b     = 3
-    val u     = 4
-    val j     = 5
-    val z     = 6
+    val Width = 3
+    val None  = 0
+    val I     = 1
+    val S     = 2
+    val B     = 3
+    val U     = 4
+    val J     = 5
+    val Z     = 6
 
     /** FLI encodes a five-bit floating-point constant index in the rs1 field. */
-    val fli = 7
+    val FLI = 7
 
-    def apply(): UInt = UInt(width.W)
+    def apply(): UInt = UInt(Width.W)
   }
 
   /** Packed immediate payload. Decode retains instruction-encoded bits; execution extends to XLEN. B/J omit their
     * implicit zero LSB and U retains 20 bits without the 12-bit shift, keeping the payload at width bits.
     */
   object ImmPacking {
-    val width = 20
+    val Width = 20
 
     /** Extract the immediate payload selected by `immType` from a 32-bit instruction. */
     def pack(instr: UInt, immType: UInt): UInt =
-      MuxLookup(immType, 0.U(width.W))(
+      MuxLookup(immType, 0.U(Width.W))(
         Seq(
-          ImmType.i.U(ImmType.width.W)   -> instr(31, 20),
-          ImmType.s.U(ImmType.width.W)   -> Cat(instr(31, 25), instr(11, 7)),
-          ImmType.b.U(ImmType.width.W)   -> Cat(instr(31), instr(7), instr(30, 25), instr(11, 8)),
-          ImmType.u.U(ImmType.width.W)   -> instr(31, 12),
-          ImmType.j.U(ImmType.width.W)   -> Cat(instr(31), instr(19, 12), instr(20), instr(30, 21)),
-          ImmType.z.U(ImmType.width.W)   -> instr(31, 20),
-          ImmType.fli.U(ImmType.width.W) -> instr(19, 15),
+          ImmType.I.U(ImmType.Width.W)   -> instr(31, 20),
+          ImmType.S.U(ImmType.Width.W)   -> Cat(instr(31, 25), instr(11, 7)),
+          ImmType.B.U(ImmType.Width.W)   -> Cat(instr(31), instr(7), instr(30, 25), instr(11, 8)),
+          ImmType.U.U(ImmType.Width.W)   -> instr(31, 12),
+          ImmType.J.U(ImmType.Width.W)   -> Cat(instr(31), instr(19, 12), instr(20), instr(30, 21)),
+          ImmType.Z.U(ImmType.Width.W)   -> instr(31, 20),
+          ImmType.FLI.U(ImmType.Width.W) -> instr(19, 15),
         )
       )
 
@@ -769,40 +769,40 @@ object Bundles {
 
       MuxLookup(immType, 0.U(xlen.W))(
         Seq(
-          ImmType.i.U(ImmType.width.W)   -> signed(packed(11, 0), 12),
-          ImmType.s.U(ImmType.width.W)   -> signed(packed(11, 0), 12),
-          ImmType.b.U(ImmType.width.W)   -> signed(Cat(packed(11, 0), 0.U(1.W)), 13),
-          ImmType.u.U(ImmType.width.W)   -> signed(Cat(packed(19, 0), 0.U(12.W)), 32),
-          ImmType.j.U(ImmType.width.W)   -> signed(Cat(packed(19, 0), 0.U(1.W)), 21),
-          ImmType.z.U(ImmType.width.W)   -> unsigned(packed(11, 0), 12),
-          ImmType.fli.U(ImmType.width.W) -> unsigned(packed(4, 0), 5),
+          ImmType.I.U(ImmType.Width.W)   -> signed(packed(11, 0), 12),
+          ImmType.S.U(ImmType.Width.W)   -> signed(packed(11, 0), 12),
+          ImmType.B.U(ImmType.Width.W)   -> signed(Cat(packed(11, 0), 0.U(1.W)), 13),
+          ImmType.U.U(ImmType.Width.W)   -> signed(Cat(packed(19, 0), 0.U(12.W)), 32),
+          ImmType.J.U(ImmType.Width.W)   -> signed(Cat(packed(19, 0), 0.U(1.W)), 21),
+          ImmType.Z.U(ImmType.Width.W)   -> unsigned(packed(11, 0), 12),
+          ImmType.FLI.U(ImmType.Width.W) -> unsigned(packed(4, 0), 5),
         )
       )
     }
   }
 
   object CommitType {
-    val width     = 3
-    val normal    = 0
-    val exception = 1
-    val fence     = 2
-    val redirect  = 3
-    val noCommit  = 4
-    val load      = 5
-    val store     = 6
-    val atomic    = 7
+    val Width     = 3
+    val Normal    = 0
+    val Exception = 1
+    val Fence     = 2
+    val Redirect  = 3
+    val NoCommit  = 4
+    val Load      = 5
+    val Store     = 6
+    val Atomic    = 7
 
-    def apply(): UInt = UInt(width.W)
+    def apply(): UInt = UInt(Width.W)
   }
 
   object RedirectCause {
-    val width            = 2
-    val branchMispredict = 0
-    val exception        = 1
-    val replay           = 2
-    val other            = 3
+    val Width            = 2
+    val BranchMispredict = 0
+    val Exception        = 1
+    val Replay           = 2
+    val Other            = 3
 
-    def apply(): UInt = UInt(width.W)
+    def apply(): UInt = UInt(Width.W)
   }
 
   /** Connect matching fields from a source-shaped bundle. Only fields present in both records are connected; callers
@@ -826,9 +826,9 @@ object Bundles {
 
     /** Fetch fault on the second halfword; its address is recovered from the FTQ at retirement. */
     val fetchFaultSecondHalf = Bool()
-    val lastIsRvc            = Bool()
+    val lastIsRVC            = Bool()
     val retireCount          = UInt(2.W)
-    val commitFtqOffset      = UInt(params.ftqOffsetWidth.W)
+    val commitFTQOffset      = UInt(params.ftqOffsetWidth.W)
 
     /** Unified exception bitmap including frontend, fetch and illegal-instruction faults. */
     val exceptionBits = UInt(params.exceptionBits.W)
@@ -840,7 +840,7 @@ object Bundles {
     val ftqOffset = UInt(params.ftqOffsetWidth.W)
 
     /** Last instruction in this FTQ entry; fusion and ROB compression cannot cross this boundary. */
-    val isLastInFtqEntry = Bool()
+    val isLastInFTQEntry = Bool()
 
     /** Source kind per slot: integer register, floating-point register, immediate or none. */
     val srcType = Vec(params.numSrc, SrcType())
@@ -852,10 +852,10 @@ object Bundles {
     val logicalDest = UInt(params.logicalRegWidth.W)
 
     /** Functional-unit class; together with fuOpType uniquely identifies the scalar operation. */
-    val fuType = FuType()
+    val fuType = FUType()
 
     /** Unit-local opcode interpreted according to fuType. */
-    val fuOpType = FuOpType()
+    val fuOpType = FUOpType()
 
     /** Instruction writes the integer register file. */
     val intWen = Bool()
@@ -873,13 +873,13 @@ object Bundles {
     val commitSelfFlush = Bool()
 
     /** Instruction may share a ROB entry with adjacent simple instructions. */
-    val canRobCompress = Bool()
+    val canROBCompress = Bool()
 
     /** Immediate encoding kind used by fusion and execution operand selection. */
     val immType = ImmType()
 
     /** Packed immediate, extended to XLEN by ImmPacking.extend at execution. */
-    val imm = UInt(ImmPacking.width.W)
+    val imm = UInt(ImmPacking.Width.W)
 
     /** Integer register move eligible for elimination at rename. */
     val isMove = Bool()
@@ -905,12 +905,12 @@ object Bundles {
     val ftqOffset = UInt(params.ftqOffsetWidth.W)
 
     /** Compare two instructions in FTQ order using wrap-aware pointer age. */
-    def needFlush(currentFtqPtr: FTQPtr, currentFtqOffset: UInt): Bool =
-      (ftqPtr === currentFtqPtr && ftqOffset > currentFtqOffset) ||
-        (ftqPtr > currentFtqPtr)
+    def needFlush(currentFTQPtr: FTQPtr, currentFTQOffset: UInt): Bool =
+      (ftqPtr === currentFTQPtr && ftqOffset > currentFTQOffset) ||
+        (ftqPtr > currentFTQPtr)
 
-    def sameInst(currentFtqPtr: FTQPtr, currentFtqOffset: UInt): Bool =
-      (ftqPtr === currentFtqPtr) && (ftqOffset === currentFtqOffset)
+    def sameInst(currentFTQPtr: FTQPtr, currentFTQOffset: UInt): Bool =
+      (ftqPtr === currentFTQPtr) && (ftqOffset === currentFTQOffset)
 
     def fromDecodedInst(decodedInst: DecodedInst): Unit = {
       instr     := decodedInst.instr
@@ -929,8 +929,8 @@ object Bundles {
 
     /** Fetch fault on the second halfword; its address is recovered from the FTQ at retirement. */
     val fetchFaultSecondHalf = Bool()
-    val lastIsRvc            = Bool()
-    val commitFtqOffset      = UInt(params.ftqOffsetWidth.W)
+    val lastIsRVC            = Bool()
+    val commitFTQOffset      = UInt(params.ftqOffsetWidth.W)
 
     /** Unified exception bitmap; a nonzero value prevents normal architectural writeback. */
     val exceptionBits = UInt(params.exceptionBits.W)
@@ -948,10 +948,10 @@ object Bundles {
     val logicalDest = UInt(params.logicalRegWidth.W)
 
     /** Functional-unit class. */
-    val fuType = FuType()
+    val fuType = FUType()
 
     /** Unit-local opcode. */
-    val fuOpType = FuOpType()
+    val fuOpType = FUOpType()
 
     /** Integer register write enable. */
     val intWen = Bool()
@@ -972,7 +972,7 @@ object Bundles {
     val immType = ImmType()
 
     /** Packed immediate, extended at execution. */
-    val imm = UInt(ImmPacking.width.W)
+    val imm = UInt(ImmPacking.Width.W)
 
     /** Commit class. */
     val commitType = CommitType()
@@ -990,7 +990,7 @@ object Bundles {
     val snapshotSlot  = UInt(2.W)
 
     /** Immutable membership, completion and architectural retirement metadata for the entire ROB group. */
-    val group = new RobGroupInfo(params.uop)
+    val group = new ROBGroupInfo(params.uop)
 
     /** Move was eliminated by reusing its physical source register. */
     val eliminatedMove = Bool()
@@ -998,15 +998,15 @@ object Bundles {
     /** Exception predicate derived combinationally from the bitmap, without duplicate stored state. */
     def hasException: Bool = exceptionBits.orR
 
-    def isMemory: Bool = FuType.isMemory(fuType)
+    def isMemory: Bool = FUType.isMemory(fuType)
 
-    def isLoad: Bool = FuType.isLoad(fuType)
+    def isLoad: Bool = FUType.isLoad(fuType)
 
-    def isStore: Bool = FuType.isStore(fuType)
+    def isStore: Bool = FUType.isStore(fuType)
 
-    def isControlFlow: Bool = FuType.isControlFlow(fuType)
+    def isControlFlow: Bool = FUType.isControlFlow(fuType)
 
-    def needWriteRf: Bool = intWen || fpWen
+    def needWriteRF: Bool = intWen || fpWen
   }
 
   /** Marker for a writeback source used by scheduler bookkeeping. */
@@ -1021,22 +1021,22 @@ object Bundles {
     * and wait for terminal LSU feedback.
     */
   object IssueRespType {
-    val width     = 2
-    val block     = 0
-    val uncertain = 1
-    val success   = 3
+    val Width     = 2
+    val Block     = 0
+    val Uncertain = 1
+    val Success   = 3
 
-    def isBlocked(resp:   UInt): Bool = resp === block.U
-    def isUncertain(resp: UInt): Bool = resp === uncertain.U
-    def isSuccess(resp:   UInt): Bool = resp === success.U
+    def isBlocked(resp:   UInt): Bool = resp === Block.U
+    def isUncertain(resp: UInt): Bool = resp === Uncertain.U
+    def isSuccess(resp:   UInt): Bool = resp === Success.U
   }
 
   /** Issue-queue entry response. block requests a retry, success releases the entry, and uncertain waits for final
     * completion such as LSU feedback. fuType identifies the busy-table latency slot to release.
     */
   class IssueEntryResponse(val params: BundleParams = BundleParams()) extends Bundle {
-    val fuType = FuType()
-    val resp   = UInt(IssueRespType.width.W)
+    val fuType = FUType()
+    val resp   = UInt(IssueRespType.Width.W)
   }
 
   final case class IssueTransportShape(
@@ -1051,26 +1051,26 @@ object Bundles {
   /** Metadata captured before operand reads; no operand values or PC results exist yet. */
   class IssueControl(val params: BundleParams, val exuParams: ExecutionUnitParams, val shape: IssueTransportShape)
       extends Bundle {
-    val fuType          = FuType()
-    val fuOpType        = FuOpType()
+    val fuType          = FUType()
+    val fuOpType        = FUOpType()
     val raw             = Option.when(shape.raw)(UInt(params.instructionWidth.W))
-    val usesPc          = Option.when(shape.alu)(Bool())
+    val usesPC          = Option.when(shape.alu)(Bool())
     val rm              = Option.when(shape.fp)(UInt(3.W))
     val aqrl            = Option.when(shape.atomic)(UInt(2.W))
     def instr: UInt     = raw.getOrElse(
-      Mux(usesPc.getOrElse(false.B), "h17".U(32.W), 0.U(32.W)) |
+      Mux(usesPC.getOrElse(false.B), "h17".U(32.W), 0.U(32.W)) |
         (rm.getOrElse(0.U(3.W)) << 12) | (aqrl.getOrElse(0.U(2.W)) << 25)
     )
-    val imm             = UInt(ImmPacking.width.W)
-    val isRvcField      = Option.when(shape.branch)(Bool())
-    def isRvc: Bool     = isRvcField.getOrElse(false.B)
+    val imm             = UInt(ImmPacking.Width.W)
+    val isRVCField      = Option.when(shape.branch)(Bool())
+    def isRVC: Bool     = isRVCField.getOrElse(false.B)
     val robIdx          = UInt(params.robIndexWidth.W)
     val robUopIdx       = UInt(params.uop.uopIndexWidth.W)
     val pdest           = UInt(params.physicalRegWidth.W)
     val intWen          = Bool()
     val fpWen           = Bool()
     val commitSelfFlush = Bool()
-    val anchor          = Option.when(shape.alu || shape.branch)(new ansercore.backend.datapath.PcAnchor(params))
+    val anchor          = Option.when(shape.alu || shape.branch)(new ansercore.backend.datapath.PCAnchor(params))
     def ftqPtr: FTQPtr  = anchor.map(_.ftqPtr).getOrElse(0.U.asTypeOf(new FTQPtr))
     def ftqOffset: UInt = anchor.map(_.ftqOffset).getOrElse(0.U(params.ftqOffsetWidth.W))
     val lqIndex         = Option.when(shape.mem)(UInt(params.queueIndexWidth.W))
@@ -1078,7 +1078,7 @@ object Bundles {
     def lqIdx: UInt     = lqIndex.getOrElse(0.U(params.queueIndexWidth.W))
     def sqIdx: UInt     = sqIndex.getOrElse(0.U(params.queueIndexWidth.W))
     val dataSources     = Vec(exuParams.numRegSrc, DataSource())
-    val exuSources      = Vec(exuParams.numRegSrc, UInt(widthFor(params.maxExuCount + 1).W))
+    val exuSources      = Vec(exuParams.numRegSrc, UInt(widthFor(params.maxEXUCount + 1).W))
     val loadDependency  = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
   }
 
@@ -1102,37 +1102,37 @@ object Bundles {
     val common = new IssueControl(params, exuParams, shape)
 
     /** Combinational view after metadata capture; DataPath supplies the real operand/PC values. */
-    def full: ExuInput = {
-      val out = WireInit(0.U.asTypeOf(new ExuInput(params, exuParams)))
+    def full: EXUInput = {
+      val out = WireInit(0.U.asTypeOf(new EXUInput(params, exuParams)))
       out.fromIssueBundle(this)
       out
     }
 
     def exuIdx: Int = exuParams.exuIdx
 
-    def wakeupSourceExuIdx: Seq[Int] = issueParams.wakeupSourceExuIdx
+    def wakeupSourceEXUIdx: Seq[Int] = issueParams.wakeupSourceEXUIdx
   }
 
   /** Per-EXU fixed-latency writeback reservations, merged by physical write port in the central busy table. */
-  class WbFuBusyTableWriteBundle(
+  class WBFUBusyTableWriteBundle(
     val tableWidth: Int
   ) extends Bundle {
 
     /** Slot reservations indexed by remaining fixed latency. */
-    val intWbBusyTable = UInt(tableWidth.W)
-    val fpWbBusyTable  = UInt(tableWidth.W)
+    val intWBBusyTable = UInt(tableWidth.W)
+    val fpWBBusyTable  = UInt(tableWidth.W)
   }
 
   /** Busy-table read payload. */
-  class WbFuBusyTableReadBundle(
+  class WBFUBusyTableReadBundle(
     val tableWidth: Int
   ) extends Bundle {
-    val intWbBusyTable = UInt(tableWidth.W)
-    val fpWbBusyTable  = UInt(tableWidth.W)
+    val intWBBusyTable = UInt(tableWidth.W)
+    val fpWBBusyTable  = UInt(tableWidth.W)
   }
 
   class ImmInfo(val params: BundleParams = BundleParams()) extends Bundle {
-    val imm     = UInt(ImmPacking.width.W)
+    val imm     = UInt(ImmPacking.Width.W)
     val immType = ImmType()
   }
 
@@ -1141,7 +1141,7 @@ object Bundles {
     require(xlen == 64 && addressBits >= 39 && addressBits < xlen)
   }
 
-  class CompactPc(val config: AddressParams = AddressParams()) extends Bundle {
+  class CompactPC(val config: AddressParams = AddressParams()) extends Bundle {
     val low          = UInt((config.addressBits - 1).W)
     val upperOnes    = Bool()
     def expand: UInt = Cat(Fill(config.xlen - config.addressBits, upperOnes), low, 0.U(1.W))
@@ -1160,7 +1160,7 @@ object Bundles {
   /** Combinational compatibility view for operand selection and bring-up execution models. Never register this type:
     * pre-read metadata uses IssueQueueIssueBundle and held execution operands use the consumer-specific ExecRequest.
     */
-  class ExuInput(
+  class EXUInput(
     val params:    BundleParams        = BundleParams(),
     val exuParams: ExecutionUnitParams = ExecutionUnitParams(),
     copyWakeupOut: Boolean             = false,
@@ -1169,16 +1169,16 @@ object Bundles {
     require(copyNum >= 0, "copyNum must be non-negative")
     require(copyNum <= params.maxWakeupCopies, "copyNum exceeds configured wakeup capacity")
 
-    val fuType   = FuType()
-    val fuOpType = FuOpType()
+    val fuType   = FUType()
+    val fuOpType = FUOpType()
     val immType  = ImmType()
     val srcType  = Vec(exuParams.numRegSrc, SrcType())
     val src      = Vec(exuParams.numRegSrc, UInt(exuParams.srcDataWidth.W))
 
     /** Packed immediate; expand with `ImmPacking.extend` before use. */
     val instr        = UInt(params.instructionWidth.W)
-    val imm          = UInt(ImmPacking.width.W)
-    val nextPcOffset = UInt(params.pcWidth.W)
+    val imm          = UInt(ImmPacking.Width.W)
+    val nextPCOffset = UInt(params.pcWidth.W)
     val robIdx       = UInt(params.robIndexWidth.W)
     val robUopIdx    = UInt(params.uop.uopIndexWidth.W)
     val iqIdx        = UInt(params.queueIndexWidth.W)
@@ -1189,7 +1189,7 @@ object Bundles {
     val copyValid  = Bool()
     val copyDest   = Vec(math.max(copyNum, 1), UInt(params.physicalRegWidth.W))
     val copyIntWen = Vec(math.max(copyNum, 1), Bool())
-    val copyFpWen  = Vec(math.max(copyNum, 1), Bool())
+    val copyFPWen  = Vec(math.max(copyNum, 1), Bool())
 
     val pdest             = UInt(params.physicalRegWidth.W)
     val intWen            = Bool()
@@ -1212,7 +1212,7 @@ object Bundles {
     val dataSources    = Vec(exuParams.numRegSrc, DataSource())
     val exuSources     = Vec(
       exuParams.numRegSrc,
-      UInt(widthFor(params.maxExuCount + 1).W),
+      UInt(widthFor(params.maxEXUCount + 1).W),
     )
     val srcTimer       = Vec(exuParams.numRegSrc, UInt(3.W))
     val loadDependency = Vec(
@@ -1224,16 +1224,18 @@ object Bundles {
       connectSamePort(this, source.common)
       srcType      := source.srcType
       immType      := source.immType
-      nextPcOffset := Mux(source.common.isRvc, 2.U, 4.U)
+      nextPCOffset := Mux(source.common.isRVC, 2.U, 4.U)
       instr        := source.common.instr
-      ftqPtr       := source.common.ftqPtr; ftqOffset := source.common.ftqOffset
-      lqIdx        := source.common.lqIdx; sqIdx      := source.common.sqIdx
+      ftqPtr       := source.common.ftqPtr
+      ftqOffset    := source.common.ftqOffset
+      lqIdx        := source.common.lqIdx
+      sqIdx        := source.common.sqIdx
     }
 
   }
 
   /** Execution-unit result. */
-  class ExuOutput(
+  class EXUOutput(
     val params:    BundleParams        = BundleParams(),
     val exuParams: ExecutionUnitParams = ExecutionUnitParams(),
   ) extends Bundle
@@ -1245,12 +1247,12 @@ object Bundles {
     val pdest           = UInt(params.physicalRegWidth.W)
     val robIdx          = UInt(params.robIndexWidth.W)
     val robUopIdx       = UInt(params.uop.uopIndexWidth.W)
-    val fuType          = FuType()
+    val fuType          = FUType()
     val intWen          = Bool()
     val fpWen           = Bool()
     val redirect        = Valid(new Redirect(params))
     val fpFlags         = UInt(5.W)
-    val writeFpFlags    = Bool()
+    val writeFPFlags    = Bool()
     val exceptionBits   = UInt(params.exceptionBits.W)
     val hasException    = Bool()
     val commitSelfFlush = Bool()
@@ -1260,7 +1262,7 @@ object Bundles {
     val ftqPtr          = new FTQPtr
     val ftqOffset       = UInt(params.ftqOffsetWidth.W)
     val trapValue       = UInt(params.xlen.W)
-    val resolvedNextPc  = Valid(UInt(params.pcWidth.W))
+    val resolvedNextPC  = Valid(UInt(params.pcWidth.W))
   }
 
   /** Register-file write port. */
@@ -1295,12 +1297,12 @@ object Bundles {
     val replayInst      = Bool()
     val redirect        = Valid(new Redirect(params))
     val fpFlags         = UInt(5.W)
-    val writeFpFlags    = Bool()
+    val writeFPFlags    = Bool()
     val exceptionBits   = UInt(params.exceptionBits.W)
     val hasException    = Bool()
     val ftqPtr          = new FTQPtr
 
-    def fromExuOutput(source: ExuOutput): Unit = {
+    def fromEXUOutput(source: EXUOutput): Unit = {
       intWen          := source.intWen
       fpWen           := source.fpWen
       pdest           := source.pdest
@@ -1310,13 +1312,13 @@ object Bundles {
       replayInst      := source.replayInst
       redirect        := source.redirect
       fpFlags         := source.fpFlags
-      writeFpFlags    := source.writeFpFlags
+      writeFPFlags    := source.writeFPFlags
       exceptionBits   := source.exceptionBits
       hasException    := source.hasException
       ftqPtr          := source.ftqPtr
     }
 
-    def asIntRfWriteBundle(fire: Bool): RegisterWriteBundle = {
+    def asIntRFWriteBundle(fire: Bool): RegisterWriteBundle = {
       val write = Wire(new RegisterWriteBundle(params.physicalRegWidth, exuParams.destDataWidth))
       write.wen  := intWen && fire
       write.addr := pdest
@@ -1324,7 +1326,7 @@ object Bundles {
       write
     }
 
-    def asFpRfWriteBundle(fire: Bool): RegisterWriteBundle = {
+    def asFPRFWriteBundle(fire: Bool): RegisterWriteBundle = {
       val write = Wire(new RegisterWriteBundle(params.physicalRegWidth, exuParams.destDataWidth))
       write.wen  := fpWen && fire
       write.addr := pdest
@@ -1334,7 +1336,7 @@ object Bundles {
   }
 
   /** Bypass result from an execution unit to a datapath input. */
-  class ExuBypassBundle(
+  class EXUBypassBundle(
     val params:    BundleParams        = BundleParams(),
     val exuParams: ExecutionUnitParams = ExecutionUnitParams(),
   ) extends Bundle {
@@ -1345,20 +1347,20 @@ object Bundles {
 
   /** Internal exception bitmap, deliberately distinct from the RISC-V mcause encoding. */
   object ExceptionBits {
-    val illegalInstruction = 0
-    val fetchMisaligned    = 1
-    val fetchAccessFault   = 2
-    val fetchPageFault     = 3
-    val breakpoint         = 4
-    val loadMisaligned     = 5
-    val loadAccessFault    = 6
-    val loadPageFault      = 7
-    val storeMisaligned    = 8
-    val storeAccessFault   = 9
-    val storePageFault     = 10
-    val ecallU             = 11
-    val ecallS             = 12
-    val ecallM             = 13
+    val IllegalInstruction = 0
+    val FetchMisaligned    = 1
+    val FetchAccessFault   = 2
+    val FetchPageFault     = 3
+    val Breakpoint         = 4
+    val LoadMisaligned     = 5
+    val LoadAccessFault    = 6
+    val LoadPageFault      = 7
+    val StoreMisaligned    = 8
+    val StoreAccessFault   = 9
+    val StorePageFault     = 10
+    val EcallU             = 11
+    val EcallS             = 12
+    val EcallM             = 13
   }
 
   /** Commit-time exception information. */
@@ -1376,7 +1378,7 @@ object Bundles {
     val wasRedirected = Bool()
   }
 
-  object FuLatency {
+  object FULatency {
     def apply(params: BundleParams = BundleParams()): UInt =
       UInt(widthFor(params.maxLatency + 1).W)
 
@@ -1385,13 +1387,13 @@ object Bundles {
   }
 
   /** Encoded source execution-unit selector. */
-  class ExuSource(val sourceCount: Int) extends Bundle {
+  class EXUSource(val sourceCount: Int) extends Bundle {
     require(sourceCount > 0, "sourceCount must be positive")
 
     val value = UInt(widthFor(sourceCount + 1).W)
 
     /** Convert the local encoded source index to one-hot form. */
-    def toExuOH: Vec[Bool] = {
+    def toEXUOH: Vec[Bool] = {
       val result = Wire(Vec(sourceCount, Bool()))
       for (index <- 0 until sourceCount) {
         result(index) := value === index.U
@@ -1400,7 +1402,7 @@ object Bundles {
     }
 
     /** Expand only the ordered execution-unit subset accepted by a consumer. */
-    def toExuOH(filter: Seq[Int]): Vec[Bool] = {
+    def toEXUOH(filter: Seq[Int]): Vec[Bool] = {
       require(filter.nonEmpty, "filter must contain at least one source")
       require(
         filter.forall(index => index >= 0 && index < sourceCount),
@@ -1413,12 +1415,12 @@ object Bundles {
       result
     }
 
-    def fromExuOH(exuOH: UInt): UInt =
+    def fromEXUOH(exuOH: UInt): UInt =
       OHToUInt(exuOH)
   }
 
-  object ExuSource {
-    def apply(sourceCount: Int): ExuSource = new ExuSource(sourceCount)
+  object EXUSource {
+    def apply(sourceCount: Int): EXUSource = new EXUSource(sourceCount)
   }
 
   /** Cancel a pending register wakeup. */

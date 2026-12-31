@@ -12,14 +12,14 @@ import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles
-import ansercore.backend.Bundles.{BundleParams, DecodedInst, DynInst, FuType, LSUOpType, SrcType}
+import ansercore.backend.Bundles.{BundleParams, DecodedInst, DynInst, FUType, LSUOpType, SrcType}
 import RenameParams._
 import ansercore.backend.SnapshotCreate
-import ansercore.backend.rob.{RobParams, RobPtr}
+import ansercore.backend.rob.{ROBParams, ROBPtr}
 
 class RenameIO(val params: BundleParams = BundleParams()) extends Bundle {
-  val intAddrWidth = log2Ceil(intLogicRegs)
-  val fpAddrWidth  = log2Ceil(fpLogicRegs)
+  val intAddrWidth = log2Ceil(IntLogicRegs)
+  val fpAddrWidth  = log2Ceil(FPLogicRegs)
 
   val recovering      = Input(Bool())
   val restore         = Input(Bool())
@@ -27,12 +27,12 @@ class RenameIO(val params: BundleParams = BundleParams()) extends Bundle {
   val commitSafeNext  = Output(Bool())
   val replaySafeNext  = Output(Bool())
   val replayIdle      = Output(Bool())
-  val snapshotCreated = Output(Valid(new SnapshotCreate(params, RobParams.from(params))))
+  val snapshotCreated = Output(Valid(new SnapshotCreate(params, ROBParams.from(params))))
 
   val redirect     = Input(Valid(new RenameRedirect(params)))
-  val rabCommits   = Input(new RabCommitIO(params))
+  val rabCommits   = Input(new RABCommitIO(params))
   val snpt         = Input(new SnapshotPort(params))
-  val lastSnapshot = Input(Valid(new SnapshotCreate(params, RobParams.from(params))))
+  val lastSnapshot = Input(Valid(new SnapshotCreate(params, ROBParams.from(params))))
   val snptIsFull   = Input(Bool())
 
   val in         = Vec(params.renameWidth, Flipped(Decoupled(new DecodedInst(params))))
@@ -42,25 +42,25 @@ class RenameIO(val params: BundleParams = BundleParams()) extends Bundle {
   val intReadPorts =
     Vec(
       params.renameWidth,
-      Vec(RenameParams.intReadPorts, Input(new RatReadRequest(intAddrWidth))),
+      Vec(RenameParams.IntReadPorts, Input(new RATReadRequest(intAddrWidth))),
     )
   val fpReadPorts  =
-    Vec(params.renameWidth, Vec(RenameParams.fpReadPorts, Input(new RatReadRequest(fpAddrWidth))))
+    Vec(params.renameWidth, Vec(RenameParams.FPReadPorts, Input(new RATReadRequest(fpAddrWidth))))
 
   val stallReason = Output(new RenameStallReason)
 
-  val debugIntRat       = Vec(intLogicRegs, Output(UInt(params.physicalRegWidth.W)))
-  val debugFpRat        = Vec(fpLogicRegs, Output(UInt(params.physicalRegWidth.W)))
-  val debugIntSpec      = Vec(intLogicRegs, Output(UInt(params.physicalRegWidth.W)))
-  val debugFpSpec       = Vec(fpLogicRegs, Output(UInt(params.physicalRegWidth.W)))
+  val debugIntRAT       = Vec(IntLogicRegs, Output(UInt(params.physicalRegWidth.W)))
+  val debugFPRAT        = Vec(FPLogicRegs, Output(UInt(params.physicalRegWidth.W)))
+  val debugIntSpec      = Vec(IntLogicRegs, Output(UInt(params.physicalRegWidth.W)))
+  val debugFPSpec       = Vec(FPLogicRegs, Output(UInt(params.physicalRegWidth.W)))
   val debugIntFreeCount = Output(UInt(log2Ceil(intFreeListSize + 1).W))
-  val debugFpFreeCount  = Output(UInt(log2Ceil(fpFreeListSize + 1).W))
+  val debugFPFreeCount  = Output(UInt(log2Ceil(fpFreeListSize + 1).W))
 }
 
 class Rename(val params: BundleParams = BundleParams()) extends Module {
   val width    = params.renameWidth
   require(params.uop.maxUopsPerEntry >= params.renameWidth)
-  require(params.uop.maxWbPerEntry >= params.renameWidth && params.uop.maxWbPerEntry >= 2)
+  require(params.uop.maxWBPerEntry >= params.renameWidth && params.uop.maxWBPerEntry >= 2)
   require(params.uop.maxArchDestsPerEntry >= params.renameWidth)
   val numSrc   = params.numSrc
   val phyWidth = params.physicalRegWidth
@@ -103,13 +103,13 @@ class Rename(val params: BundleParams = BundleParams()) extends Module {
   }
 
   // Early RAT requests use addresses driven before T1; read data stays inside Rename.
-  // RatReadRequest matches Backend's RAT request shape for direct connection.
+  // RATReadRequest matches Backend's RAT request shape for direct connection.
   for (i <- 0 until width) {
-    for (j <- 0 until RenameParams.intReadPorts) {
+    for (j <- 0 until RenameParams.IntReadPorts) {
       ratManager.io.intReadPorts(i)(j).hold := io.intReadPorts(i)(j).hold
       ratManager.io.intReadPorts(i)(j).addr := io.intReadPorts(i)(j).addr
     }
-    for (j <- 0 until RenameParams.fpReadPorts) {
+    for (j <- 0 until RenameParams.FPReadPorts) {
       ratManager.io.fpReadPorts(i)(j).hold := io.fpReadPorts(i)(j).hold
       ratManager.io.fpReadPorts(i)(j).addr := io.fpReadPorts(i)(j).addr
     }
@@ -123,13 +123,13 @@ class Rename(val params: BundleParams = BundleParams()) extends Module {
     sink.valid := source.valid
     sink.bits  := source.bits
   }
-  val needRobFlags = compressUnit.io.out.needRobFlags
+  val needROBFlags = compressUnit.io.out.needROBFlags
   val instrSizes   = compressUnit.io.out.instrSizes
 
   // Count instructions that actually require a new ROB entry this cycle.
-  def needRob(lane: Int): Bool = io.in(lane).valid && needRobFlags(lane)
-  val robOffset                = (0 until width).map(lane => PopCount((0 until lane).map(needRob(_))))
-  val validCount               = PopCount((0 until width).map(needRob(_)))
+  def needROB(lane: Int): Bool = io.in(lane).valid && needROBFlags(lane)
+  val robOffset                = (0 until width).map(lane => PopCount((0 until lane).map(needROB(_))))
+  val validCount               = PopCount((0 until width).map(needROB(_)))
 
   // Rename allocates robIdx one cycle ahead of ROB so snapshots can record CFI identities.
   val robIdxHead                        = RegInit(0.U(robWidth.W))
@@ -148,35 +148,35 @@ class Rename(val params: BundleParams = BundleParams()) extends Module {
   val hasException = Wire(Vec(width, Bool()))
   val isMove       = Wire(Vec(width, Bool()))
   val needIntDest  = Wire(Vec(width, Bool()))
-  val needFpDest   = Wire(Vec(width, Bool()))
+  val needFPDest   = Wire(Vec(width, Bool()))
   for (i <- 0 until width) {
     hasException(i) := io.in(i).bits.hasException
     // Eliminate moves only when exception-free.
     isMove(i)       := io.in(i).valid && io.in(i).bits.isMove && !hasException(i)
     needIntDest(i)  := io.in(i).valid && io.in(i).bits.intWen
-    needFpDest(i)   := io.in(i).valid && io.in(i).bits.fpWen
+    needFPDest(i)   := io.in(i).valid && io.in(i).bits.fpWen
   }
 
   // Allocation and walk requests.
   val walkNeedIntDest = Wire(Vec(width, Bool()))
-  val walkNeedFpDest  = Wire(Vec(width, Bool()))
+  val walkNeedFPDest  = Wire(Vec(width, Bool()))
   val walkIsMove      = Wire(Vec(width, Bool()))
   for (i <- 0 until width) {
     walkNeedIntDest(i) := io.rabCommits.walkValid(i) && io.rabCommits.info(i).rfWen
-    walkNeedFpDest(i)  := io.rabCommits.walkValid(i) && io.rabCommits.info(i).fpWen
+    walkNeedFPDest(i)  := io.rabCommits.walkValid(i) && io.rabCommits.info(i).fpWen
     walkIsMove(i)      := io.rabCommits.info(i).isMove
 
     intFreeList.io.allocateReq(i) := needIntDest(i) && !isMove(i)
     intFreeList.io.walkReq(i)     := walkNeedIntDest(i) && !walkIsMove(i)
-    fpFreeList.io.allocateReq(i)  := needFpDest(i)
-    fpFreeList.io.walkReq(i)      := walkNeedFpDest(i)
+    fpFreeList.io.allocateReq(i)  := needFPDest(i)
+    fpFreeList.io.walkReq(i)      := walkNeedFPDest(i)
   }
 
   val allocatedDest = Wire(Vec(width, UInt(phyWidth.W)))
   for (i <- 0 until width) {
     allocatedDest(i) := MuxCase(
       0.U(phyWidth.W),
-      Seq(needIntDest(i) -> intFreeList.io.allocatePhyReg(i), needFpDest(i) -> fpFreeList.io.allocatePhyReg(i)),
+      Seq(needIntDest(i) -> intFreeList.io.allocatePhyReg(i), needFPDest(i) -> fpFreeList.io.allocatePhyReg(i)),
     )
   }
 
@@ -218,7 +218,7 @@ class Rename(val params: BundleParams = BundleParams()) extends Module {
     for (j <- 0 until numSrc) {
       val bypass = (0 until i).foldLeft(psrcRaw(i)(j)) { (acc, k) =>
         val writeType  = MuxLookup(srcType(j), false.B)(
-          Seq(SrcType.integer.U -> needIntDest(k), SrcType.floating.U -> needFpDest(k))
+          Seq(SrcType.Integer.U -> needIntDest(k), SrcType.Floating.U -> needFPDest(k))
         )
         val dependency = (io.in(k).bits.logicalDest === io.in(i).bits.logicalSrc(j)) && writeType
         Mux(dependency, pdest(k), acc)
@@ -239,9 +239,9 @@ class Rename(val params: BundleParams = BundleParams()) extends Module {
   val genSnapshot = (0 until width).map(i => io.out(i).fire && io.in(i).ready && snapshot(i)).reduce(_ || _)
   io.snapshotCreated.valid       := genSnapshot
   io.snapshotCreated.bits.slot   := intFreeList.io.snapshotEnqIndex
-  io.snapshotCreated.bits.robPtr := RobPtr.fromUInt(robIdxHead, RobParams.from(params))
+  io.snapshotCreated.bits.robPtr := ROBPtr.fromUInt(robIdxHead, ROBParams.from(params))
   val lastCycleCreateSnpt         = RegNext(genSnapshot && !io.snptIsFull, false.B)
-  val sameSnptDistance            = (rabCommitWidth * 4).U
+  val sameSnptDistance            = (RABCommitWidth * 4).U
   def farEnough(head: UInt): Bool = (head - io.lastSnapshot.bits.robPtr.toUInt) >= sameSnptDistance
   val spaced                      = selectHead(farEnough).asBool
   val notInSameSnpt               = RegNext(!io.lastSnapshot.valid || spaced, false.B)
@@ -272,14 +272,14 @@ class Rename(val params: BundleParams = BundleParams()) extends Module {
     uops(i).group.numWB       := wbCount
     uops(i).group.retireCount := archCount
     when(io.out(i).fire) {
-      assert(wbCount <= params.uop.maxWbPerEntry.U, "scalar group exceeds completion capacity")
+      assert(wbCount <= params.uop.maxWBPerEntry.U, "scalar group exceeds completion capacity")
       assert(archCount <= params.uop.maxArchInstrsPerEntry.U, "scalar group exceeds retirement capacity")
     }
     uops(i).robUopIdx         := PopCount((0 until i).map(k => io.in(k).valid && robOffset(k) === robOffset(i)))
     uops(i).snapshotFirst     := genSnapshot && !VecInit(io.in.take(i).map(_.valid) :+ false.B).asUInt.orR
     uops(i).snapshotSlot      := intFreeList.io.snapshotEnqIndex
     uops(i).eliminatedMove    := isMove(i)
-    snapshot(i)               := allowSnpt && FuType.isControlFlow(io.in(i).bits.fuType) && io.in(i).valid
+    snapshot(i)               := allowSnpt && FUType.isControlFlow(io.in(i).bits.fuType) && io.in(i).valid
   }
 
   // FreeList snapshots headPtr in T0; RAT snapshots spec_table one cycle later, as in Kunminghu.
@@ -304,7 +304,7 @@ class Rename(val params: BundleParams = BundleParams()) extends Module {
     ratManager.io.intRenamePorts(i).data := pdest(i)
 
     ratManager.io.fpRenamePorts(i).wen  :=
-      needFpDest(
+      needFPDest(
         i
       ) && fpFreeList.io.canAllocate && fpFreeList.io.doAllocate && !io.recovering && !io.redirect.valid
     ratManager.io.fpRenamePorts(i).addr := io.in(i).bits.logicalDest
@@ -312,7 +312,7 @@ class Rename(val params: BundleParams = BundleParams()) extends Module {
   }
 
   // FreeList reclamation of old physical registers at commit.
-  for (i <- 0 until rabCommitWidth) {
+  for (i <- 0 until RABCommitWidth) {
     intFreeList.io.freeReq(i)    := ratManager.io.intNeedFree(i)
     intFreeList.io.freePhyReg(i) := RegNext(ratManager.io.intOldPdest(i))
 
@@ -336,12 +336,12 @@ class Rename(val params: BundleParams = BundleParams()) extends Module {
   io.stallReason.downstream       :=
     anyInputValid && freeListsReady && !io.recovering && !io.redirect.valid && !dispatchCanAccept
 
-  io.debugIntRat       := ratManager.io.debugIntRat
-  io.debugFpRat        := ratManager.io.debugFpRat
+  io.debugIntRAT       := ratManager.io.debugIntRAT
+  io.debugFPRAT        := ratManager.io.debugFPRAT
   io.debugIntSpec      := ratManager.io.debugIntSpec
-  io.debugFpSpec       := ratManager.io.debugFpSpec
+  io.debugFPSpec       := ratManager.io.debugFPSpec
   io.debugIntFreeCount := intFreeList.io.debugFreeCount
-  io.debugFpFreeCount  := fpFreeList.io.debugFreeCount
+  io.debugFPFreeCount  := fpFreeList.io.debugFreeCount
 
   // Protocol assertions following Kunminghu and rename-codex.
   for (i <- 0 until width) {
@@ -373,7 +373,7 @@ private[rename] object ScalarCompletion {
     val cbo        = Seq(LSUOpType.cboInval, LSUOpType.cboClean, LSUOpType.cboFlush, LSUOpType.cboZero)
       .map(inst.fuOpType === _)
       .reduce(_ || _)
-    val splitStore = FuType.isStore(inst.fuType) && !cbo
+    val splitStore = FUType.isStore(inst.fuType) && !cbo
     Mux(eliminated || inst.hasException, 0.U, Mux(splitStore, 2.U, 1.U))
   }
 }

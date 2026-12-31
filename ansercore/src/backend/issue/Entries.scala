@@ -116,7 +116,7 @@ class Entries(
     val grant  = source & enqTransSel.asUInt
     val accept = grant.orR
     val bits   = Mux1H(source, enqEntries.map(_.io.transEntry.bits))
-    othersEntries(j).io.movedWb.get := Mux1H(grant, enqEntries.map(_.io.transferWb.get))
+    othersEntries(j).io.movedWB.get := Mux1H(grant, enqEntries.map(_.io.transferWB.get))
     othersEntries(j).io.enq.valid   := accept
     othersEntries(j).io.enq.bits    := bits
     // A transferred entry was unissued at the start of this cycle.
@@ -125,7 +125,7 @@ class Entries(
     val moved     = othersEntries(j).io.enq.bits.status
     val surviving = VecInit(enqEntries.map(e => !e.io.cancelBypass)).asUInt & source
     moved.issued     := io.deqSelOH.map(sel => (sel.bits(numEnq - 1, 0) & surviving).orR).reduce(_ || _)
-    moved.issueTimer := Mux(selected.asUInt.orR, IssueTimer.data0.U, IssueTimer.saturated.U)
+    moved.issueTimer := Mux(selected.asUInt.orR, IssueTimer.Data0.U, IssueTimer.Saturated.U)
     moved.deqPortIdx := (if (iq.numDeq == 1) 0.U else OHToUInt(selected))
     when(accept) {
       assert(PopCount(source) === 1.U, "migration must have exactly one source")

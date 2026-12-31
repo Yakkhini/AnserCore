@@ -26,7 +26,7 @@ abstract class SchedulerBase[I <: SchedulerIO](
   final val io: I = IO(ioGen)
   val nextFlush   = Option.when(earlyFlush)(IO(Input(Valid(new ansercore.backend.rename.RenameRedirect(params)))))
 
-  val nExu = IssueParams.nExu
+  val nEXU = IssueParams.nEXU
 
   protected val iqs: Seq[IssueQueue] =
     schd.iqs.map(p => Module(new IssueQueue(params, p, earlyFlush)))
@@ -44,8 +44,8 @@ abstract class SchedulerBase[I <: SchedulerIO](
   }
 
   // Default outputs.
-  io.IQValidNumVec := 0.U.asTypeOf(io.IQValidNumVec)
-  for (i <- 0 until nExu) {
+  io.iqValidNumVec := 0.U.asTypeOf(io.iqValidNumVec)
+  for (i <- 0 until nEXU) {
     io.wakeupOut(i).valid  := false.B
     io.wakeupOut(i).bits   := 0.U.asTypeOf(io.wakeupOut(i).bits)
     io.wbBusyTableWrite(i) := 0.U.asTypeOf(io.wbBusyTableWrite(i))
@@ -63,7 +63,7 @@ abstract class SchedulerBase[I <: SchedulerIO](
     iq.io.ldCancel     := io.ldCancel
     iq.io.data0Cancel  := io.fromDataPath.data0Cancel
     iq.io.wakeUpFromWB := VecInit(iqParams.wbWakeUpIndices.map(wbWakeups(_)))
-    iqParams.wakeupSourceExuIdx.zipWithIndex.foreach { case (exuIdx, k) =>
+    iqParams.wakeupSourceEXUIdx.zipWithIndex.foreach { case (exuIdx, k) =>
       iq.io.wakeUpFromIQ(k) := io.wakeupIn(exuIdx)
     }
 
@@ -84,7 +84,7 @@ abstract class SchedulerBase[I <: SchedulerIO](
       io.wakeupOut(exu.exuIdx).valid := iq.io.wakeupToIQ(d).valid
       io.wakeupOut(exu.exuIdx).bits  := iq.io.wakeupToIQ(d).bits
 
-      io.IQValidNumVec(exu.exuIdx) := iq.io.validCntDeqVec(d)
+      io.iqValidNumVec(exu.exuIdx) := iq.io.validCntDeqVec(d)
     }
   }
 
@@ -107,8 +107,8 @@ final class SchedulerArith(
   earlyFlush: Boolean      = false,
 ) extends SchedulerBase[SchedulerIO](params, schd, new SchedulerIO(params, schd), earlyFlush) {
   require(
-    schd.schdType == IntScheduler || schd.schdType == FpScheduler,
-    "arithmetic scheduler requires IntScheduler or FpScheduler parameters",
+    schd.schdType == IntScheduler || schd.schdType == FPScheduler,
+    "arithmetic scheduler requires IntScheduler or FPScheduler parameters",
   )
   protected def connectDispatch(): Unit = bulkConnectDispatch(dispatchFedPorts)
   connectDispatch()
@@ -121,19 +121,19 @@ final class SchedulerMem(
   earlyFlush: Boolean      = false,
 ) extends SchedulerBase[SchedulerMemIO](params, schd, new SchedulerMemIO(params, schd), earlyFlush) {
   require(schd.schdType == MemScheduler, "memory scheduler requires MemScheduler parameters")
-  require(params.loadPipelineWidth == IssueParams.loadExus.size)
+  require(params.loadPipelineWidth == IssueParams.loadEXUs.size)
 
   schd.iqs.zip(iqs).foreach { case (iqParams, iq) =>
     iq.io.memFeedback.foreach { feedback =>
       iqParams.exus.zipWithIndex.foreach { case (exu, d) =>
-        val index = IssueParams.memFeedbackExus.indexWhere(_.exuIdx == exu.exuIdx)
+        val index = IssueParams.memFeedbackEXUs.indexWhere(_.exuIdx == exu.exuIdx)
         require(index >= 0, s"${exu.name} has no LSU feedback port")
         feedback(d) := io.memFeedback(index)
       }
     }
   }
 
-  for ((exu, lane) <- IssueParams.loadExus.zipWithIndex) {
+  for ((exu, lane) <- IssueParams.loadEXUs.zipWithIndex) {
     val pipe = Module(new LoadWakeupPipe(params, earlyFlush))
     pipe.nextFlush.foreach(_ := nextFlush.get)
     pipe.io.in := io.loadWakeup(lane)
@@ -150,7 +150,7 @@ final class SchedulerMem(
 
   protected def connectDispatch(): Unit = {
     bulkConnectDispatch(dispatchFedPorts.filterNot(_.iq.iq.name == "STA0"))
-    connectStaToStd()
+    connectSTAToSTD()
   }
   connectDispatch()
 
@@ -158,7 +158,7 @@ final class SchedulerMem(
     * only the address; STD moves only store data into slot0. Both derive from the original input and each destination
     * port is connected once.
     */
-  private def connectStaToStd(): Unit = {
+  private def connectSTAToSTD(): Unit = {
     val srcIQ      = iqByName("STA0")
     val dstIQ      = iqByName("STD0")
     val srcSlot    = 1
@@ -171,8 +171,8 @@ final class SchedulerMem(
 
       // STA does not consume store data; clearing it avoids waiting for that source.
       val staUop = WireInit(in.bits)
-      staUop.srcType(srcSlot)  := SrcType.none.U
-      staUop.srcState(srcSlot) := SourceState.ready.U
+      staUop.srcType(srcSlot)  := SrcType.None.U
+      staUop.srcState(srcSlot) := SourceState.Ready.U
       val stdUop = makeCopiedUop(in.bits, srcSlot, dstSlot, dstNeutral)
 
       // Atomic fork: neither child may consume a request unless its peer can too.
@@ -205,8 +205,8 @@ final class SchedulerMem(
     out.useRegCache.foreach(_(dstSlot) := uop.useRegCache.get(srcSlot))
     out.regCacheIdx.foreach(_(dstSlot) := uop.regCacheIdx.get(srcSlot))
     for (s <- neutralize if s != dstSlot) {
-      out.srcType(s)  := SrcType.none.U
-      out.srcState(s) := SourceState.ready.U
+      out.srcType(s)  := SrcType.None.U
+      out.srcState(s) := SourceState.Ready.U
     }
     out
   }

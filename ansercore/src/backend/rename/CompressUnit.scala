@@ -3,7 +3,7 @@
 
 /* ROB compression unit. Instead of Kunminghu's recursive 2^RenameWidth DecodeLogic table, scan canCompress
  * combinationally without a Rocket dependency. Scalar operation excludes x86 uopIdx and multi-uop splitting.
- * isLastInFtqEntry prevents compression across FTQ entries.
+ * isLastInFTQEntry prevents compression across FTQ entries.
  */
 package ansercore.backend.rename
 
@@ -11,10 +11,10 @@ import ansercore.backend.RetireGroupingPolicy
 import chisel3._
 import chisel3.util._
 
-import ansercore.backend.Bundles.{BundleParams, DecodedInst, FuType}
+import ansercore.backend.Bundles.{BundleParams, DecodedInst, FUType}
 
 class CompressOut(val params: BundleParams) extends Bundle {
-  val needRobFlags   = Vec(params.renameWidth, Output(Bool()))
+  val needROBFlags   = Vec(params.renameWidth, Output(Bool()))
   val instrSizes     = Vec(params.renameWidth, Output(UInt(RenameParams.instrSizeWidth.W)))
   val masks          = Vec(params.renameWidth, Output(UInt(params.renameWidth.W)))
   val canCompressVec = Vec(params.renameWidth, Output(Bool()))
@@ -32,7 +32,7 @@ class CompressUnit(val params: BundleParams = BundleParams()) extends Module {
 
   // An instruction is compressible when valid, exception-free and marked compressible by Decode.
   val canCompress = io.in.map { in =>
-    in.valid && in.bits.canRobCompress && RetireGroupingPolicy.safe(in.bits)
+    in.valid && in.bits.canROBCompress && RetireGroupingPolicy.safe(in.bits)
   }
   val linked      = (0 until width - 1).map { lane =>
     canCompress(lane) && canCompress(lane + 1) && RetireGroupingPolicy.adjacent(
@@ -57,6 +57,6 @@ class CompressUnit(val params: BundleParams = BundleParams()) extends Module {
     io.out.masks(i)          := Mux(canCompress(i), runMask, selfMask)
     io.out.instrSizes(i)     := Mux(canCompress(i), PopCount(runMask), 1.U)
     // Only the final lane of each compressible run allocates a ROB entry; every noncompressible lane also allocates one.
-    io.out.needRobFlags(i)   := Mux(canCompress(i), !nextCompress, true.B)
+    io.out.needROBFlags(i)   := Mux(canCompress(i), !nextCompress, true.B)
   }
 }

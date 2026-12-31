@@ -10,30 +10,30 @@ import ansercore.backend.issue.IssueUtils
 import ansercore.backend.rename.RenameRedirect
 
 /** One retry priority shared by every read port. Counts belong to a dynamic uop, not a source grant. */
-class ReadRetryPriority(val params: BundleParams, nExu: Int, filtered: Boolean = false) extends Module {
+class ReadRetryPriority(val params: BundleParams, nEXU: Int, filtered: Boolean = false) extends Module {
   val io        = IO(new Bundle {
-    val sameOwner  = Option.when(filtered)(Input(Vec(nExu, Bool())))
+    val sameOwner  = Option.when(filtered)(Input(Vec(nEXU, Bool())))
     val request    = Input(
       Vec(
-        nExu,
+        nEXU,
         Valid(new Bundle {
           val robIdx    = UInt(params.robIndexWidth.W)
           val robUopIdx = UInt(params.uop.uopIndexWidth.W)
         }),
       )
     )
-    val readFailed = Input(Vec(nExu, Bool()))
-    val accepted   = Input(Vec(nExu, Bool()))
+    val readFailed = Input(Vec(nEXU, Bool()))
+    val accepted   = Input(Vec(nEXU, Bool()))
     val flush      = Input(Valid(new RenameRedirect(params)))
-    val boostExuOH = Output(UInt(nExu.W))
+    val boostEXUOH = Output(UInt(nEXU.W))
   })
   // Each EXU remembers only its most recently retried uop.
-  val owners    = Reg(Vec(nExu, chiselTypeOf(io.request.head.bits)))
-  val tracked   = RegInit(VecInit(Seq.fill(nExu)(false.B)))
-  val failures  = RegInit(VecInit(Seq.fill(nExu)(0.U(3.W))))
-  val suffix    = RegInit(Fill(nExu, true.B))
-  val eligible  = Wire(Vec(nExu, Bool()))
-  for (e <- 0 until nExu) {
+  val owners    = Reg(Vec(nEXU, chiselTypeOf(io.request.head.bits)))
+  val tracked   = RegInit(VecInit(Seq.fill(nEXU)(false.B)))
+  val failures  = RegInit(VecInit(Seq.fill(nEXU)(0.U(3.W))))
+  val suffix    = RegInit(Fill(nEXU, true.B))
+  val eligible  = Wire(Vec(nEXU, Bool()))
+  for (e <- 0 until nEXU) {
     val req            = io.request(e)
     val compare        = req.bits.asUInt === owners(e).asUInt
     val same           = tracked(e) && io.sameOwner.map(_(e)).getOrElse(compare)
@@ -68,10 +68,10 @@ class ReadRetryPriority(val params: BundleParams, nExu: Int, filtered: Boolean =
   // Start at the successor of the previous winner. Both searches run in
   // parallel, including wrap-around from the last EXU.
   val preferred = eligible.asUInt & suffix
-  val chosen    = VecInit((0 until nExu).map { e =>
+  val chosen    = VecInit((0 until nEXU).map { e =>
     // A lower index wins in each half. A request in the suffix always
     // precedes one in the wrapped part of the ring.
-    val preceding = (0 until nExu).filter(_ != e).map { j =>
+    val preceding = (0 until nEXU).filter(_ != e).map { j =>
       eligible(j) && (if (j < e) suffix(j) || !suffix(e) else suffix(j) && !suffix(e))
     }
     eligible(e) && !preceding.foldLeft(false.B)(_ || _)
@@ -80,10 +80,10 @@ class ReadRetryPriority(val params: BundleParams, nExu: Int, filtered: Boolean =
     chosen === Mux(preferred.orR, PriorityEncoderOH(preferred), PriorityEncoderOH(eligible.asUInt)),
     "rotating retry priority lost the first eligible owner",
   )
-  io.boostExuOH := chosen
+  io.boostEXUOH := chosen
   when(chosen.orR) {
     suffix := VecInit(
-      (0 until nExu).map(e => chosen(nExu - 1) || (if (e == 0) false.B else chosen(e - 1, 0).orR))
+      (0 until nEXU).map(e => chosen(nEXU - 1) || (if (e == 0) false.B else chosen(e - 1, 0).orR))
     ).asUInt
   }
   assert(PopCount(chosen) <= 1.U, "multiple boosted read requests")

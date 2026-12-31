@@ -9,15 +9,15 @@ import chisel3._
 import chisel3.util._
 
 import ansercore.backend.Bundles._
-import ansercore.backend.Bundles.{BundleParams, DecodedInst, FuOpType, FuType, ImmType, SrcType}
+import ansercore.backend.Bundles.{BundleParams, DecodedInst, FUOpType, FUType, ImmType, SrcType}
 
 /** Information needed by rename when the fused source 2 was not read directly. */
 class FusionDecodeInfo extends FusionInfo
 
 /** Fields that fusion changes on the instruction sent to rename. */
 class FusionDecodeReplace(val params: BundleParams = BundleParams()) extends Bundle {
-  val fuType      = Valid(FuType())
-  val fuOpType    = Valid(FuOpType())
+  val fuType      = Valid(FUType())
+  val fuOpType    = Valid(FUOpType())
   val logicalSrc2 = Valid(UInt(params.logicalRegWidth.W))
   val src2Type    = Valid(SrcType())
   val immType     = Valid(ImmType())
@@ -71,9 +71,9 @@ abstract class BaseFusionCase(pair: Seq[Valid[DecodedInst]], val params: BundleP
   def fusedInstr: Option[BitPat] = None
   def fuType: Option[Int]        = replace(_.fuType)
 
-  // Fusion moves the opcode into another FuType group; with per-group numbering the
+  // Fusion moves the opcode into another FUType group; with per-group numbering the
   // target op's value can coincide with the source op, so raw-value comparison would
-  // drop the replacement. Emit fuOpType whenever the FuType changed instead.
+  // drop the replacement. Emit fuOpType whenever the FUType changed instead.
   def fuOpType: Option[Int] =
     (thisInstr, fusedInstr) match {
       case (_, Some(target)) if fuType.isDefined => Some(decodeFor(target).fuOpType.value.toInt)
@@ -127,14 +127,14 @@ final class FusedShNadd(
   name:          String,
 ) extends BaseFusionCase(pair, params) {
   def isValid: Bool =
-    (instr(0) === Riscv.SLLI) &&
+    (instr(0) === RISCV.SLLI) &&
       (shamt6(0) === shift.U) &&
-      (instr(1) === Riscv.ADD) &&
+      (instr(1) === RISCV.ADD) &&
       !instr2Rs1ToRs2 &&
       withSameDest &&
       (destToRs1 || destToRs2)
 
-  override def thisInstr: Option[BitPat]  = Some(Riscv.SLLI)
+  override def thisInstr: Option[BitPat]  = Some(RISCV.SLLI)
   override def fusedInstr: Option[BitPat] = Some(targetPattern)
   override def lsrc2NeedMux: Boolean      = true
   def fusionName: String                  = name
@@ -164,50 +164,50 @@ class FusionDecoder(val params: BundleParams = BundleParams()) extends Module {
       new FusedShiftPair(
         pair,
         params,
-        Riscv.SLLI,
+        RISCV.SLLI,
         32,
-        Riscv.SRLI,
+        RISCV.SRLI,
         32,
         wordShift = false,
-        Riscv.ADD_UW,
+        RISCV.ADD_UW,
         "slli32_srli32",
       ),
       new FusedShiftPair(
         pair,
         params,
-        Riscv.SLLI,
+        RISCV.SLLI,
         48,
-        Riscv.SRLI,
+        RISCV.SRLI,
         48,
         wordShift = false,
-        Riscv.ZEXT_H,
+        RISCV.ZEXT_H,
         "slli48_srli48",
       ),
       new FusedShiftPair(
         pair,
         params,
-        Riscv.SLLIW,
+        RISCV.SLLIW,
         16,
-        Riscv.SRLIW,
+        RISCV.SRLIW,
         16,
         wordShift = true,
-        Riscv.ZEXT_H,
+        RISCV.ZEXT_H,
         "slliw16_srliw16",
       ),
       new FusedShiftPair(
         pair,
         params,
-        Riscv.SLLIW,
+        RISCV.SLLIW,
         16,
-        Riscv.SRAIW,
+        RISCV.SRAIW,
         16,
         wordShift = true,
-        Riscv.SEXT_H,
+        RISCV.SEXT_H,
         "slliw16_sraiw16",
       ),
-      new FusedShNadd(pair, params, 1, Riscv.SH1ADD, "slli1_add"),
-      new FusedShNadd(pair, params, 2, Riscv.SH2ADD, "slli2_add"),
-      new FusedShNadd(pair, params, 3, Riscv.SH3ADD, "slli3_add"),
+      new FusedShNadd(pair, params, 1, RISCV.SH1ADD, "slli1_add"),
+      new FusedShNadd(pair, params, 2, RISCV.SH2ADD, "slli2_add"),
+      new FusedShNadd(pair, params, 3, RISCV.SH3ADD, "slli3_add"),
     )
 
     val pairValid    = pair.map(_.valid).reduce(_ && _)

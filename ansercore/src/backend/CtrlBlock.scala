@@ -16,7 +16,7 @@ import chisel3.util._
 import ansercore.backend.Bundles._
 import ansercore.backend.decode.{DecodeGroup, FusionDecodeInfo, FusionDecoder}
 import ansercore.backend.dispatch._
-import ansercore.backend.exu.csr.CsrDecodeState
+import ansercore.backend.exu.csr.CSRDecodeState
 import ansercore.backend.issue.IssueParams
 import ansercore.backend.rename._
 import ansercore.backend.rob._
@@ -28,16 +28,16 @@ class CtrlBlockDebugIO(val params: BundleParams = BundleParams()) extends Bundle
   val renameInReady = Output(Vec(params.renameWidth, Bool()))
   val renameIn      = Output(Vec(params.renameWidth, new DecodedInst(params)))
 
-  val intRat = Output(
+  val intRAT = Output(
     Vec(
       params.renameWidth,
-      Vec(2, new RatReadRequest(params.logicalRegWidth)),
+      Vec(2, new RATReadRequest(params.logicalRegWidth)),
     )
   )
-  val fpRat  = Output(
+  val fpRAT  = Output(
     Vec(
       params.renameWidth,
-      Vec(3, new RatReadRequest(params.logicalRegWidth)),
+      Vec(3, new RATReadRequest(params.logicalRegWidth)),
     )
   )
 
@@ -48,14 +48,14 @@ class CtrlBlockDebugIO(val params: BundleParams = BundleParams()) extends Bundle
 /** CtrlBlock top-level ports. */
 class CtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   val fetchMode                 = Input(UInt(4.W))
-  private val robConfig         = RobParams.from(params)
+  private val robConfig         = ROBParams.from(params)
   val robPreciseBoundaryPending = Input(Bool())
   val robFlushAccepted          = Output(Bool())
-  val robFlush                  = Input(Valid(new RobFlushInfo(params)))
+  val robFlush                  = Input(Valid(new ROBFlushInfo(params)))
   val branchAccepted            = Output(Vec(1, Bool()))
   val branchRedirects           = Input(Vec(1, Valid(new BranchRedirect(params))))
-  val robHead                   = Input(new RobPtr(robConfig))
-  val robTail                   = Input(new RobPtr(robConfig))
+  val robHead                   = Input(new ROBPtr(robConfig))
+  val robTail                   = Input(new ROBPtr(robConfig))
   val robRecovering             = Input(Bool())
   val robRestore                = Input(Bool())
   val snapshotCapture           = Input(Valid(new SnapshotPoint(params, robConfig)))
@@ -77,27 +77,27 @@ class CtrlBlockIO(val params: BundleParams = BundleParams()) extends Bundle {
   val stallReason  = Output(new RenameStallReason)
 
   // ROB supplies RAB retirement/replay; the local directory owns snapshot control.
-  val rabCommits = Input(new RabCommitIO(params))
+  val rabCommits = Input(new RABCommitIO(params))
 
   // Dispatch-to-IQ/ROB/LSQ boundary.
-  val toIssueQueues = Vec(DispatchParams.IQEnqSum, Decoupled(new ansercore.backend.issue.ScheduleRequest(params)))
-  val enqRob        = Flipped(new RobEnqIO(params))
-  val lsqEnq        = Output(new LsqEnqOut(params))
+  val toIssueQueues = Vec(DispatchParams.iqEnqSum, Decoupled(new ansercore.backend.issue.ScheduleRequest(params)))
+  val enqROB        = Flipped(new ROBEnqIO(params))
+  val lsqEnq        = Output(new LSQEnqOut(params))
 
   // Status returned by Scheduler and MemBlock.
-  val IQValidNumVec         = Input(Vec(IssueParams.nExu, UInt(DispatchParams.iqValidNumWidth.W)))
-  val wbPregsInt            = Input(Vec(DispatchParams.nIntWb, Valid(UInt(params.physicalRegWidth.W))))
-  val wbPregsFp             = Input(Vec(DispatchParams.nFpWb, Valid(UInt(params.physicalRegWidth.W))))
+  val iqValidNumVec         = Input(Vec(IssueParams.nEXU, UInt(DispatchParams.iqValidNumWidth.W)))
+  val wbPregsInt            = Input(Vec(DispatchParams.nIntWB, Valid(UInt(params.physicalRegWidth.W))))
+  val wbPregsFP             = Input(Vec(DispatchParams.nFPWB, Valid(UInt(params.physicalRegWidth.W))))
   val wakeUpAll             = Input(new IQWakeUpVec(params))
   val rcFill                =
-    Option.when(params.enableRegCache)(Input(Vec(DispatchParams.nIntWb, Valid(new RegCacheFill(params)))))
+    Option.when(params.enableRegCache)(Input(Vec(DispatchParams.nIntWB, Valid(new RegCacheFill(params)))))
   val rcAlloc               =
     Option.when(params.enableRegCache)(Output(Vec(params.renameWidth, Valid(UInt(params.physicalRegWidth.W)))))
-  val data0CancelToDispatch = Input(Vec(DispatchParams.nExu, new CancelSignal(params)))
+  val data0CancelToDispatch = Input(Vec(DispatchParams.nEXU, new CancelSignal(params)))
   val ldCancel              = Input(Vec(params.loadPipelineWidth, new LoadCancel))
   val fromMem               = Input(new MemToDispatchBundle(params))
   val singleStep            = Input(Bool())
-  val fromCsr               = Input(new CsrDecodeState)
+  val fromCSR               = Input(new CSRDecodeState)
 
   val debug = Output(new CtrlBlockDebugIO(params))
 }
@@ -109,8 +109,8 @@ class CtrlBlock(val params: BundleParams = BundleParams()) extends Module {
 
   val io = IO(new CtrlBlockIO(params))
 
-  val config    = RobParams.from(params)
-  val redirects = Module(new RobRedirect(params, config, 1))
+  val config    = ROBParams.from(params)
+  val redirects = Module(new ROBRedirect(params, config, 1))
   redirects.io.fetchMode              := io.fetchMode
   redirects.io.rob                    := io.robFlush
   redirects.io.preciseBoundaryPending := io.robPreciseBoundaryPending
@@ -124,7 +124,7 @@ class CtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   val controlRedirect = redirects.io.control
   io.redirectOut := controlRedirect
 
-  val snapshots = Module(new RobSnapshot(params, config))
+  val snapshots = Module(new ROBSnapshot(params, config))
   snapshots.io.capture    := io.snapshotCapture
   snapshots.io.redirect   := controlRedirect
   snapshots.io.deqPtr     := io.robHead
@@ -146,7 +146,7 @@ class CtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   val dispatch   = Module(new Dispatch(params))
 
   // ---- combinational decode ----
-  decode.io.fromCsr := io.fromCsr
+  decode.io.fromCSR := io.fromCSR
   for (lane <- 0 until width) {
     decode.io.in(lane).valid := io.in(lane).valid
     decode.io.in(lane).bits  := io.in(lane).bits
@@ -162,7 +162,7 @@ class CtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   // Dispatch grants an empty pipeline. A redirect suppresses the input
   // to Rename even when the T1 register still holds the previous group.
   val empty        = !VecInit(renamePipe.io.out.map(_.valid)).asUInt.orR
-  val advance      = empty || (dispatch.io.localGroupReady && io.enqRob.canAcceptForDispatch)
+  val advance      = empty || (dispatch.io.localGroupReady && io.enqROB.canAcceptForDispatch)
   assert(advance === dispatch.io.toRenameAllFire, "dispatch acceptance must match the held group")
   val fired        = !rename.io.in.head.valid || (rename.io.out.head.valid && advance)
   assert(fired === rename.io.in.head.ready, "group grant differs from rename ready")
@@ -198,14 +198,14 @@ class CtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   // Fusion patches the held instruction before it enters rename.
   val renameBits = Wire(Vec(width, new DecodedInst(params)))
   renameBits := decodedT1
-  when(io.singleStep)(renameBits.foreach(_.canRobCompress := false.B))
+  when(io.singleStep)(renameBits.foreach(_.canROBCompress := false.B))
   for (lane <- 0 until width - 1) {
     fusion.io.out(lane).bits.update(renameBits(lane))
     when(fusion.io.clear(lane + 1)) {
       renameBits(lane).retireCount      := 2.U
-      renameBits(lane).lastIsRvc        := decodedT1(lane + 1).lastIsRvc
-      renameBits(lane).isLastInFtqEntry := decodedT1(lane + 1).isLastInFtqEntry
-      renameBits(lane).commitFtqOffset  := decodedT1(lane + 1).ftqOffset
+      renameBits(lane).lastIsRVC        := decodedT1(lane + 1).lastIsRVC
+      renameBits(lane).isLastInFTQEntry := decodedT1(lane + 1).isLastInFTQEntry
+      renameBits(lane).commitFTQOffset  := decodedT1(lane + 1).ftqOffset
     }
     rename.io.fusionInfo(lane).rs2FromRs1  := fusion.io.info(lane).rs2FromRs1
     rename.io.fusionInfo(lane).rs2FromRs2  := fusion.io.info(lane).rs2FromRs2
@@ -219,15 +219,15 @@ class CtrlBlock(val params: BundleParams = BundleParams()) extends Module {
 
   // RAT early read: addresses come from the pre-fusion decode result; hold comes
   // from the T1 state so a stalled group keeps reading the same mapping.
-  val holdRatRequest = t1Valid.asUInt.orR && !fired
+  val holdRATRequest = t1Valid.asUInt.orR && !fired
   for (lane <- 0 until width) {
     for (port <- 0 until 2) {
       rename.io.intReadPorts(lane)(port).addr := decode.io.out(lane).logicalSrc(port)
-      rename.io.intReadPorts(lane)(port).hold := t1Valid(lane) && holdRatRequest
+      rename.io.intReadPorts(lane)(port).hold := t1Valid(lane) && holdRATRequest
     }
     for (port <- 0 until 3) {
       rename.io.fpReadPorts(lane)(port).addr := decode.io.out(lane).logicalSrc(port)
-      rename.io.fpReadPorts(lane)(port).hold := t1Valid(lane) && holdRatRequest
+      rename.io.fpReadPorts(lane)(port).hold := t1Valid(lane) && holdRATRequest
     }
   }
 
@@ -258,9 +258,9 @@ class CtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   }
 
   dispatch.io.redirect              := controlRedirect
-  dispatch.io.IQValidNumVec         := io.IQValidNumVec
+  dispatch.io.iqValidNumVec         := io.iqValidNumVec
   dispatch.io.wbPregsInt            := io.wbPregsInt
-  dispatch.io.wbPregsFp             := io.wbPregsFp
+  dispatch.io.wbPregsFP             := io.wbPregsFP
   dispatch.io.wakeUpAll             := io.wakeUpAll
   dispatch.io.data0CancelToDispatch := io.data0CancelToDispatch
   if (params.enableRegCache) {
@@ -271,16 +271,16 @@ class CtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   dispatch.io.fromMem               := io.fromMem
   dispatch.io.singleStep            := io.singleStep
 
-  for (port <- 0 until DispatchParams.IQEnqSum) {
+  for (port <- 0 until DispatchParams.iqEnqSum) {
     io.toIssueQueues(port).valid          := dispatch.io.toIssueQueues(port).valid
     io.toIssueQueues(port).bits           := dispatch.io.toIssueQueues(port).bits
     dispatch.io.toIssueQueues(port).ready := io.toIssueQueues(port).ready
   }
 
-  io.enqRob.needAlloc                     := dispatch.io.enqRob.needAlloc
-  io.enqRob.req                           := dispatch.io.enqRob.req
-  dispatch.io.enqRob.canAcceptForDispatch := io.enqRob.canAcceptForDispatch
-  dispatch.io.enqRob.isEmpty              := io.enqRob.isEmpty
+  io.enqROB.needAlloc                     := dispatch.io.enqROB.needAlloc
+  io.enqROB.req                           := dispatch.io.enqROB.req
+  dispatch.io.enqROB.canAcceptForDispatch := io.enqROB.canAcceptForDispatch
+  dispatch.io.enqROB.isEmpty              := io.enqROB.isEmpty
 
   io.lsqEnq.req := dispatch.io.lsqEnq.req
 
@@ -301,8 +301,8 @@ class CtrlBlock(val params: BundleParams = BundleParams()) extends Module {
   io.debug.renameInValid := VecInit(rename.io.in.map(_.valid))
   io.debug.renameInReady := VecInit(rename.io.in.map(_.ready))
   io.debug.renameIn      := renameBits
-  io.debug.intRat        := rename.io.intReadPorts
-  io.debug.fpRat         := rename.io.fpReadPorts
+  io.debug.intRAT        := rename.io.intReadPorts
+  io.debug.fpRAT         := rename.io.fpReadPorts
   io.debug.fusionInfo    := fusion.io.info
   io.debug.dispatch      := dispatch.io.debug
 }

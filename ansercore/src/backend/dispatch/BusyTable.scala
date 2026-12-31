@@ -17,7 +17,7 @@ class BusyTable(
   val params:          BundleParams     = BundleParams(),
   val numReadPorts:    Int,
   val numEntries:      Int,
-  val nWb:             Int,
+  val nWB:             Int,
   val nWakeUp:         Int,
   val nAlloc:          Int,
   val nCancel:         Int,
@@ -44,7 +44,7 @@ class BusyTable(
       },
     )
     val allocPregs = Input(Vec(nAlloc, Valid(UInt(addrWidth.W))))
-    val wbPregs    = Input(Vec(nWb, Valid(UInt(addrWidth.W))))
+    val wbPregs    = Input(Vec(nWB, Valid(UInt(addrWidth.W))))
     val wakeUp     = Input(Vec(nWakeUp, Valid(new IQWakeUpBundle(params))))
     val ldCancel   = Input(Vec(params.loadPipelineWidth, new LoadCancel))
     val cancel     = Input(Vec(nCancel, new CancelSignal(params)))

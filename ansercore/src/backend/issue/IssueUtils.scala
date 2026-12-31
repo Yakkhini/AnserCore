@@ -15,8 +15,8 @@ object IssueUtils {
   /** For a 128-entry ROB with eight-bit robIdx, modular distance below 128 denotes a younger entry without an extra
     * flag.
     */
-  def isYounger(robIdx: UInt, redirectRobIdx: UInt): Bool = {
-    val diff = robIdx -% redirectRobIdx
+  def isYounger(robIdx: UInt, redirectROBIdx: UInt): Bool = {
+    val diff = robIdx -% redirectROBIdx
     diff =/= 0.U && !diff(diff.getWidth - 1)
   }
 
@@ -55,12 +55,12 @@ object IssueUtils {
 
   // Same modular order as isYounger for equal-width ROB indices. Compare the
   // low bits in parallel with generation equality on late scheduler paths.
-  private def youngerByIndex(robIdx: UInt, redirectRobIdx: UInt): Bool = {
+  private def youngerByIndex(robIdx: UInt, redirectROBIdx: UInt): Bool = {
     val flag = robIdx.getWidth - 1
     val a    = robIdx(flag - 1, 0)
-    val b    = redirectRobIdx(flag - 1, 0)
+    val b    = redirectROBIdx(flag - 1, 0)
     // Equality across opposite generations is exactly half a ring away.
-    Mux(robIdx(flag) === redirectRobIdx(flag), a > b, a < b)
+    Mux(robIdx(flag) === redirectROBIdx(flag), a > b, a < b)
   }
 
   def flushByIndex(robIdx: UInt, redirect: Valid[RenameRedirect]): Bool = {

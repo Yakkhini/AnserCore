@@ -15,33 +15,33 @@ import ansercore.backend.Bundles.BundleParams
   */
 object RenameParams {
 
-  /** Instructions committed or walked per cycle, matching ROB RabCommitWidth. */
-  val rabCommitWidth = 4
+  /** Instructions committed or walked per cycle, matching ROB RABCommitWidth. */
+  val RABCommitWidth = 4
 
   /** Maximum renamed/allocated instructions per cycle, matching the default Bundles.renameWidth. */
   val renameWidth = BundleParams().renameWidth
 
   /** Total integer/FP physical registers, including initially mapped logical registers. */
-  val intPhyRegs = 180
-  val fpPhyRegs  = 160
+  val IntPhyRegs = 180
+  val FPPhyRegs  = 160
 
   /** Integer/FP logical register counts. */
-  val intLogicRegs = 32
-  val fpLogicRegs  = 32
+  val IntLogicRegs = 32
+  val FPLogicRegs  = 32
 
   /** FreeList slots: 180 integer physical registers and 160-32 FP slots. */
-  val intFreeListSize = intPhyRegs
-  val fpFreeListSize  = fpPhyRegs - fpLogicRegs
+  val intFreeListSize = IntPhyRegs
+  val fpFreeListSize  = FPPhyRegs - FPLogicRegs
 
   /** RAT/FreeList snapshot slots. */
-  val renameSnapshotNum = 4
+  val RenameSnapshotNum = 4
 
   /** RAT source read ports per instruction: two integer (rs1/rs2), three FP (rs1/rs2/rs3). */
-  val intReadPorts = 2
-  val fpReadPorts  = 3
+  val IntReadPorts = 2
+  val FPReadPorts  = 3
 
   /** Snapshot selection index width. */
-  val snapshotSelectWidth = log2Ceil(renameSnapshotNum)
+  val snapshotSelectWidth = log2Ceil(RenameSnapshotNum)
 
   /** Compressed instruction-size encoding width. */
   val instrSizeWidth = log2Ceil(renameWidth + 1)

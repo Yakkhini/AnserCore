@@ -4,7 +4,7 @@
 /* Configurable PRF with address banks and data splits. Low address bits select the bank; high bits select its
  * entry. Each bank has numDataSplits arrays. DataPath or each bank captures read data to preserve
  * data0-to-data1 timing; writes are synchronous. Defaults are four address banks and four 16-bit splits,
- * configurable through PrfConfig.
+ * configurable through PRFConfig.
  */
 package ansercore.backend.datapath
 
@@ -45,7 +45,7 @@ final case class RegFileParams(
 }
 
 /** Default PRF banking configuration, optionally passed to DataPath. */
-final case class PrfConfig(
+final case class PRFConfig(
   intAddrBanks:  Int = 4,
   intDataSplits: Int = 4,
   fpAddrBanks:   Int = 4,
@@ -58,8 +58,8 @@ class RegFileSelection(rows: Int, banks: Int) extends Bundle {
   val bank = UInt(banks.W)
 }
 object RegFileSelection {
-  val intBanks                                 = PrfConfig().intAddrBanks
-  private val intRows                          = (ansercore.backend.rename.RenameParams.intPhyRegs + intBanks - 1) / intBanks
+  val intBanks                                 = PRFConfig().intAddrBanks
+  private val intRows                          = (ansercore.backend.rename.RenameParams.IntPhyRegs + intBanks - 1) / intBanks
   def integer                                  = new RegFileSelection(intRows, intBanks)
   def intAddress(addr: UInt): RegFileSelection = apply(addr, intRows, intBanks)
 
@@ -135,7 +135,7 @@ class RegFile(val p: RegFileParams) extends Module {
     }
   }
 
-  // Rename/WbDataPath must prevent two ports from writing one address in the same cycle; assert defensively.
+  // Rename/WBDataPath must prevent two ports from writing one address in the same cycle; assert defensively.
   // Writes to address zero are no-ops when hasZero is enabled and do not trigger this assertion.
   for {
     i <- 0 until p.numWrite

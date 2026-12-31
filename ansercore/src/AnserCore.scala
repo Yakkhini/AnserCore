@@ -8,8 +8,8 @@ package ansercore
 
 import ansercore.backend.{Backend, BackendDebugIO, BackendMemIO, BackendParameters, BackendRecoveryProbe}
 import ansercore.backend.Bundles.BundleParams
-import ansercore.backend.exu.{ExuDpiCatalog, ExuModel}
-import ansercore.backend.exu.csr.{CsrMmuContext, CsrPlatformIO}
+import ansercore.backend.exu.{EXUDPICatalog, EXUModel}
+import ansercore.backend.exu.csr.{CSRMMUContext, CSRPlatformIO}
 import ansercore.frontend.Frontend
 import ansercore.frontend.ifu.icache.ICacheL2IO
 import ansercore.mem.MemModel
@@ -23,21 +23,21 @@ import _root_.probe.ProbeModule
 /** Core composition. Backend and the selected memory block are siblings; the system supplies instruction services. */
 class AnserCore(
   val params:         BundleParams = BundleParams(),
-  val exuModel:       ExuModel     = ExuModel.Stub,
+  val exuModel:       EXUModel     = EXUModel.Stub,
   val memModel:       MemModel     = MemModel.SoftMemDpi(),
   val enableSimProbe: Boolean      = false,
-  val enableSoftMmu:  Boolean      = false,
+  val enableSoftMMU:  Boolean      = false,
   val enableMonitor:  Boolean      = false,
 ) extends Module {
   val io       = IO(new Bundle {
     val resetVector = Input(UInt(BackendParameters.pcWidth.W))
     val mmu         = new FrontendMMUIO
     val l2          = new ICacheL2IO
-    val platform    = Input(new CsrPlatformIO)
+    val platform    = Input(new CSRPlatformIO)
     val mem         = Option.when(memModel.external)(new BackendMemIO(params))
     val debug       = Output(new BackendDebugIO(params))
     val simProbe    = Option.when(enableSimProbe)(Output(new BackendRecoveryProbe(params)))
-    val mmuContext  = Option.when(enableSoftMmu)(Output(new CsrMmuContext))
+    val mmuContext  = Option.when(enableSoftMMU)(Output(new CSRMMUContext))
   })
   val frontend = Module(new Frontend)
   val backend  = Module(
@@ -45,7 +45,7 @@ class AnserCore(
       params,
       exuModel       = exuModel,
       enableSimProbe = enableSimProbe,
-      enableSoftMmu  = enableSoftMmu,
+      enableSoftMMU  = enableSoftMMU,
       enableMonitor  = enableMonitor,
     )
   )
@@ -74,10 +74,10 @@ class SimTop(p: BundleParams = BundleParams(), monitor: Boolean = true) extends 
   val core = Module(
     new AnserCore(
       p,
-      exuModel      = ExuModel.Dpi(),
+      exuModel      = EXUModel.DPI(),
       memModel      = MemModel.SoftMemDpi(),
       enableMonitor = monitor,
-      enableSoftMmu = true,
+      enableSoftMMU = true,
     )
   )
   core.io.platform := 0.U.asTypeOf(core.io.platform)
@@ -139,7 +139,7 @@ object Main {
     val memory                            =
       memoryOptions.headOption.map(x => MemModel.parse(x.stripPrefix("--mem="))).getOrElse(MemModel.SoftMemDpi())
     ChiselStage.emitSystemVerilogFile(
-      new AnserCore(exuModel = ExuModel.parse(executionOptions), memModel = memory),
+      new AnserCore(exuModel = EXUModel.parse(executionOptions), memModel = memory),
       Array("--target-dir", target),
     )
   }
@@ -157,7 +157,7 @@ object Main {
     require(options.forall(Set("--no-monitor", "--external-exu-catalog")), "unexpected simulation option")
     emitSimulation(target)(p => new SimTop(p, monitor = !options.contains("--no-monitor")))
     // Standalone CMake tests share a separate catalog with the EXU DPI tests.
-    if (!options.contains("--external-exu-catalog")) ExuDpiCatalog.write(target)
+    if (!options.contains("--external-exu-catalog")) EXUDPICatalog.write(target)
   }
 
   private def emitSta(target: String): Unit =

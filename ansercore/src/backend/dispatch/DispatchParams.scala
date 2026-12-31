@@ -3,14 +3,14 @@
 
 /* Static Dispatch configuration (design sections 4.1/5.3): IQ composition, fuType routing, LSQ depth and
  * wakeup/writeback ports. Uses Int3, Fp2 and Mem3 IQs, each with two enqueue ports. MemScheduler duplicates STD0
- * in the same cycle without consuming a Dispatch port. IQNum differs from IQEnqSum. Load balancing selects dequeue
+ * in the same cycle without consuming a Dispatch port. iqNum differs from iqEnqSum. Load balancing selects dequeue
  * ports by exuIdx, then maps back to their owning IQs.
  */
 package ansercore.backend.dispatch
 
 import chisel3.util.log2Up
 
-import ansercore.backend.Bundles.FuType
+import ansercore.backend.Bundles.FUType
 import ansercore.backend.issue.IssueParams
 
 /** Static properties of one issue queue. */
@@ -20,7 +20,7 @@ final case class IQParams(
   numEntries: Int,
   numEnq:     Int     = 2,
   numDeq:     Int     = 1,
-  isFp:       Boolean = false,
+  isFP:       Boolean = false,
   isMem:      Boolean = false,
 ) {
   require(fuTypes.nonEmpty, s"$name must accept at least one fuType")
@@ -34,15 +34,15 @@ final case class IQGroup(fuTypes: Seq[Int], exuIdx: Seq[Int]) {
 }
 
 object DispatchParams {
-  // Fixed IQ order: Int IQ0-2, Fp IQ0-1, LDU0, LDU1 and STA0.
-  val intIQ0 = 0
-  val intIQ1 = 1
-  val intIQ2 = 2
-  val fpIQ0  = 3
-  val fpIQ1  = 4
-  val ldu0   = 5
-  val ldu1   = 6
-  val sta0   = 7
+  // Fixed IQ order: Int IQ0-2, FP IQ0-1, LDU0, LDU1 and STA0.
+  val IntIQ0 = 0
+  val IntIQ1 = 1
+  val IntIQ2 = 2
+  val FPIQ0  = 3
+  val FPIQ1  = 4
+  val LDU0   = 5
+  val LDU1   = 6
+  val STA0   = 7
 
   // Issue parameters are the sole source of IQ topology, capacities and port counts.
   val iqList: Seq[IQParams] = IssueParams.dispatchIQs.map { iq =>
@@ -52,7 +52,7 @@ object DispatchParams {
       numEntries = iq.numEntries,
       numEnq     = iq.numEnq,
       numDeq     = iq.numDeq,
-      isFp       = iq.isFp,
+      isFP       = iq.isFP,
       isMem      = iq.isMem,
     )
   }
@@ -71,9 +71,9 @@ object DispatchParams {
   val exuLDU1: Int = IssueParams.exuIdxOf("LDU1")
   val exuSTA0: Int = IssueParams.exuIdxOf("STA0")
 
-  /** Number of IQs, distinct from the total enqueue-port count IQEnqSum. */
-  val IQNum: Int          = iqList.size
-  val IQEnqSum: Int       = iqList.map(_.numEnq).sum
+  /** Number of IQs, distinct from the total enqueue-port count iqEnqSum. */
+  val iqNum: Int          = iqList.size
+  val iqEnqSum: Int       = iqList.map(_.numEnq).sum
   val iqEnqBase: Seq[Int] = iqList.scanLeft(0)(_ + _.numEnq).init
 
   def iqEnqPort(iq: Int, slot: Int = 0): Int = iqEnqBase(iq) + slot
@@ -96,23 +96,23 @@ object DispatchParams {
 
   /** Balance fuTypes with multiple eligible dequeue ports by port occupancy. */
   val multiIQGroups: Seq[IQGroup] = Seq(
-    IQGroup(Seq(FuType.alu), Seq(exuALU0, exuALU1, exuALU2)),
-    IQGroup(Seq(FuType.mul, FuType.bku), Seq(exuMUL0, exuMUL1)),
-    IQGroup(Seq(FuType.falu, FuType.fmac), Seq(exuFEX0, exuFEX2)),
-    IQGroup(Seq(FuType.ldu), Seq(exuLDU0, exuLDU1)),
+    IQGroup(Seq(FUType.ALU), Seq(exuALU0, exuALU1, exuALU2)),
+    IQGroup(Seq(FUType.MUL, FUType.BKU), Seq(exuMUL0, exuMUL1)),
+    IQGroup(Seq(FUType.FALU, FUType.FMAC), Seq(exuFEX0, exuFEX2)),
+    IQGroup(Seq(FUType.LDU), Seq(exuLDU0, exuLDU1)),
   )
 
   /** FuTypes with exactly one eligible dequeue port. */
   val singleIQ: Seq[(Int, Int)] = Seq(
-    FuType.brh   -> exuBJU0,
-    FuType.jmp   -> exuBJU0,
-    FuType.div   -> exuMUL0,
-    FuType.csr   -> exuMUL0,
-    FuType.fence -> exuMUL0,
-    FuType.fcvt  -> exuFEX0,
-    FuType.fdiv  -> exuFEX1,
-    FuType.stu   -> exuSTA0,
-    FuType.mou   -> exuSTA0,
+    FUType.BRH   -> exuBJU0,
+    FUType.JMP   -> exuBJU0,
+    FUType.DIV   -> exuMUL0,
+    FUType.CSR   -> exuMUL0,
+    FUType.Fence -> exuMUL0,
+    FUType.FCVT  -> exuFEX0,
+    FUType.FDIV  -> exuFEX1,
+    FUType.STU   -> exuSTA0,
+    FUType.MOU   -> exuSTA0,
   )
 
   for {
@@ -132,17 +132,17 @@ object DispatchParams {
   }
 
   // Shadow LSQ depth; synchronize with the MemBlock specification when finalized.
-  val lqEntries: Int = 72
-  val sqEntries: Int = 64
+  val LQEntries: Int = 72
+  val SQEntries: Int = 64
 
   // Writeback and wakeup port counts derive from IssueParams topology.
-  val nIntWb: Int         = IssueParams.nIntWb
-  val nFpWb: Int          = IssueParams.nFpWb
+  val nIntWB: Int         = IssueParams.nIntWB
+  val nFPWB: Int          = IssueParams.nFPWB
   val nIntWakeUp: Int     = IssueParams.nIntWakeUp
-  val nFpWakeUp: Int      = IssueParams.nFpWakeUp
+  val nFPWakeUp: Int      = IssueParams.nFPWakeUp
   val nMemWakeUp: Int     = IssueParams.nMemWakeUp
   val nRegCacheWrite: Int = nIntWakeUp + nMemWakeUp
 
   // EXU count: six integer, three FP and four memory units (LDU0/LDU1/STA0/STD0).
-  val nExu: Int = IssueParams.nExu
+  val nEXU: Int = IssueParams.nEXU
 }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
 // SPDX-License-Identifier: MulanPSL-2.0
 
-/* Static issue-domain configuration for Int, Fp and Mem Schedulers; IQ entries/enqueue/dequeue ports; and ExeUnit
+/* Static issue-domain configuration for Int, FP and Mem Schedulers; IQ entries/enqueue/dequeue ports; and ExeUnit
  * FuTypes, latencies and PRF/writeback ports. Excludes vector, virtualization, SSIT and store-set prediction.
  * OthersEntry consists only of ComplexEntries. Each IQ has two enqueue ports; MemScheduler duplicates STA0 into
  * STD0 in the same cycle without a Dispatch port.
@@ -22,34 +22,34 @@ case object StoreData    extends MemRole
 
 sealed trait SchedulerType
 case object IntScheduler extends SchedulerType
-case object FpScheduler  extends SchedulerType
+case object FPScheduler  extends SchedulerType
 case object MemScheduler extends SchedulerType
 
 /** FU latency model: fixed latency uses busy tables and speculative wakeup; uncertain latency wakes only through
   * writeback.
   */
-sealed trait FuLatency {
+sealed trait FULatency {
   def value: Option[Int]
 }
 
-final case class CertainLatency(cycles: Int) extends FuLatency {
+final case class CertainLatency(cycles: Int) extends FULatency {
   require(cycles >= 0, "fixed latency must be non-negative")
   def value: Option[Int] = Some(cycles)
 }
 
-case object UncertainLatency extends FuLatency {
+case object UncertainLatency extends FULatency {
   def value: Option[Int] = None
 }
 
-final case class FuConfig(
+final case class FUConfig(
   name:        String,
   fuType:      Int,
-  latency:     FuLatency,
-  writesIntRf: Boolean = true,
-  writesFpRf:  Boolean = false,
+  latency:     FULatency,
+  writesIntRF: Boolean = true,
+  writesFPRF:  Boolean = false,
 ) {
   require(
-    fuType > 0 && fuType < (1 << FuType.width) && Integer.bitCount(fuType) == 1,
+    fuType > 0 && fuType < (1 << FUType.Width) && Integer.bitCount(fuType) == 1,
     s"$name FU type must be a supported one-hot encoding",
   )
 }
@@ -65,11 +65,11 @@ final case class WritePort(port: Int, priority: Int = 0) {
 /** Static EXU properties. Optional ports carry arbitration priority together with their physical index. Derived integer
   * accessors retain the legacy -1 convention at existing wiring boundaries.
   */
-final case class ExuParams(
+final case class EXUParams(
   name:              String,
   exuIdx:            Int,
   schdType:          SchedulerType,
-  fuConfigs:         Seq[FuConfig],
+  fuConfigs:         Seq[FUConfig],
   intReads:          Seq[Option[ReadPort]] = Seq.fill(3)(None),
   fpReads:           Seq[Option[ReadPort]] = Seq.fill(3)(None),
   intWrite:          Option[WritePort]     = None,
@@ -78,19 +78,19 @@ final case class ExuParams(
   numRegSrc:         Int                   = 3,
   memRole:           Option[MemRole]       = None,
   hasRedirect:       Boolean               = false,
-  needPc:            Boolean               = false,
+  needPC:            Boolean               = false,
 ) {
   def intRdPorts: Seq[Int]    = intReads.map(_.fold(-1)(_.port))
   def fpRdPorts: Seq[Int]     = fpReads.map(_.fold(-1)(_.port))
   def intRdPriority: Seq[Int] = intReads.map(_.fold(0)(_.priority))
   def fpRdPriority: Seq[Int]  = fpReads.map(_.fold(0)(_.priority))
-  def intWbPort: Int          = intWrite.fold(-1)(_.port)
-  def fpWbPort: Int           = fpWrite.fold(-1)(_.port)
-  def uncertainIntWbPort: Int = uncertainIntWrite.fold(-1)(_.port)
-  def intWbPriority: Int      = intWrite.fold(0)(_.priority)
-  def fpWbPriority: Int       = fpWrite.fold(0)(_.priority)
+  def intWBPort: Int          = intWrite.fold(-1)(_.port)
+  def fpWBPort: Int           = fpWrite.fold(-1)(_.port)
+  def uncertainIntWBPort: Int = uncertainIntWrite.fold(-1)(_.port)
+  def intWBPriority: Int      = intWrite.fold(0)(_.priority)
+  def fpWBPriority: Int       = fpWrite.fold(0)(_.priority)
   def sourceCount: Int        = (intReads.zip(fpReads).lastIndexWhere { case (i, f) => i.nonEmpty || f.nonEmpty } + 1).max(1)
-  def hasAlu: Boolean         = fuTypes.contains(FuType.alu)
+  def hasALU: Boolean         = fuTypes.contains(FUType.ALU)
   for (ports <- Seq(intRdPorts, fpRdPorts)) {
     require(ports.filter(_ >= 0).distinct.size == ports.count(_ >= 0), s"$name sources share a physical read port")
   }
@@ -110,26 +110,26 @@ final case class ExuParams(
       s"$name uncertain groups must exactly cover uncertain FUs and exclude fixed FUs",
     )
     require(
-      fuConfigs.filter(c => grouped.contains(c.fuType)).forall(!_.writesFpRf),
+      fuConfigs.filter(c => grouped.contains(c.fuType)).forall(!_.writesFPRF),
       s"$name uncertain completion cannot write the FP register file",
     )
   }
 
   def validate(params: BundleParams): Unit = {
     require(memRole.isEmpty || schdType == MemScheduler, s"$name memory role requires MemScheduler")
-    require(memRole.isEmpty || !hasCertainFu, s"$name memory wakeup is driven by LSU, not fixed latency")
-    require(exuIdx < params.maxExuCount, s"$name EXU index exceeds source encoding capacity")
+    require(memRole.isEmpty || !hasCertainFU, s"$name memory wakeup is driven by LSU, not fixed latency")
+    require(exuIdx < params.maxEXUCount, s"$name EXU index exceeds source encoding capacity")
     require(numRegSrc == params.numSrc, s"$name source count differs from BundleParams")
     require(fuLatencyMap.values.forall(_ <= params.maxLatency), s"$name latency exceeds busy-table capacity")
     require(
-      !(hasUncertainFu && fuLatencyMap.values.exists(_ == 0)),
+      !(hasUncertainFU && fuLatencyMap.values.exists(_ == 0)),
       s"$name cannot mix an uncertain FU with a fixed lat0 FU",
     )
-    require(uncertainIntWbPort < IssueParams.nIntWb, s"$name uncertain completion port out of range")
-    require(!splitUncertain || uncertainIntWbPort != intWbPort, s"$name completion paths must use separate write ports")
-    require(intWbPort < IssueParams.nIntWb && fpWbPort < IssueParams.nFpWb, s"$name writeback port out of range")
+    require(uncertainIntWBPort < IssueParams.nIntWB, s"$name uncertain completion port out of range")
+    require(!splitUncertain || uncertainIntWBPort != intWBPort, s"$name completion paths must use separate write ports")
+    require(intWBPort < IssueParams.nIntWB && fpWBPort < IssueParams.nFPWB, s"$name writeback port out of range")
     require(
-      intRdPorts.forall(_ < IssueParams.nIntRd) && fpRdPorts.forall(_ < IssueParams.nFpRd),
+      intRdPorts.forall(_ < IssueParams.nIntRd) && fpRdPorts.forall(_ < IssueParams.nFPRd),
       s"$name read port out of range",
     )
   }
@@ -139,10 +139,10 @@ final case class ExuParams(
   def needsMemFeedback: Boolean = memRole.exists(_ != StoreData)
 
   /** Shared issue owner with independent DIV and CSR/FENCE completion paths. */
-  def splitUncertain: Boolean        = uncertainIntWbPort >= 0
+  def splitUncertain: Boolean        = uncertainIntWBPort >= 0
   def uncertainGroups: Seq[Seq[Int]] =
-    if (splitUncertain) Seq(Seq(FuType.div), Seq(FuType.csr, FuType.fence)) else Seq.empty
-  def uncertainFuMask: BigInt        =
+    if (splitUncertain) Seq(Seq(FUType.DIV), Seq(FUType.CSR, FUType.Fence)) else Seq.empty
+  def uncertainFUMask: BigInt        =
     fuConfigs.filter(_.latency.value.isEmpty).map(c => BigInt(c.fuType)).foldLeft(BigInt(0))(_ | _)
 
   def fuTypes: Seq[Int] = fuConfigs.map(_.fuType).distinct
@@ -151,63 +151,63 @@ final case class ExuParams(
   def fuLatencyMap: Map[Int, Int] =
     fixedLatencyMap(fuConfigs)
 
-  private def fixedLatencyMap(configs: Seq[FuConfig]): Map[Int, Int] =
+  private def fixedLatencyMap(configs: Seq[FUConfig]): Map[Int, Int] =
     configs.flatMap(cfg => cfg.latency.value.map(cycles => cfg.fuType -> cycles)).toMap
 
-  def wakeupFuLatencySet: Set[Int] = fuLatencyMap.values.toSet
+  def wakeupFULatencySet: Set[Int] = fuLatencyMap.values.toSet
 
-  def hasCertainFu: Boolean = fuLatencyMap.nonEmpty
+  def hasCertainFU: Boolean = fuLatencyMap.nonEmpty
 
-  def hasUncertainFu: Boolean = fuConfigs.exists(_.latency.value.isEmpty)
+  def hasUncertainFU: Boolean = fuConfigs.exists(_.latency.value.isEmpty)
 
   /** Whether this EXU can source speculative IQ wakeups. */
   def isIQWakeUpSource: Boolean = hasIssueWakeup || isLoad
 
-  def hasIssueWakeup: Boolean = hasCertainFu && (intWbPort >= 0 || fpWbPort >= 0)
+  def hasIssueWakeup: Boolean = hasCertainFU && (intWBPort >= 0 || fpWBPort >= 0)
 
-  def writesInt: Boolean = intWbPort >= 0
-  def writesFp: Boolean  = fpWbPort >= 0
+  def writesInt: Boolean = intWBPort >= 0
+  def writesFP: Boolean  = fpWBPort >= 0
 
-  def readIntRf: Boolean = intRdPorts.exists(_ >= 0)
-  def readFpRf: Boolean  = fpRdPorts.exists(_ >= 0)
+  def readIntRF: Boolean = intRdPorts.exists(_ >= 0)
+  def readFPRF: Boolean  = fpRdPorts.exists(_ >= 0)
 
   def issueTransportShape: IssueTransportShape = IssueTransportShape(
-    raw    = fuTypes.exists(f => f == FuType.csr || f == FuType.fence),
-    alu    = fuTypes.contains(FuType.alu),
-    branch = fuTypes.exists(f => f == FuType.brh || f == FuType.jmp),
-    fp     = schdType == FpScheduler,
-    atomic = fuTypes.contains(FuType.mou) && !memRole.contains(StoreData),
+    raw    = fuTypes.exists(f => f == FUType.CSR || f == FUType.Fence),
+    alu    = fuTypes.contains(FUType.ALU),
+    branch = fuTypes.exists(f => f == FUType.BRH || f == FUType.JMP),
+    fp     = schdType == FPScheduler,
+    atomic = fuTypes.contains(FUType.MOU) && !memRole.contains(StoreData),
     mem    = schdType == MemScheduler,
   )
 
-  /** Possible EXU writeback domains/ports for DataPath and WbFuBusyTable. falu compare/classify writes integer results
+  /** Possible EXU writeback domains/ports for DataPath and WBFUBusyTable. falu compare/classify writes integer results
     * while arithmetic writes FP; fcvt can write either domain; fmac writes only FP. Actual intWen/fpWen determines each
     * instruction's reservation.
     */
-  def intWbLatencyMap: Map[Int, Int] =
-    if (writesInt) fixedLatencyMap(fuConfigs.filter(_.writesIntRf)) else Map.empty
+  def intWBLatencyMap: Map[Int, Int] =
+    if (writesInt) fixedLatencyMap(fuConfigs.filter(_.writesIntRF)) else Map.empty
 
-  def fpWbLatencyMap: Map[Int, Int] =
-    if (writesFp) fixedLatencyMap(fuConfigs.filter(_.writesFpRf)) else Map.empty
+  def fpWBLatencyMap: Map[Int, Int] =
+    if (writesFP) fixedLatencyMap(fuConfigs.filter(_.writesFPRF)) else Map.empty
 
   def isIntLatencyCertain: Boolean =
-    !writesInt || splitUncertain || fuConfigs.filter(_.writesIntRf).forall(_.latency.value.nonEmpty)
+    !writesInt || splitUncertain || fuConfigs.filter(_.writesIntRF).forall(_.latency.value.nonEmpty)
 
-  def isFpLatencyCertain: Boolean =
-    !writesFp || fuConfigs.filter(_.writesFpRf).forall(_.latency.value.nonEmpty)
+  def isFPLatencyCertain: Boolean =
+    !writesFP || fuConfigs.filter(_.writesFPRF).forall(_.latency.value.nonEmpty)
 
   def isIntExeUnit: Boolean = schdType == IntScheduler
-  def isFpExeUnit: Boolean  = schdType == FpScheduler
+  def isFPExeUnit: Boolean  = schdType == FPScheduler
   def isMemExeUnit: Boolean = schdType == MemScheduler
 
   /** Whether fuType denotes an uncertain-latency operation. */
-  def isUncertainFu(fuType: UInt): Bool = {
+  def isUncertainFU(fuType: UInt): Bool = {
     val bits = fuConfigs.filter(_.latency.value.isEmpty).map(cfg => fuType === cfg.fuType.U)
     bits.reduceOption(_ || _).getOrElse(false.B)
   }
 
   /** Whether fuType belongs to a fixed-latency FU. */
-  def isFixedFu(fuType: UInt): Bool = {
+  def isFixedFU(fuType: UInt): Bool = {
     val bits = fuConfigs.filter(_.latency.value.nonEmpty).map(cfg => fuType === cfg.fuType.U)
     bits.reduceOption(_ || _).getOrElse(false.B)
   }
@@ -218,10 +218,10 @@ final case class IssueQueueParams(
   name:               String,
   iqIdx:              Int,
   schdType:           SchedulerType,
-  exus:               Seq[ExuParams],
+  exus:               Seq[EXUParams],
   numEntries:         Int,
   numEnq:             Int,
-  wakeupSourceExuIdx: Seq[Int],
+  wakeupSourceEXUIdx: Seq[Int],
 ) {
   require(exus.nonEmpty, s"$name must have at least one dequeue port")
   require(numEntries > numEnq, s"$name needs at least one OthersEntry")
@@ -231,7 +231,7 @@ final case class IssueQueueParams(
   require(exus.map(_.exuIdx).distinct.size == exus.size, s"$name EXU indices must be unique")
   require(exus.forall(_.schdType == schdType), s"$name EXUs must belong to the same scheduler type")
   require(
-    wakeupSourceExuIdx.distinct.size == wakeupSourceExuIdx.size && wakeupSourceExuIdx.forall(_ >= 0),
+    wakeupSourceEXUIdx.distinct.size == wakeupSourceEXUIdx.size && wakeupSourceEXUIdx.forall(_ >= 0),
     s"$name wakeup source indices must be unique and non-negative",
   )
   // FU sets on different IQ exits must be disjoint to prevent two exits selecting one entry.
@@ -244,39 +244,39 @@ final case class IssueQueueParams(
     exus.combinations(2).forall { case Seq(a, b) =>
       val aIntRd = a.intRdPorts.filter(_ >= 0).toSet
       val bIntRd = b.intRdPorts.filter(_ >= 0).toSet
-      val aFpRd  = a.fpRdPorts.filter(_ >= 0).toSet
-      val bFpRd  = b.fpRdPorts.filter(_ >= 0).toSet
+      val aFPRd  = a.fpRdPorts.filter(_ >= 0).toSet
+      val bFPRd  = b.fpRdPorts.filter(_ >= 0).toSet
       (aIntRd & bIntRd).isEmpty &&
-      (aFpRd & bFpRd).isEmpty &&
-      (a.intWbPort < 0 || a.intWbPort != b.intWbPort) &&
-      (a.fpWbPort < 0 || a.fpWbPort != b.fpWbPort)
+      (aFPRd & bFPRd).isEmpty &&
+      (a.intWBPort < 0 || a.intWBPort != b.intWBPort) &&
+      (a.fpWBPort < 0 || a.fpWBPort != b.fpWBPort)
     },
     s"$name dequeue ports must use disjoint PRF ports",
   )
 
-  def isFp: Boolean                                        = schdType == FpScheduler
+  def isFP: Boolean                                        = schdType == FPScheduler
   def isMem: Boolean                                       = schdType == MemScheduler
   def numSrc: Int                                          = exus.map(_.sourceCount).max
-  def readsInt: Boolean                                    = exus.exists(_.readIntRf)
-  def readsFp: Boolean                                     = exus.exists(_.readFpRf)
+  def readsInt: Boolean                                    = exus.exists(_.readIntRF)
+  def readsFP: Boolean                                     = exus.exists(_.readFPRF)
   def sourceReadsInt(slot: Int): Boolean                   = exus.exists(_.intRdPorts(slot) >= 0)
-  def sourceReadsFp(slot:  Int): Boolean                   = exus.exists(_.fpRdPorts(slot) >= 0)
+  def sourceReadsFP(slot:  Int): Boolean                   = exus.exists(_.fpRdPorts(slot) >= 0)
   def sourceCanWakeFrom(slot: Int, producer: Int): Boolean = {
     val exu      = IssueParams.exuByIndex(producer)
     // FEX integer results and FP loads wait for actual WB; integer loads use LSU wakeup.
-    val integer  = sourceReadsInt(slot) && ((exu.writesInt && !exu.isFpExeUnit) || exu.isLoad)
-    val floating = sourceReadsFp(slot) && exu.writesFp
+    val integer  = sourceReadsInt(slot) && ((exu.writesInt && !exu.isFPExeUnit) || exu.isLoad)
+    val floating = sourceReadsFP(slot) && exu.writesFP
     integer || floating
   }
   def wbWakeUpIndices: Seq[Int]                            =
-    (if (readsInt) 0 until IssueParams.nIntWb else Seq.empty) ++
-      (if (readsFp) (0 until IssueParams.nFpWb).map(_ + IssueParams.nIntWb) else Seq.empty)
+    (if (readsInt) 0 until IssueParams.nIntWB else Seq.empty) ++
+      (if (readsFP) (0 until IssueParams.nFPWB).map(_ + IssueParams.nIntWB) else Seq.empty)
 
   /** Local indices into the queue's WB vector. A shared port can carry results from any of its producers. */
   def wbSourcesFor(slot: Int): Seq[Int] = {
     val ports = wbWakeUpIndices
     ports.indices.filter { local =>
-      if (ports(local) < IssueParams.nIntWb) sourceReadsInt(slot) else sourceReadsFp(slot)
+      if (ports(local) < IssueParams.nIntWB) sourceReadsInt(slot) else sourceReadsFP(slot)
     }
   }
 
@@ -288,8 +288,8 @@ final case class IssueQueueParams(
     exus.foreach(_.validate(params))
     require(numEntries <= IssueParams.maxEntries, s"$name entry count exceeds issue-bundle capacity")
     require(
-      wakeupSourceExuIdx.forall(idx =>
-        idx < params.maxExuCount && IssueParams.allExus.exists(e => e.exuIdx == idx && e.isIQWakeUpSource)
+      wakeupSourceEXUIdx.forall(idx =>
+        idx < params.maxEXUCount && IssueParams.allEXUs.exists(e => e.exuIdx == idx && e.isIQWakeUpSource)
       ),
       s"$name references an unavailable IQ wakeup source",
     )
@@ -305,7 +305,7 @@ final case class IssueQueueParams(
 
   /** Queue dimensions retained for wakeup topology; selected-entry addresses stay inside the IQ. */
   def issueBundleParams: Bundles.IssueQueueParams =
-    Bundles.IssueQueueParams(numEntries = IssueParams.maxEntries, wakeupSourceExuIdx = wakeupSourceExuIdx)
+    Bundles.IssueQueueParams(numEntries = IssueParams.maxEntries, wakeupSourceEXUIdx = wakeupSourceEXUIdx)
 
   /** Only register domains read by this IQ are broadcast locally. */
   def wbWakeUpCount: Int = wbWakeUpIndices.size
@@ -352,15 +352,15 @@ final case class SchedulerParams(
   def numDeqPorts: Int = iqs.map(_.numDeq).sum
 
   /** Global ExeUnit indices corresponding to dequeue ports, in IO.deq order. */
-  def deqExuIdx: Seq[Int] = iqs.flatMap(_.exus.map(_.exuIdx))
+  def deqEXUIdx: Seq[Int] = iqs.flatMap(_.exus.map(_.exuIdx))
 
-  def exus: Seq[ExuParams] = iqs.flatMap(_.exus)
+  def exus: Seq[EXUParams] = iqs.flatMap(_.exus)
 
   /** IQ wakeup sources received by this Scheduler, ordered by global exuIdx. */
-  def wakeupInExuIdx: Seq[Int] = iqs.flatMap(_.wakeupSourceExuIdx).distinct.sorted
+  def wakeupInEXUIdx: Seq[Int] = iqs.flatMap(_.wakeupSourceEXUIdx).distinct.sorted
 
   /** IQ wakeup sources produced by this Scheduler. */
-  def wakeupOutExuIdx: Seq[Int] = exus.filter(_.isIQWakeUpSource).map(_.exuIdx).sorted
+  def wakeupOutEXUIdx: Seq[Int] = exus.filter(_.isIQWakeUpSource).map(_.exuIdx).sorted
 
   def iqIdxInScheduler(iqIdx: Int): Int = iqs.indexWhere(_.iqIdx == iqIdx)
 }
@@ -372,23 +372,23 @@ object IssueParams {
     cycles:    Int,
     name:      String,
     writesInt: Boolean = true,
-    writesFp:  Boolean = false,
-  ): FuConfig =
-    FuConfig(name, fuType, CertainLatency(cycles), writesIntRf = writesInt, writesFpRf = writesFp)
+    writesFP:  Boolean = false,
+  ): FUConfig =
+    FUConfig(name, fuType, CertainLatency(cycles), writesIntRF = writesInt, writesFPRF = writesFP)
 
   private def uncertain(
     fuType:    Int,
     name:      String,
     writesInt: Boolean = true,
-    writesFp:  Boolean = false,
-  ): FuConfig =
-    FuConfig(name, fuType, UncertainLatency, writesIntRf = writesInt, writesFpRf = writesFp)
+    writesFP:  Boolean = false,
+  ): FUConfig =
+    FUConfig(name, fuType, UncertainLatency, writesIntRF = writesInt, writesFPRF = writesFP)
 
   private def exu(
     name:                           String,
     exuIdx:                         Int,
     schdType:                       SchedulerType,
-    fuConfigs:                      Seq[FuConfig],
+    fuConfigs:                      Seq[FUConfig],
     intReads:                       Seq[Option[ReadPort]] = Seq.fill(3)(None),
     fpReads:                        Seq[Option[ReadPort]] = Seq.fill(3)(None),
     intWrite:                       Option[WritePort]     = None,
@@ -396,9 +396,9 @@ object IssueParams {
     fpWrite:                        Option[WritePort]     = None,
     memRole:                        Option[MemRole]       = None,
     hasRedirect:                    Boolean               = false,
-    needPc:                         Boolean               = false,
-  ): ExuParams =
-    ExuParams(
+    needPC:                         Boolean               = false,
+  ): EXUParams =
+    EXUParams(
       name              = name,
       exuIdx            = exuIdx,
       schdType          = schdType,
@@ -410,17 +410,17 @@ object IssueParams {
       fpWrite           = fpWrite,
       memRole           = memRole,
       hasRedirect       = hasRedirect,
-      needPc            = needPc,
+      needPC            = needPC,
     )
 
   // Global ExeUnit order follows the issue-port order below.  Keep it stable:
   // Scheduler wakeup vectors and DataPath bypass data are indexed by exuIdx.
-  val intExus: Seq[ExuParams] = Seq(
+  val intEXUs: Seq[EXUParams] = Seq(
     exu(
       "ALU0",
       0,
       IntScheduler,
-      Seq(fixed(FuType.alu, 0, "alu")),
+      Seq(fixed(FUType.ALU, 0, "alu")),
       intReads          = Seq(Some(ReadPort(0, 0)), Some(ReadPort(1, 0)), None),
       intWrite          = Some(WritePort(0, 0)),
     ),
@@ -429,11 +429,11 @@ object IssueParams {
       1,
       IntScheduler,
       Seq(
-        fixed(FuType.mul, 2, "mul"),
-        fixed(FuType.bku, 2, "bku"),
-        uncertain(FuType.div, "div"),
-        uncertain(FuType.csr, "csr"),
-        uncertain(FuType.fence, "fence", writesInt = false),
+        fixed(FUType.MUL, 2, "mul"),
+        fixed(FUType.BKU, 2, "bku"),
+        uncertain(FUType.DIV, "div"),
+        uncertain(FUType.CSR, "csr"),
+        uncertain(FUType.Fence, "fence", writesInt = false),
       ),
       intReads          = Seq(Some(ReadPort(4, 1)), Some(ReadPort(5, 1)), None),
       intWrite          = Some(WritePort(1, 1)),
@@ -443,7 +443,7 @@ object IssueParams {
       "ALU1",
       2,
       IntScheduler,
-      Seq(fixed(FuType.alu, 0, "alu")),
+      Seq(fixed(FUType.ALU, 0, "alu")),
       intReads          = Seq(Some(ReadPort(2, 0)), Some(ReadPort(3, 0)), None),
       intWrite          = Some(WritePort(1, 0)),
     ),
@@ -452,8 +452,8 @@ object IssueParams {
       3,
       IntScheduler,
       Seq(
-        fixed(FuType.mul, 2, "mul"),
-        fixed(FuType.bku, 2, "bku"),
+        fixed(FUType.MUL, 2, "mul"),
+        fixed(FUType.BKU, 2, "bku"),
       ),
       intReads          = Seq(Some(ReadPort(0, 1)), Some(ReadPort(1, 1)), None),
       intWrite          = Some(WritePort(2, 1)),
@@ -462,7 +462,7 @@ object IssueParams {
       "ALU2",
       4,
       IntScheduler,
-      Seq(fixed(FuType.alu, 0, "alu")),
+      Seq(fixed(FUType.ALU, 0, "alu")),
       intReads          = Seq(Some(ReadPort(4, 0)), Some(ReadPort(5, 0)), None),
       intWrite          = Some(WritePort(2, 0)),
     ),
@@ -470,23 +470,23 @@ object IssueParams {
       "BJU0",
       5,
       IntScheduler,
-      Seq(fixed(FuType.brh, 0, "brh"), fixed(FuType.jmp, 0, "jmp")),
+      Seq(fixed(FUType.BRH, 0, "brh"), fixed(FUType.JMP, 0, "jmp")),
       intReads          = Seq(Some(ReadPort(2, 1)), Some(ReadPort(3, 1)), None),
       intWrite          = Some(WritePort(0, 1)),
       hasRedirect       = true,
-      needPc            = true,
+      needPC            = true,
     ),
   )
 
-  val fpExus: Seq[ExuParams] = Seq(
+  val fpEXUs: Seq[EXUParams] = Seq(
     exu(
       "FEX0",
       6,
-      FpScheduler,
+      FPScheduler,
       Seq(
-        fixed(FuType.falu, 1, "falu", writesInt = true, writesFp  = true),
-        fixed(FuType.fmac, 3, "fmac", writesInt = false, writesFp = true),
-        fixed(FuType.fcvt, 2, "fcvt", writesInt = true, writesFp  = true),
+        fixed(FUType.FALU, 1, "falu", writesInt = true, writesFP  = true),
+        fixed(FUType.FMAC, 3, "fmac", writesInt = false, writesFP = true),
+        fixed(FUType.FCVT, 2, "fcvt", writesInt = true, writesFP  = true),
       ),
       intReads = Seq(Some(ReadPort(0, 2)), None, None),
       fpReads  = Seq(Some(ReadPort(0, 0)), Some(ReadPort(1, 0)), Some(ReadPort(2, 0))),
@@ -496,18 +496,18 @@ object IssueParams {
     exu(
       "FEX1",
       7,
-      FpScheduler,
-      Seq(uncertain(FuType.fdiv, "fdiv", writesInt = false, writesFp = true)),
+      FPScheduler,
+      Seq(uncertain(FUType.FDIV, "fdiv", writesInt = false, writesFP = true)),
       fpReads  = Seq(Some(ReadPort(3, 0)), Some(ReadPort(4, 0)), None),
       fpWrite  = Some(WritePort(1, 0)),
     ),
     exu(
       "FEX2",
       8,
-      FpScheduler,
+      FPScheduler,
       Seq(
-        fixed(FuType.falu, 1, "falu", writesInt = true, writesFp  = true),
-        fixed(FuType.fmac, 3, "fmac", writesInt = false, writesFp = true),
+        fixed(FUType.FALU, 1, "falu", writesInt = true, writesFP  = true),
+        fixed(FUType.FMAC, 3, "fmac", writesInt = false, writesFP = true),
       ),
       fpReads  = Seq(Some(ReadPort(0, 1)), Some(ReadPort(1, 1)), Some(ReadPort(2, 1))),
       intWrite = Some(WritePort(2, 3)),
@@ -517,12 +517,12 @@ object IssueParams {
 
   // Load/store requests leave Backend through mem.request. LSU result ports are separate
   // from execution feedback and from the fixed-latency EXU write-port reservations.
-  val memExus: Seq[ExuParams] = Seq(
+  val memEXUs: Seq[EXUParams] = Seq(
     exu(
       "LDU0",
       9,
       MemScheduler,
-      Seq(uncertain(FuType.ldu, "ldu", writesInt = true, writesFp = true)),
+      Seq(uncertain(FUType.LDU, "ldu", writesInt = true, writesFP = true)),
       intReads = Seq(Some(ReadPort(6, 0)), None, None),
       memRole  = Some(Load),
     ),
@@ -530,7 +530,7 @@ object IssueParams {
       "LDU1",
       10,
       MemScheduler,
-      Seq(uncertain(FuType.ldu, "ldu", writesInt = true, writesFp = true)),
+      Seq(uncertain(FUType.LDU, "ldu", writesInt = true, writesFP = true)),
       intReads = Seq(Some(ReadPort(7, 0)), None, None),
       memRole  = Some(Load),
     ),
@@ -539,8 +539,8 @@ object IssueParams {
       11,
       MemScheduler,
       Seq(
-        uncertain(FuType.stu, "stu", writesInt = false, writesFp = false),
-        uncertain(FuType.mou, "mou", writesInt = false, writesFp = false),
+        uncertain(FUType.STU, "stu", writesInt = false, writesFP = false),
+        uncertain(FUType.MOU, "mou", writesInt = false, writesFP = false),
       ),
       intReads = Seq(Some(ReadPort(3, 2)), None, None),
       memRole  = Some(StoreAddress),
@@ -550,8 +550,8 @@ object IssueParams {
       12,
       MemScheduler,
       Seq(
-        uncertain(FuType.stu, "stu", writesInt = false, writesFp = false),
-        uncertain(FuType.mou, "mou", writesInt = false, writesFp = false),
+        uncertain(FUType.STU, "stu", writesInt = false, writesFP = false),
+        uncertain(FUType.MOU, "mou", writesInt = false, writesFP = false),
       ),
       intReads = Seq(Some(ReadPort(5, 2)), None, None),
       fpReads  = Seq(Some(ReadPort(5, 0)), None, None),
@@ -559,39 +559,39 @@ object IssueParams {
     ),
   )
 
-  val memFeedbackExus: Seq[ExuParams]    = memExus.filter(_.needsMemFeedback)
-  val loadExus: Seq[ExuParams]           = memExus.filter(_.isLoad)
-  def loadLane(exuIdx: Int): Option[Int] = loadExus.indexWhere(_.exuIdx == exuIdx) match {
+  val memFeedbackEXUs: Seq[EXUParams]    = memEXUs.filter(_.needsMemFeedback)
+  val loadEXUs: Seq[EXUParams]           = memEXUs.filter(_.isLoad)
+  def loadLane(exuIdx: Int): Option[Int] = loadEXUs.indexWhere(_.exuIdx == exuIdx) match {
     case -1   => None
     case lane => Some(lane)
   }
 
-  val allExus: Seq[ExuParams]    = intExus ++ fpExus ++ memExus
-  val pcReadExus: Seq[ExuParams] = allExus.filter(_.hasAlu)
-  val bjuExu: ExuParams          = {
-    val branches = allExus.filter(_.hasRedirect)
-    require(branches.size == 1 && pcReadExus.size == 3)
+  val allEXUs: Seq[EXUParams]    = intEXUs ++ fpEXUs ++ memEXUs
+  val pcReadEXUs: Seq[EXUParams] = allEXUs.filter(_.hasALU)
+  val bjuEXU: EXUParams          = {
+    val branches = allEXUs.filter(_.hasRedirect)
+    require(branches.size == 1 && pcReadEXUs.size == 3)
     branches.head
   }
 
   /** Busy-table slots need one bit per supported fixed writeback latency. */
   val wbBusyTableWidth: Int = {
-    val latencies = allExus.flatMap(exu => exu.intWbLatencyMap.values ++ exu.fpWbLatencyMap.values)
+    val latencies = allEXUs.flatMap(exu => exu.intWBLatencyMap.values ++ exu.fpWBLatencyMap.values)
     require(latencies.nonEmpty, "at least one fixed writeback latency is required")
     math.max(2, latencies.max + 1)
   }
 
-  require(allExus.map(_.exuIdx).distinct.size == allExus.size, "ExeUnit indices must be unique")
-  require(allExus.map(_.exuIdx) == allExus.indices, "ExeUnit indices must be contiguous and in port order")
-  require(allExus.map(_.name).distinct.size == allExus.size, "ExeUnit names must be unique")
+  require(allEXUs.map(_.exuIdx).distinct.size == allEXUs.size, "ExeUnit indices must be unique")
+  require(allEXUs.map(_.exuIdx) == allEXUs.indices, "ExeUnit indices must be contiguous and in port order")
+  require(allEXUs.map(_.name).distinct.size == allEXUs.size, "ExeUnit names must be unique")
 
-  def exuByIndex(idx: Int): ExuParams = allExus
+  def exuByIndex(idx: Int): EXUParams = allEXUs
     .find(_.exuIdx == idx)
     .getOrElse(
       throw new IllegalArgumentException(s"unknown exuIdx $idx")
     )
 
-  def exuIdxOf(name: String): Int = allExus
+  def exuIdxOf(name: String): Int = allEXUs
     .find(_.name == name)
     .getOrElse(
       throw new IllegalArgumentException(s"unknown exu name $name")
@@ -603,10 +603,10 @@ object IssueParams {
   // write IntWB1/IntWB2 at fixed times but wake integer IQs only through actual writeback.
   // FEX0/FEX2 FP results remain speculative wakeup sources for FP IQs.
   private val intWakeSrc: Seq[Int] =
-    allExus.filter(e => e.isIQWakeUpSource && e.writesInt && e.isIntExeUnit).map(_.exuIdx).sorted
+    allEXUs.filter(e => e.isIQWakeUpSource && e.writesInt && e.isIntExeUnit).map(_.exuIdx).sorted
   private val fpWakeSrc: Seq[Int]  =
-    allExus.filter(e => e.isIQWakeUpSource && e.writesFp && e.isFpExeUnit).map(_.exuIdx).sorted
-  private val memWakeSrc: Seq[Int] = memExus.filter(_.isLoad).map(_.exuIdx)
+    allEXUs.filter(e => e.isIQWakeUpSource && e.writesFP && e.isFPExeUnit).map(_.exuIdx).sorted
+  private val memWakeSrc: Seq[Int] = memEXUs.filter(_.isLoad).map(_.exuIdx)
 
   // Loads wake integer consumers early; FP load consumers wait for actual writeback.
   private val intWakeAll: Seq[Int] = (intWakeSrc ++ memWakeSrc).distinct.sorted
@@ -614,7 +614,7 @@ object IssueParams {
   // Memory operands may be integer or FP and must accept both wakeup domains.
   private val memWakeAll: Seq[Int] = (intWakeSrc ++ fpWakeSrc ++ memWakeSrc).distinct.sorted
 
-  // Four-wide dispatch capacity baseline: Int 3x20 + Fp 2x16 + Mem 4x16 = 156 entries.
+  // Four-wide dispatch capacity baseline: Int 3x20 + FP 2x16 + Mem 4x16 = 156 entries.
   // numEntries includes the two EnqEntries in each IQ; Dispatch parameters derive from this configuration.
   // Integer IQs pair ALU0/MUL0, ALU1/MUL1 and ALU2/BJU0 with disjoint read/write ports per IQ.
   val intScheduler: SchedulerParams = SchedulerParams(
@@ -624,52 +624,52 @@ object IssueParams {
         name               = "Int-IQ0",
         iqIdx              = 0,
         schdType           = IntScheduler,
-        exus               = Seq(intExus(0), intExus(1)),
+        exus               = Seq(intEXUs(0), intEXUs(1)),
         numEntries         = 20,
         numEnq             = 2,
-        wakeupSourceExuIdx = intWakeAll,
+        wakeupSourceEXUIdx = intWakeAll,
       ),
       IssueQueueParams(
         name               = "Int-IQ1",
         iqIdx              = 1,
         schdType           = IntScheduler,
-        exus               = Seq(intExus(2), intExus(3)),
+        exus               = Seq(intEXUs(2), intEXUs(3)),
         numEntries         = 20,
         numEnq             = 2,
-        wakeupSourceExuIdx = intWakeAll,
+        wakeupSourceEXUIdx = intWakeAll,
       ),
       IssueQueueParams(
         name               = "Int-IQ2",
         iqIdx              = 2,
         schdType           = IntScheduler,
-        exus               = Seq(intExus(4), intExus(5)),
+        exus               = Seq(intEXUs(4), intEXUs(5)),
         numEntries         = 20,
         numEnq             = 2,
-        wakeupSourceExuIdx = intWakeAll,
+        wakeupSourceEXUIdx = intWakeAll,
       ),
     ),
   )
 
   val fpScheduler: SchedulerParams = SchedulerParams(
-    FpScheduler,
+    FPScheduler,
     Seq(
       IssueQueueParams(
         name               = "FP-IQ0",
         iqIdx              = 3,
-        schdType           = FpScheduler,
-        exus               = Seq(fpExus(0), fpExus(1)),
+        schdType           = FPScheduler,
+        exus               = Seq(fpEXUs(0), fpEXUs(1)),
         numEntries         = 16,
         numEnq             = 2,
-        wakeupSourceExuIdx = fpWakeAll,
+        wakeupSourceEXUIdx = fpWakeAll,
       ),
       IssueQueueParams(
         name               = "FP-IQ1",
         iqIdx              = 4,
-        schdType           = FpScheduler,
-        exus               = Seq(fpExus(2)),
+        schdType           = FPScheduler,
+        exus               = Seq(fpEXUs(2)),
         numEntries         = 16,
         numEnq             = 2,
-        wakeupSourceExuIdx = fpWakeAll,
+        wakeupSourceEXUIdx = fpWakeAll,
       ),
     ),
   )
@@ -681,38 +681,38 @@ object IssueParams {
         name               = "LDU0",
         iqIdx              = 5,
         schdType           = MemScheduler,
-        exus               = Seq(memExus(0)),
+        exus               = Seq(memEXUs(0)),
         numEntries         = 16,
         numEnq             = 2,
-        wakeupSourceExuIdx = intWakeAll,
+        wakeupSourceEXUIdx = intWakeAll,
       ),
       IssueQueueParams(
         name               = "LDU1",
         iqIdx              = 6,
         schdType           = MemScheduler,
-        exus               = Seq(memExus(1)),
+        exus               = Seq(memEXUs(1)),
         numEntries         = 16,
         numEnq             = 2,
-        wakeupSourceExuIdx = intWakeAll,
+        wakeupSourceEXUIdx = intWakeAll,
       ),
       IssueQueueParams(
         name               = "STA0",
         iqIdx              = 7,
         schdType           = MemScheduler,
-        exus               = Seq(memExus(2)),
+        exus               = Seq(memEXUs(2)),
         numEntries         = 16,
         numEnq             = 2,
-        wakeupSourceExuIdx = intWakeAll,
+        wakeupSourceEXUIdx = intWakeAll,
       ),
       // STD0 is fed by SchedulerMem from STA0, not by Dispatch.
       IssueQueueParams(
         name               = "STD0",
         iqIdx              = 8,
         schdType           = MemScheduler,
-        exus               = Seq(memExus(3)),
+        exus               = Seq(memEXUs(3)),
         numEntries         = 16,
         numEnq             = 2,
-        wakeupSourceExuIdx = memWakeAll,
+        wakeupSourceEXUIdx = memWakeAll,
       ),
     ),
   )
@@ -723,7 +723,7 @@ object IssueParams {
 
   require(allIQs.map(_.iqIdx).distinct.size == allIQs.size, "global IQ indices must be unique")
   require(allIQs.map(_.name).distinct.size == allIQs.size, "global IQ names must be unique")
-  require(allIQs.flatMap(_.exus) == allExus, "IQ topology must cover each EXU once in port order")
+  require(allIQs.flatMap(_.exus) == allEXUs, "IQ topology must cover each EXU once in port order")
 
   /** IQs directly enqueued by Dispatch, excluding replication destinations, in DispatchParams.iqList order. */
   val dispatchIQs: Seq[IssueQueueParams] = allSchedulers.flatMap(_.dispatchIQs)
@@ -737,54 +737,54 @@ object IssueParams {
   // ---- global counts ----
   // The bit order on this bus is shared by issue and Data0. Other producers
   // can never contribute to cancellation of a zero-latency forward.
-  val zeroLatencySources           = allExus.filter(_.fuLatencyMap.values.exists(_ == 0)).map(_.exuIdx)
+  val zeroLatencySources           = allEXUs.filter(_.fuLatencyMap.values.exists(_ == 0)).map(_.exuIdx)
   require(zeroLatencySources.nonEmpty, "issue topology needs a zero-latency forward source")
-  val nExu: Int                    = allExus.size
-  require(allExus.count(_.splitUncertain) == 1, "one shared scalar issue owner is supported")
-  val uncertainOwner: ExuParams    = allExus.find(_.splitUncertain).get
+  val nEXU: Int                    = allEXUs.size
+  require(allEXUs.count(_.splitUncertain) == 1, "one shared scalar issue owner is supported")
+  val uncertainOwner: EXUParams    = allEXUs.find(_.splitUncertain).get
   val nUncertainGroups: Int        = uncertainOwner.uncertainGroups.size
-  val loadPipelineWidth: Int       = loadExus.size
+  val loadPipelineWidth: Int       = loadEXUs.size
   // Each STA/STD exit has an independent ROB completion event, unrelated to the number of load lanes.
-  val lsuCompletionWidth: Int      = memExus.count(_.isStore)
-  val uncertainCompletionIdx: Int  = allExus.count(e => !e.isLoad && !e.isStore)
+  val lsuCompletionWidth: Int      = memEXUs.count(_.isStore)
+  val uncertainCompletionIdx: Int  = allEXUs.count(e => !e.isLoad && !e.isStore)
   val lsuResultCompletionBase: Int = uncertainCompletionIdx + 1
   val lsuEventCompletionBase: Int  = lsuResultCompletionBase + loadPipelineWidth
   val nCompletion: Int             = lsuEventCompletionBase + lsuCompletionWidth
-  val uncertainIntWbPort: Int      = uncertainOwner.uncertainIntWbPort
+  val uncertainIntWBPort: Int      = uncertainOwner.uncertainIntWBPort
   // Final LSU results own consecutive write ports after ordinary EXU and uncertain-completion ports.
-  val lsuIntWbBase: Int            = allExus.flatMap(e => Seq(e.intWbPort, e.uncertainIntWbPort)).max + 1
-  val lsuFpWbBase: Int             = allExus.map(_.fpWbPort).max + 1
-  val nIntWb: Int                  = lsuIntWbBase + loadPipelineWidth
-  val nFpWb: Int                   = lsuFpWbBase + loadPipelineWidth
-  val nIntRd: Int                  = allExus.flatMap(_.intRdPorts).foldLeft(-1)(_ max _) + 1
-  val nFpRd: Int                   = allExus.flatMap(_.fpRdPorts).foldLeft(-1)(_ max _) + 1
-  val intWakeUpExuIdx: Seq[Int]    = intWakeSrc
-  val fpWakeUpExuIdx: Seq[Int]     = fpWakeSrc
-  val memWakeUpExuIdx: Seq[Int]    = memWakeSrc
-  val nIntWakeUp: Int              = intWakeUpExuIdx.size
-  val nFpWakeUp: Int               = fpWakeUpExuIdx.size
-  val nMemWakeUp: Int              = memWakeUpExuIdx.size
+  val lsuIntWBBase: Int            = allEXUs.flatMap(e => Seq(e.intWBPort, e.uncertainIntWBPort)).max + 1
+  val lsuFPWBBase: Int             = allEXUs.map(_.fpWBPort).max + 1
+  val nIntWB: Int                  = lsuIntWBBase + loadPipelineWidth
+  val nFPWB: Int                   = lsuFPWBBase + loadPipelineWidth
+  val nIntRd: Int                  = allEXUs.flatMap(_.intRdPorts).foldLeft(-1)(_ max _) + 1
+  val nFPRd: Int                   = allEXUs.flatMap(_.fpRdPorts).foldLeft(-1)(_ max _) + 1
+  val intWakeUpEXUIdx: Seq[Int]    = intWakeSrc
+  val fpWakeUpEXUIdx: Seq[Int]     = fpWakeSrc
+  val memWakeUpEXUIdx: Seq[Int]    = memWakeSrc
+  val nIntWakeUp: Int              = intWakeUpEXUIdx.size
+  val nFPWakeUp: Int               = fpWakeUpEXUIdx.size
+  val nMemWakeUp: Int              = memWakeUpEXUIdx.size
 
   val maxEntries: Int      = allIQs.map(_.numEntries).max
   val iqValidNumWidth: Int = log2Ceil(maxEntries + 1)
 
   // data-path exus: everyone except pure memory units (they go to MemBlock).
-  val datapathExus: Seq[ExuParams] = allExus.filterNot(e => e.isLoad || e.isStore)
-  val memExuParams: Seq[ExuParams] = allExus.filter(e => e.isLoad || e.isStore)
+  val datapathEXUs: Seq[EXUParams] = allEXUs.filterNot(e => e.isLoad || e.isStore)
+  val memEXUParams: Seq[EXUParams] = allEXUs.filter(e => e.isLoad || e.isStore)
 
   /** The merged completion port has no arbiter with ordinary EXU or reserved LSU writes. */
-  def validateCompletionTopology(exus: Seq[ExuParams]): Unit = {
+  def validateCompletionTopology(exus: Seq[EXUParams]): Unit = {
     val owners = exus.filter(_.splitUncertain)
     require(owners.size == 1, "one shared scalar issue owner is supported")
-    val port   = owners.head.uncertainIntWbPort
-    require(port >= 0 && port < nIntWb, "uncertain completion port out of range")
-    require(exus.forall(_.intWbPort != port), "uncertain completion write port must be globally exclusive")
-    require(port < lsuIntWbBase, "uncertain completion must not use reserved load write ports")
+    val port   = owners.head.uncertainIntWBPort
+    require(port >= 0 && port < nIntWB, "uncertain completion port out of range")
+    require(exus.forall(_.intWBPort != port), "uncertain completion write port must be globally exclusive")
+    require(port < lsuIntWBBase, "uncertain completion must not use reserved load write ports")
   }
-  validateCompletionTopology(allExus)
+  validateCompletionTopology(allEXUs)
 
   def validate(params: BundleParams): Unit = {
-    require(nExu <= params.maxExuCount, "EXU topology exceeds source encoding capacity")
+    require(nEXU <= params.maxEXUCount, "EXU topology exceeds source encoding capacity")
     require(loadPipelineWidth == params.loadPipelineWidth, "load dependency lanes differ from load topology")
     allSchedulers.foreach(_.validate(params))
   }

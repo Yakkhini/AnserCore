@@ -6,7 +6,7 @@ package ansercore.mem.softMem
 import ansercore.backend.Bundles._
 import ansercore.backend.exu.ExecKind
 import ansercore.backend.issue.{IssueUtils, Load, StoreAddress, StoreData}
-import ansercore.mem.{MemFeedbackAction, MemBlock}
+import ansercore.mem.{MemBlock, MemFeedbackAction}
 import chisel3._
 import chisel3.util._
 
@@ -49,9 +49,9 @@ class SoftMem(params: BundleParams = BundleParams(), val config: SoftMemParams =
   } ++ m.request.zipWithIndex.map { case (r, i) =>
     val b      = r.bits
     val owns   = layout.roles(i) match {
-      case Load         => require(b.kind == ExecKind.load); 1.U
-      case StoreAddress => require(b.kind == ExecKind.sta); Mux(b.atomic.get, 3.U, 2.U)
-      case StoreData    => require(b.kind == ExecKind.std); 2.U
+      case Load         => require(b.kind == ExecKind.Load); 1.U
+      case StoreAddress => require(b.kind == ExecKind.STA); Mux(b.atomic.get, 3.U, 2.U)
+      case StoreData    => require(b.kind == ExecKind.STD); 2.U
     }
     layout.request.pack(
       i,

@@ -19,7 +19,7 @@ import ansercore.backend.rename.{RenameParams, RenameRedirect}
 
 class DispatchIO(val params: BundleParams = BundleParams()) extends Bundle {
   private val laneCount = params.renameWidth
-  private val iqSum     = DispatchParams.IQEnqSum
+  private val iqSum     = DispatchParams.iqEnqSum
   private val phyWidth  = params.physicalRegWidth
 
   /** T1 group after fusion patches, used only for early fuType identification ahead of Rename. */
@@ -31,19 +31,19 @@ class DispatchIO(val params: BundleParams = BundleParams()) extends Bundle {
   val redirect        = Input(Valid(new RenameRedirect(params)))
 
   val toIssueQueues = Vec(iqSum, Decoupled(new ScheduleRequest(params)))
-  val IQValidNumVec = Input(Vec(IssueParams.nExu, UInt(DispatchParams.iqValidNumWidth.W)))
+  val iqValidNumVec = Input(Vec(IssueParams.nEXU, UInt(DispatchParams.iqValidNumWidth.W)))
 
-  val enqRob = Flipped(new RobEnqIO(params))
-  val lsqEnq = Output(new LsqEnqOut(params))
+  val enqROB = Flipped(new ROBEnqIO(params))
+  val lsqEnq = Output(new LSQEnqOut(params))
 
-  val wbPregsInt            = Input(Vec(DispatchParams.nIntWb, Valid(UInt(phyWidth.W))))
-  val wbPregsFp             = Input(Vec(DispatchParams.nFpWb, Valid(UInt(phyWidth.W))))
+  val wbPregsInt            = Input(Vec(DispatchParams.nIntWB, Valid(UInt(phyWidth.W))))
+  val wbPregsFP             = Input(Vec(DispatchParams.nFPWB, Valid(UInt(phyWidth.W))))
   val wakeUpAll             = Input(new IQWakeUpVec(params))
   val rcFill                =
-    Option.when(params.enableRegCache)(Input(Vec(DispatchParams.nIntWb, Valid(new RegCacheFill(params)))))
+    Option.when(params.enableRegCache)(Input(Vec(DispatchParams.nIntWB, Valid(new RegCacheFill(params)))))
   val rcAlloc               =
     Option.when(params.enableRegCache)(Output(Vec(params.renameWidth, Valid(UInt(params.physicalRegWidth.W)))))
-  val data0CancelToDispatch = Input(Vec(DispatchParams.nExu, new CancelSignal(params)))
+  val data0CancelToDispatch = Input(Vec(DispatchParams.nEXU, new CancelSignal(params)))
   val ldCancel              = Input(Vec(params.loadPipelineWidth, new LoadCancel))
   val fromMem               = Input(new MemToDispatchBundle(params))
   val singleStep            = Input(Bool())
@@ -55,9 +55,9 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
   val width     = params.renameWidth
   val numSrc    = params.numSrc
   val numIntSrc = params.numIntSrc
-  val numFpSrc  = params.numFpSrc
-  val iqNum     = DispatchParams.IQNum
-  val enqSum    = DispatchParams.IQEnqSum
+  val numFPSrc  = params.numFPSrc
+  val iqNum     = DispatchParams.iqNum
+  val enqSum    = DispatchParams.iqEnqSum
   val phyWidth  = params.physicalRegWidth
 
   val io = IO(new DispatchIO(params))
@@ -69,36 +69,36 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
     new BusyTable(
       params,
       numReadPorts    = width * numIntSrc,
-      numEntries      = RenameParams.intPhyRegs,
-      nWb             = DispatchParams.nIntWb,
+      numEntries      = RenameParams.IntPhyRegs,
+      nWB             = DispatchParams.nIntWB,
       nWakeUp         = DispatchParams.nIntWakeUp + DispatchParams.nMemWakeUp,
       nAlloc          = width,
-      nCancel         = DispatchParams.nExu,
+      nCancel         = DispatchParams.nEXU,
       isInt           = true,
-      wakeupLoadLanes = (IssueParams.intWakeUpExuIdx ++ IssueParams.memWakeUpExuIdx).map(IssueParams.loadLane),
+      wakeupLoadLanes = (IssueParams.intWakeUpEXUIdx ++ IssueParams.memWakeUpEXUIdx).map(IssueParams.loadLane),
     )
   )
   val fpBusyTable  = Module(
     new BusyTable(
       params,
-      numReadPorts = width * numFpSrc,
-      numEntries   = RenameParams.fpPhyRegs,
-      nWb          = DispatchParams.nFpWb,
-      nWakeUp      = DispatchParams.nFpWakeUp,
+      numReadPorts = width * numFPSrc,
+      numEntries   = RenameParams.FPPhyRegs,
+      nWB          = DispatchParams.nFPWB,
+      nWakeUp      = DispatchParams.nFPWakeUp,
       nAlloc       = width,
-      nCancel      = DispatchParams.nExu,
+      nCancel      = DispatchParams.nEXU,
       isInt        = false,
     )
   )
 
   val allocInt = Wire(Vec(width, Valid(UInt(phyWidth.W))))
-  val allocFp  = Wire(Vec(width, Valid(UInt(phyWidth.W))))
+  val allocFP  = Wire(Vec(width, Valid(UInt(phyWidth.W))))
   for (i <- 0 until width) {
     val uop = io.fromRename(i).bits
     allocInt(i).valid := io.fromRename(i).valid && uop.intWen && !uop.eliminatedMove
     allocInt(i).bits  := uop.pdest
-    allocFp(i).valid  := io.fromRename(i).valid && uop.fpWen
-    allocFp(i).bits   := uop.pdest
+    allocFP(i).valid  := io.fromRename(i).valid && uop.fpWen
+    allocFP(i).bits   := uop.pdest
   }
 
   intBusyTable.io.wbPregs    := io.wbPregsInt
@@ -107,15 +107,15 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
   intBusyTable.io.cancel     := io.data0CancelToDispatch
   intBusyTable.io.wakeUp     := VecInit(io.wakeUpAll.wakeUpInt ++ io.wakeUpAll.wakeUpMem)
 
-  fpBusyTable.io.wbPregs    := io.wbPregsFp
-  fpBusyTable.io.allocPregs := allocFp
+  fpBusyTable.io.wbPregs    := io.wbPregsFP
+  fpBusyTable.io.allocPregs := allocFP
   fpBusyTable.io.ldCancel   := io.ldCancel
   fpBusyTable.io.cancel     := io.data0CancelToDispatch
-  fpBusyTable.io.wakeUp     := io.wakeUpAll.wakeUpFp
+  fpBusyTable.io.wakeUp     := io.wakeUpAll.wakeUpFP
 
   // ---- RegCacheTagTable ----
   private val rcTagTable = if (params.enableRegCache) {
-    val table = Module(new RegCacheTagTable(params, width * numIntSrc, DispatchParams.nIntWb, width))
+    val table = Module(new RegCacheTagTable(params, width * numIntSrc, DispatchParams.nIntWB, width))
     table.io.allocPregs := allocInt
     table.io.fill       := io.rcFill.get
     table.io.flush      := io.redirect.valid
@@ -137,8 +137,8 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
           !port.busy
         } else false.B
       val fpReady  =
-        if (j < numFpSrc) {
-          val port = fpBusyTable.io.read(i * numFpSrc + j)
+        if (j < numFPSrc) {
+          val port = fpBusyTable.io.read(i * numFPSrc + j)
           port.req := uop.psrc(j)
           !port.busy
         } else false.B
@@ -148,13 +148,13 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
         intReady,
         Mux(SrcType.isFloating(uop.srcType(j)), fpReady, true.B),
       )
-      fromRenameUpdate(i).bits.srcState(j) := Mux(ready, SourceState.ready.U, SourceState.waiting.U)
+      fromRenameUpdate(i).bits.srcState(j) := Mux(ready, SourceState.Ready.U, SourceState.Waiting.U)
 
       val intDep =
         if (j < numIntSrc) intBusyTable.io.read(i * numIntSrc + j).loadDependency
         else 0.U.asTypeOf(fromRenameUpdate(i).bits.srcLoadDependency(j))
       val fpDep  =
-        if (j < numFpSrc) fpBusyTable.io.read(i * numFpSrc + j).loadDependency
+        if (j < numFPSrc) fpBusyTable.io.read(i * numFPSrc + j).loadDependency
         else 0.U.asTypeOf(fromRenameUpdate(i).bits.srcLoadDependency(j))
       fromRenameUpdate(i).bits.srcLoadDependency(j) := Mux(
         SrcType.isInteger(uop.srcType(j)),
@@ -177,21 +177,21 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
     }
   }
 
-  // ---- LsqEnqCtrl ----
-  val lsqCtrl = Module(new LsqEnqCtrl(params))
+  // ---- LSQEnqCtrl ----
+  val lsqCtrl = Module(new LSQEnqCtrl(params))
   lsqCtrl.io.redirect := io.redirect
   lsqCtrl.io.fromMem  := io.fromMem
   for (i <- 0 until width) {
     val in = io.fromRename(i)
     // The allocator prepares indices for all candidates. Only the accepted prefix owns slots.
-    lsqCtrl.io.enq.req(i).valid := in.valid && FuType.isMemory(in.bits.fuType)
+    lsqCtrl.io.enq.req(i).valid := in.valid && FUType.isMemory(in.bits.fuType)
     lsqCtrl.io.enq.req(i).bits.fromDyn(io.fromRename(i).bits)
     lsqCtrl.io.enq.iqAccept(i)  := !in.valid || in.ready
 
     fromRenameUpdate(i).bits.lqIdx := lsqCtrl.io.enq.resp(i).lqIdx
     fromRenameUpdate(i).bits.sqIdx := lsqCtrl.io.enq.resp(i).sqIdx
   }
-  io.lsqEnq.req       := lsqCtrl.io.toLsq.req
+  io.lsqEnq.req       := lsqCtrl.io.toLSQ.req
 
   val lsqCanAccept = lsqCtrl.io.enq.canAccept
 
@@ -213,7 +213,7 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
 
   // Break ties toward lower indices: lower rows use <= and higher rows use <; row PopCount ranks the dequeue port.
   val compareMatrix: Seq[Seq[Seq[Bool]]] = groups.map { group =>
-    val loads = group.exuIdx.map(idx => io.IQValidNumVec(idx))
+    val loads = group.exuIdx.map(idx => io.iqValidNumVec(idx))
     val n     = loads.size
     Seq.tabulate(n, n) { (a, b) =>
       if (a == b) false.B
@@ -293,7 +293,7 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
   )
   val waitBlocked          = (0 until width).map { i =>
     val older = io.fromRename.take(i).map(_.valid)
-    isWaitForward(i) && VecInit(!io.enqRob.isEmpty +: older).asUInt.orR
+    isWaitForward(i) && VecInit(!io.enqROB.isEmpty +: older).asUInt.orR
   }
   val blockedByWaitForward = VecInit((1 to width).map(i => VecInit(waitBlocked.take(i)).asUInt.orR))
 
@@ -305,11 +305,11 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
 
   val loadNeed  = VecInit((0 until width).map { i =>
     val fuType = io.fromRename(i).bits.fuType
-    io.fromRename(i).valid && (FuType.isLoad(fuType) || FuType.isAtomic(fuType))
+    io.fromRename(i).valid && (FUType.isLoad(fuType) || FUType.isAtomic(fuType))
   })
   val storeNeed = VecInit((0 until width).map { i =>
     val fuType = io.fromRename(i).bits.fuType
-    io.fromRename(i).valid && (FuType.isStore(fuType) || FuType.isAtomic(fuType))
+    io.fromRename(i).valid && (FUType.isStore(fuType) || FUType.isAtomic(fuType))
   })
 
   // Compare prefix demand including this lane strictly against LSQ free counts, as in XiangShan.
@@ -322,7 +322,7 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
     (!storeCount(i).orR || lsqCtrl.io.sqFreeCount > storeCount(i))
   })
 
-  val resourcesReady = !io.redirect.valid && io.enqRob.canAcceptForDispatch && lsqCanAccept
+  val resourcesReady = !io.redirect.valid && io.enqROB.canAcceptForDispatch && lsqCanAccept
   val localReady     = (0 until width).map(i => allowDispatch(i) && !blockedByWaitForward(i) && notBlockedByPrevious(i))
   for (i <- 0 until width) {
     val in = io.fromRename(i)
@@ -343,7 +343,7 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
   // The group needs only the longest live prefix. Stale selections above
   // its final valid lane must not reserve ports.
   val livePrefix   = valid.indices.map(i => valid.drop(i).reduce(_ || _))
-  val noIqBlock    = (0 until iqNum)
+  val noIQBlock    = (0 until iqNum)
     .map { iq =>
       val requests  = valid.indices.map(i => livePrefix(i) && uopSelIQ(i)(iq))
       val ports     = DispatchParams.iqList(iq).numEnq
@@ -352,8 +352,8 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
       !PopCount.atLeast(ports + 1, requests) && available.reduce(_ && _)
     }
     .reduce(_ && _)
-  io.localGroupReady := !io.redirect.valid && lsqCanAccept && noLocalBlock && noIqBlock
-  io.toRenameAllFire := !VecInit(valid).asUInt.orR || (resourcesReady && noLocalBlock && noIqBlock)
+  io.localGroupReady := !io.redirect.valid && lsqCanAccept && noLocalBlock && noIQBlock
+  io.toRenameAllFire := !VecInit(valid).asUInt.orR || (resourcesReady && noLocalBlock && noIQBlock)
   assert(
     io.toRenameAllFire === io.fromRename.map(in => !in.valid || in.fire).reduce(_ && _),
     "group admission must match per-lane handshakes",
@@ -362,14 +362,14 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
   // ROB and LSQ enqueue.
   for (i <- 0 until width) {
     val req = io.fromRename(i)
-    io.enqRob.needAlloc(i) := io.fromRename(i).valid
-    io.enqRob.req(i).valid := req.valid && !io.redirect.valid && lsqCanAccept && localReady(i) && !uopBlockByIQ(i)
+    io.enqROB.needAlloc(i) := io.fromRename(i).valid
+    io.enqROB.req(i).valid := req.valid && !io.redirect.valid && lsqCanAccept && localReady(i) && !uopBlockByIQ(i)
     assert(
-      (io.enqRob.req(i).valid && io.enqRob.canAcceptForDispatch) === req.fire,
+      (io.enqROB.req(i).valid && io.enqROB.canAcceptForDispatch) === req.fire,
       "ROB and dispatch accepted different lanes",
     )
-    io.enqRob.req(i).bits.fromDyn(req.bits)
-    when(req.fire && io.enqRob.req(i).bits.group.retireCount > 1.U) {
+    io.enqROB.req(i).bits.fromDyn(req.bits)
+    when(req.fire && io.enqROB.req(i).bits.group.retireCount > 1.U) {
       assert(
         ansercore.backend.RetireGroupingPolicy.safe(req.bits),
         "unsafe multi-instruction ROB group",
@@ -405,6 +405,6 @@ class Dispatch(val params: BundleParams = BundleParams()) extends Module {
   io.debug.uopSelIQ              := uopSelIQ
   io.debug.uopSelIQMatrix        := uopSelIQMatrix
   io.debug.fromRenameUpdateValid := VecInit((0 until width).map(i => fromRenameUpdate(i).valid))
-  io.debug.enqRobReqValid        := VecInit(io.fromRename.map(_.fire))
+  io.debug.enqROBReqValid        := VecInit(io.fromRename.map(_.fire))
   io.debug.toIssueQueuesValid    := VecInit((0 until enqSum).map(p => io.toIssueQueues(p).valid))
 }

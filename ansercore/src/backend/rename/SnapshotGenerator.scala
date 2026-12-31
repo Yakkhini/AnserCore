@@ -22,18 +22,18 @@ class SnapshotGeneratorIO[T <: Data](dataType: T) extends Bundle {
   val enqData   = Input(dataType.cloneType)
   val deq       = Input(Bool())
   val redirect  = Input(Bool())
-  val flushVec  = Input(Vec(RenameParams.renameSnapshotNum, Bool()))
-  val snapshots = Output(Vec(RenameParams.renameSnapshotNum, dataType.cloneType))
+  val flushVec  = Input(Vec(RenameParams.RenameSnapshotNum, Bool()))
+  val snapshots = Output(Vec(RenameParams.RenameSnapshotNum, dataType.cloneType))
 
   // Queue status for assertions and debug.
   val full     = Output(Bool())
   val empty    = Output(Bool())
   val enqIndex = Output(UInt(RenameParams.snapshotSelectWidth.W))
-  val valids   = Output(Vec(RenameParams.renameSnapshotNum, Bool()))
+  val valids   = Output(Vec(RenameParams.RenameSnapshotNum, Bool()))
 }
 
 class SnapshotGenerator[T <: Data](dataType: T) extends Module {
-  val numSnapshots = RenameParams.renameSnapshotNum
+  val numSnapshots = RenameParams.RenameSnapshotNum
 
   val io = IO(new SnapshotGeneratorIO(dataType))
 

@@ -20,21 +20,21 @@ class UncertainCompletionArbiter(val params: BundleParams = BundleParams()) exte
     val in    = Vec(n, Flipped(Decoupled(new ExecResult(params, "control"))))
     val out   = Decoupled(new ExecResult(params, "control"))
   })
-  val preferCsr = RegInit(false.B)
+  val preferCSR = RegInit(false.B)
   val locked    = RegInit(false.B)
-  val lockedCsr = RegInit(false.B)
+  val lockedCSR = RegInit(false.B)
   val live      = VecInit(io.in.map(in => in.valid && !IssueUtils.needFlush(in.bits.robIdx, io.flush)))
-  val lockLive  = locked && live(lockedCsr)
-  val chooseCsr = Mux(lockLive, lockedCsr, live(1) && (preferCsr || !live(0)))
-  io.out.valid                        := live(chooseCsr)
-  io.out.bits                         := io.in(chooseCsr).bits
-  for (i <- 0 until n) io.in(i).ready := io.out.ready && io.out.valid && chooseCsr === (i == 1).B
+  val lockLive  = locked && live(lockedCSR)
+  val chooseCSR = Mux(lockLive, lockedCSR, live(1) && (preferCSR || !live(0)))
+  io.out.valid                        := live(chooseCSR)
+  io.out.bits                         := io.in(chooseCSR).bits
+  for (i <- 0 until n) io.in(i).ready := io.out.ready && io.out.valid && chooseCSR === (i == 1).B
   when(io.out.fire) {
-    preferCsr := !chooseCsr
+    preferCSR := !chooseCSR
     locked    := false.B
   }.elsewhen(io.out.valid) {
     locked    := true.B
-    lockedCsr := chooseCsr
+    lockedCSR := chooseCSR
   }.otherwise {
     locked := false.B
   }

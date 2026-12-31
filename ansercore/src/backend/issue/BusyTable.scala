@@ -13,7 +13,7 @@ import chisel3.util._
 import ansercore.backend.Bundles._
 
 /** Write side: reserve latency slots at dequeue and release on data0/data1 block. */
-class FuBusyTableWrite(
+class FUBusyTableWrite(
   val fuLatencyMap: Map[Int, Int],
   val tableSize:    Int,
 ) extends Module {
@@ -54,7 +54,7 @@ class FuBusyTableWrite(
 }
 
 /** Read side: convert occupancy into a mask of entries that cannot issue. */
-class FuBusyTableRead(
+class FUBusyTableRead(
   val fuLatencyMap: Map[Int, Int],
   val numEntries:   Int,
   val tableSize:    Int,
@@ -63,7 +63,7 @@ class FuBusyTableRead(
   require(fuLatencyMap.values.forall(lat => lat >= 0 && lat < tableSize), "FU latency exceeds busy-table capacity")
   val io = IO(new Bundle {
     val fuBusyTable = Input(UInt(tableSize.W))
-    val fuTypeVec   = Input(Vec(numEntries, FuType()))
+    val fuTypeVec   = Input(Vec(numEntries, FUType()))
     val mask        = Output(UInt(numEntries.W))
   })
 
@@ -74,9 +74,9 @@ class FuBusyTableRead(
 
   io.mask := (0 until tableSize)
     .map { lat =>
-      val hitFuTypes = latMapped.getOrElse(lat, Seq.empty)
+      val hitFUTypes = latMapped.getOrElse(lat, Seq.empty)
       val hitVec     = VecInit(io.fuTypeVec.map { fuType =>
-        hitFuTypes.map(t => fuType === t.U).foldLeft(false.B)(_ || _)
+        hitFUTypes.map(t => fuType === t.U).foldLeft(false.B)(_ || _)
       }).asUInt
       Mux(busyVec(lat), hitVec, 0.U(numEntries.W))
     }

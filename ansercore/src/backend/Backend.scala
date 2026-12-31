@@ -4,7 +4,7 @@
 /* AnserCore backend composition root (design section 4.1). CtrlBlock contains Decode, the T1 holding stage, Rename
  * and Dispatch; CSR, ROB, IQ, Scheduler and DataPath connect internally, while the LSU uses the mem interface.
  * External ports carry frontend instructions, FTQ queries and redirects, platform interrupts, time and memory
- * protocols. Commit and scheduling feedback stay internal; debug views expose state for tests. Csr handles real
+ * protocols. Commit and scheduling feedback stay internal; debug views expose state for tests. CSR handles real
  * CSR instructions and precise traps, and ROB retirement boundaries produce redirects. Memory and maintenance
  * operations use mem permission/completion handshakes; ordinary arithmetic EXUs remain bring-up stubs.
  */
@@ -19,12 +19,12 @@ import ansercore.backend.Bundles._
 import ansercore.mem._
 import ansercore.backend.datapath._
 import ansercore.backend.dispatch._
-import ansercore.backend.exu.{ExuBlock, ExuModel}
+import ansercore.backend.exu.{EXUBlock, EXUModel}
 import ansercore.backend.exu.csr._
 import ansercore.backend.issue._
 import ansercore.frontend._
 import ansercore.backend.rename._
-import ansercore.backend.rob.{Rob, RobCommitIO, RobDebugIO, RobParams}
+import ansercore.backend.rob.{ROB, ROBCommitIO, ROBDebugIO, ROBParams}
 
 /** Backend debug view for bring-up; excluded from functional handshakes. */
 class BackendDebugIO(override val params: BundleParams = BundleParams()) extends CtrlBlockDebugIO(params) {
@@ -33,43 +33,43 @@ class BackendDebugIO(override val params: BundleParams = BundleParams()) extends
   val trapInstInfo = Output(Valid(new TrapInstInfo(params)))
 
   /** Dispatch-to-IQ debug view; the actual IQ consumes ready. */
-  val iqEnq = Output(Vec(DispatchParams.IQEnqSum, Valid(new ansercore.backend.issue.ScheduleRequest(params))))
+  val iqEnq = Output(Vec(DispatchParams.iqEnqSum, Valid(new ansercore.backend.issue.ScheduleRequest(params))))
 
   /** Read-only DataPath performance counters. */
   val issuePerf           = MixedVec(IssueParams.allIQs.map(new IssueQueuePerf(_)))
   val datapathPerf        = Output(new DataPathPerf(params))
-  val csr                 = Output(new CsrState)
-  val rob                 = Output(new RobDebugIO(params, RobParams.from(params)))
+  val csr                 = Output(new CSRState)
+  val rob                 = Output(new ROBDebugIO(params, ROBParams.from(params)))
   val redirectIsInterrupt = Bool()
-  val robCommits          = Output(new RobCommitIO(params, RobParams.from(params)))
+  val robCommits          = Output(new ROBCommitIO(params, ROBParams.from(params)))
 }
 
 /** Backend frontend and LSU protocol ports; external harnesses supply test stubs. */
 class BackendIO(
   val params:     BundleParams = BundleParams(),
   enableSimProbe: Boolean      = false,
-  enableSoftMmu:  Boolean      = false,
+  enableSoftMMU:  Boolean      = false,
 ) extends Bundle {
   val frontend    = new ansercore.BackendFrontendIO
   val stallReason = Output(new RenameStallReason)
 
-  val platform   = Input(new CsrPlatformIO)
+  val platform   = Input(new CSRPlatformIO)
   val mem        = new BackendMemIO(params)
   val debug      = Output(new BackendDebugIO(params))
   val simProbe   = Option.when(enableSimProbe)(Output(new BackendRecoveryProbe(params)))
-  val mmuContext = Option.when(enableSoftMmu)(Output(new CsrMmuContext))
+  val mmuContext = Option.when(enableSoftMMU)(Output(new CSRMMUContext))
 }
 
 class Backend(
   val params:         BundleParams = BundleParams(),
-  val csrParams:      CsrParams    = CsrParams(),
-  val exuModel:       ExuModel     = ExuModel.Stub,
+  val csrParams:      CSRParams    = CSRParams(),
+  val exuModel:       EXUModel     = EXUModel.Stub,
   val enableSimProbe: Boolean      = false,
-  val enableSoftMmu:  Boolean      = false,
+  val enableSoftMMU:  Boolean      = false,
   val enableMonitor:  Boolean      = false,
 ) extends Module {
   require(params.renameWidth == BackendParameters.decodeWidth && params.pcWidth == 64 && params.instructionWidth == 32)
-  val io = IO(new BackendIO(params, enableSimProbe, enableSoftMmu))
+  val io = IO(new BackendIO(params, enableSimProbe, enableSoftMMU))
 
   val ctrlBlock = Module(new CtrlBlock(params))
 
@@ -82,18 +82,18 @@ class Backend(
   io.stallReason := ctrlBlock.io.stallReason
 
   // ---- internal backend modules ----
-  val pcService = Module(new FrontendPcService(params))
+  val pcService = Module(new FrontendPCService(params))
   io.frontend.predQuery <> pcService.io.predQuery
-  val csr       = Module(new Csr(params, csrParams))
+  val csr       = Module(new CSR(params, csrParams))
   val fetchMode = Mux(csr.io.mmuContext.privilege === 3.U, 0.U(4.W), csr.io.mmuContext.satp(63, 60))
   ctrlBlock.io.fetchMode := fetchMode
   pcService.io.fetchMode := fetchMode
   pcService.io.flush     := ctrlBlock.io.redirectOut
   val rob = Module(
-    new Rob(
+    new ROB(
       params,
       writebackPorts    = IssueParams.nCompletion,
-      writebackTopology = Some(ansercore.backend.rob.RobWbTopology.backend),
+      writebackTopology = Some(ansercore.backend.rob.ROBWBTopology.backend),
     )
   )
 
@@ -131,8 +131,8 @@ class Backend(
   csr.io.platform                        := io.platform
   csr.io.retired                         := rob.io.csr.retiredInstr
   csr.io.fflags                          := rob.io.csr.fflags
-  csr.io.dirtyFs                         := rob.io.csr.dirtyFs
-  ctrlBlock.io.fromCsr                   := csr.io.decode
+  csr.io.dirtyFS                         := rob.io.csr.dirtyFS
+  ctrlBlock.io.fromCSR                   := csr.io.decode
   ctrlBlock.io.disableFusion             := false.B
   ctrlBlock.io.singleStep                := false.B
   io.debug.csr                           := csr.io.state
@@ -145,10 +145,10 @@ class Backend(
 
   ctrlBlock.io.rabCommits := rob.io.rabCommits
 
-  rob.io.enq.needAlloc                     := ctrlBlock.io.enqRob.needAlloc
-  rob.io.enq.req                           := ctrlBlock.io.enqRob.req
-  ctrlBlock.io.enqRob.canAcceptForDispatch := rob.io.enq.canAcceptForDispatch
-  ctrlBlock.io.enqRob.isEmpty              := rob.io.enq.isEmpty
+  rob.io.enq.needAlloc                     := ctrlBlock.io.enqROB.needAlloc
+  rob.io.enq.req                           := ctrlBlock.io.enqROB.req
+  ctrlBlock.io.enqROB.canAcceptForDispatch := rob.io.enq.canAcceptForDispatch
+  ctrlBlock.io.enqROB.isEmpty              := rob.io.enq.isEmpty
 
   // ---- Issue / DataPath ----
   val intSchd  = Module(new SchedulerArith(params, IssueParams.intScheduler, earlyFlush = true))
@@ -156,9 +156,9 @@ class Backend(
   val memSchd  = Module(new SchedulerMem(params, IssueParams.memScheduler, earlyFlush = true))
   val dataPath = Module(new DataPath(params, predecoded = true))
   val bypass   = Module(new BypassNetwork(params))
-  val exuBlock = Module(new ExuBlock(params, exuModel, externalControl = true))
+  val exuBlock = Module(new EXUBlock(params, exuModel, externalControl = true))
   exuBlock.io.fetchMode := fetchMode
-  val wbDp = Module(new WbDataPath(params))
+  val wbDP = Module(new WBDataPath(params))
 
   val maintenance = Module(new MaintenanceAdapter(params))
   maintenance.io.head.bits  := rob.io.nonSpecHead.bits
@@ -166,10 +166,10 @@ class Backend(
   io.mem.maintenanceRequest <> maintenance.io.request
   maintenance.io.response   <> io.mem.maintenanceResponse
   val control = exuBlock.io.control
-  val isCsr   = !control.bits.controlIsFence.get
-  csr.io.exec.valid                      := control.valid && isCsr
+  val isCSR   = !control.bits.controlIsFence.get
+  csr.io.exec.valid                      := control.valid && isCSR
   csr.io.exec.bits.fromFull(control.bits.full)
-  maintenance.io.in.valid                := control.valid && !isCsr
+  maintenance.io.in.valid                := control.valid && !isCSR
   maintenance.io.in.bits.robIdx          := control.bits.robIdx
   maintenance.io.in.bits.robUopIdx       := control.bits.robUopIdx
   maintenance.io.in.bits.op.get          := control.bits.op.get
@@ -177,7 +177,7 @@ class Backend(
   when(maintenance.io.in.valid && control.bits.robIdx === rob.io.nonSpecHead.bits) {
     assert(rob.io.maintenanceHeadReady === rob.io.nonSpecHead.valid, "maintenance depended on a fresh admission")
   }
-  control.ready                          := Mux(isCsr, csr.io.exec.ready, maintenance.io.in.ready)
+  control.ready                          := Mux(isCSR, csr.io.exec.ready, maintenance.io.in.ready)
   exuBlock.io.controlResult.valid        := csr.io.result.valid || maintenance.io.result.valid
   exuBlock.io.controlResult.bits         := Mux(csr.io.result.valid, csr.io.result.bits, maintenance.io.result.bits)
   csr.io.result.ready                    := exuBlock.io.controlResult.ready
@@ -213,14 +213,14 @@ class Backend(
     fenceRetired := false.B
   }
 
-  rob.io.writeback                := wbDp.io.toRob
-  ctrlBlock.io.branchRedirects(0) := wbDp.io.redirect
-  wbDp.io.branchAccepted          := ctrlBlock.io.branchAccepted(0)
-  pcService.io.fetchFault         := wbDp.io.fetchFault
-  wbDp.io.fromLsuCompletion       := io.mem.completion
+  rob.io.writeback                := wbDP.io.toROB
+  ctrlBlock.io.branchRedirects(0) := wbDP.io.redirect
+  wbDP.io.branchAccepted          := ctrlBlock.io.branchAccepted(0)
+  pcService.io.fetchFault         := wbDP.io.fetchFault
+  wbDP.io.fromLSUCompletion       := io.mem.completion
 
-  require(params.loadPipelineWidth == IssueParams.loadExus.size)
-  wbDp.io.fromLsu        := io.mem.loadResult
+  require(params.loadPipelineWidth == IssueParams.loadEXUs.size)
+  wbDP.io.fromLSU        := io.mem.loadResult
   memSchd.io.memFeedback := io.mem.feedback
   memSchd.io.loadWakeup  := io.mem.loadWakeup
 
@@ -235,7 +235,7 @@ class Backend(
   // drives recovery or changes the selected redirect.
   val nextFlush = Wire(Valid(new RenameRedirect(params)))
   nextFlush.valid            := ctrlBlock.io.robFlushAccepted || ctrlBlock.io.branchAccepted.head
-  nextFlush.bits.robIdx      := Mux(rob.io.flushOut.valid, rob.io.flushOut.bits.robIdx, wbDp.io.redirect.bits.robIdx)
+  nextFlush.bits.robIdx      := Mux(rob.io.flushOut.valid, rob.io.flushOut.bits.robIdx, wbDP.io.redirect.bits.robIdx)
   nextFlush.bits.flushItself := rob.io.flushOut.valid && rob.io.flushOut.bits.flushItself
   when(rob.io.flushOut.valid) {
     assert(ctrlBlock.io.robFlushAccepted, "a precise boundary must own the next redirect")
@@ -257,7 +257,7 @@ class Backend(
   dataPath.io.ldCancel  := loadCancel
   dataPath.io.flush     := issueFlush
   exuBlock.io.flush     := issueFlush
-  wbDp.io.flush         := issueFlush
+  wbDP.io.flush         := issueFlush
 
   // ---- Dispatch -> Scheduler ----
   private var dpPort = 0
@@ -270,29 +270,29 @@ class Backend(
     ctrlBlock.io.toIssueQueues(dpPort).ready := schedulerIO.fromDispatch(p).ready
     dpPort += 1
   }
-  require(dpPort == DispatchParams.IQEnqSum, "dispatch port accounting mismatch")
+  require(dpPort == DispatchParams.iqEnqSum, "dispatch port accounting mismatch")
 
   // Valid entry counts per dequeue port, indexed by global exuIdx.
-  ctrlBlock.io.IQValidNumVec := 0.U.asTypeOf(ctrlBlock.io.IQValidNumVec)
-  private var iqExuPort = 0
+  ctrlBlock.io.iqValidNumVec := 0.U.asTypeOf(ctrlBlock.io.iqValidNumVec)
+  private var iqEXUPort = 0
   for {
     (schedulerIO, sp) <- schedulerPorts
     iq                <- sp.iqs
     exu               <- iq.exus
   } {
-    ctrlBlock.io.IQValidNumVec(exu.exuIdx) := schedulerIO.IQValidNumVec(exu.exuIdx)
-    iqExuPort += 1
+    ctrlBlock.io.iqValidNumVec(exu.exuIdx) := schedulerIO.iqValidNumVec(exu.exuIdx)
+    iqEXUPort += 1
   }
-  require(iqExuPort == IssueParams.nExu, "IQ valid-count exu accounting mismatch")
+  require(iqEXUPort == IssueParams.nEXU, "IQ valid-count exu accounting mismatch")
 
   // IQ wakeup bus.
   // WakeupQueue owns the single broadcast register stage; distribute combinationally by EXU owner here.
   val wakeupOwner = schedulerPorts.flatMap { case (schedulerIO, sp) =>
     sp.exus.map(_.exuIdx -> schedulerIO)
   }.toMap
-  require(wakeupOwner.size == IssueParams.nExu, "each EXU must belong to exactly one scheduler")
-  val wakeupRaw   = Wire(Vec(IssueParams.nExu, Valid(new IqWakeUp(params))))
-  for (e <- 0 until IssueParams.nExu) {
+  require(wakeupOwner.size == IssueParams.nEXU, "each EXU must belong to exactly one scheduler")
+  val wakeupRaw   = Wire(Vec(IssueParams.nEXU, Valid(new IQWakeUp(params))))
+  for (e <- 0 until IssueParams.nEXU) {
     val w = wakeupOwner(e).wakeupOut(e)
     wakeupRaw(e).valid := w.valid
     wakeupRaw(e).bits  := w.bits
@@ -315,7 +315,7 @@ class Backend(
   // Wakeup and writeback to Dispatch.
   val dispatchWakeup = Wire(new IQWakeUpVec(params))
   dispatchWakeup         := 0.U.asTypeOf(dispatchWakeup)
-  for ((exuIdx, k) <- IssueParams.intWakeUpExuIdx.zipWithIndex) {
+  for ((exuIdx, k) <- IssueParams.intWakeUpEXUIdx.zipWithIndex) {
     val w = wakeupBus(exuIdx)
     dispatchWakeup.wakeUpInt(k).valid               := w.valid
     dispatchWakeup.wakeUpInt(k).bits.rfWen          := w.bits.intWen
@@ -324,16 +324,16 @@ class Backend(
     dispatchWakeup.wakeUpInt(k).bits.is0Lat         := w.bits.is0Lat
     dispatchWakeup.wakeUpInt(k).bits.loadDependency := w.bits.loadDependency
   }
-  for ((exuIdx, k) <- IssueParams.fpWakeUpExuIdx.zipWithIndex) {
+  for ((exuIdx, k) <- IssueParams.fpWakeUpEXUIdx.zipWithIndex) {
     val w = wakeupBus(exuIdx)
-    dispatchWakeup.wakeUpFp(k).valid               := w.valid
-    dispatchWakeup.wakeUpFp(k).bits.rfWen          := w.bits.intWen
-    dispatchWakeup.wakeUpFp(k).bits.fpWen          := w.bits.fpWen
-    dispatchWakeup.wakeUpFp(k).bits.pdest          := w.bits.pdest
-    dispatchWakeup.wakeUpFp(k).bits.is0Lat         := w.bits.is0Lat
-    dispatchWakeup.wakeUpFp(k).bits.loadDependency := w.bits.loadDependency
+    dispatchWakeup.wakeUpFP(k).valid               := w.valid
+    dispatchWakeup.wakeUpFP(k).bits.rfWen          := w.bits.intWen
+    dispatchWakeup.wakeUpFP(k).bits.fpWen          := w.bits.fpWen
+    dispatchWakeup.wakeUpFP(k).bits.pdest          := w.bits.pdest
+    dispatchWakeup.wakeUpFP(k).bits.is0Lat         := w.bits.is0Lat
+    dispatchWakeup.wakeUpFP(k).bits.loadDependency := w.bits.loadDependency
   }
-  for ((exuIdx, lane) <- IssueParams.memWakeUpExuIdx.zipWithIndex) {
+  for ((exuIdx, lane) <- IssueParams.memWakeUpEXUIdx.zipWithIndex) {
     val w   = wakeupBus(exuIdx)
     val out = dispatchWakeup.wakeUpMem(lane)
     out.valid               := w.valid
@@ -346,28 +346,28 @@ class Backend(
   ctrlBlock.io.wakeUpAll := dispatchWakeup
 
   for ((schedulerIO, _) <- schedulerPorts) {
-    for (k <- 0 until IssueParams.nIntWb) {
-      schedulerIO.writeBackWakeup(k).valid       := wbDp.io.toIntRf(k).wen
+    for (k <- 0 until IssueParams.nIntWB) {
+      schedulerIO.writeBackWakeup(k).valid       := wbDP.io.toIntRF(k).wen
       schedulerIO.writeBackWakeup(k).bits.intWen := true.B
       schedulerIO.writeBackWakeup(k).bits.fpWen  := false.B
-      schedulerIO.writeBackWakeup(k).bits.pdest  := wbDp.io.toIntRf(k).addr
+      schedulerIO.writeBackWakeup(k).bits.pdest  := wbDP.io.toIntRF(k).addr
     }
-    for (k <- 0 until IssueParams.nFpWb) {
-      val port = IssueParams.nIntWb + k
-      schedulerIO.writeBackWakeup(port).valid       := wbDp.io.toFpRf(k).wen
+    for (k <- 0 until IssueParams.nFPWB) {
+      val port = IssueParams.nIntWB + k
+      schedulerIO.writeBackWakeup(port).valid       := wbDP.io.toFPRF(k).wen
       schedulerIO.writeBackWakeup(port).bits.intWen := false.B
       schedulerIO.writeBackWakeup(port).bits.fpWen  := true.B
-      schedulerIO.writeBackWakeup(port).bits.pdest  := wbDp.io.toFpRf(k).addr
+      schedulerIO.writeBackWakeup(port).bits.pdest  := wbDP.io.toFPRF(k).addr
     }
   }
 
-  for (k <- 0 until DispatchParams.nIntWb) {
-    ctrlBlock.io.wbPregsInt(k).valid := wbDp.io.toIntRf(k).wen
-    ctrlBlock.io.wbPregsInt(k).bits  := wbDp.io.toIntRf(k).addr
+  for (k <- 0 until DispatchParams.nIntWB) {
+    ctrlBlock.io.wbPregsInt(k).valid := wbDP.io.toIntRF(k).wen
+    ctrlBlock.io.wbPregsInt(k).bits  := wbDP.io.toIntRF(k).addr
   }
-  for (k <- 0 until DispatchParams.nFpWb) {
-    ctrlBlock.io.wbPregsFp(k).valid := wbDp.io.toFpRf(k).wen
-    ctrlBlock.io.wbPregsFp(k).bits  := wbDp.io.toFpRf(k).addr
+  for (k <- 0 until DispatchParams.nFPWB) {
+    ctrlBlock.io.wbPregsFP(k).valid := wbDP.io.toFPRF(k).wen
+    ctrlBlock.io.wbPregsFP(k).bits  := wbDP.io.toFPRF(k).addr
   }
 
   ctrlBlock.io.data0CancelToDispatch := dataPath.io.data0CancelToDispatch
@@ -379,14 +379,14 @@ class Backend(
 
   // ---- Scheduler <-> DataPath ----
   for ((schedulerIO, sp) <- schedulerPorts) {
-    schedulerIO.fromDataPath    := dataPath.io.toIq
+    schedulerIO.fromDataPath    := dataPath.io.toIQ
     // Only a latency-zero notification reaches a consumer in Data0.
     // The producing IQ still receives every response, regardless of latency.
-    for (e <- 0 until IssueParams.nExu if !IssueParams.zeroLatencySources.contains(e)) {
+    for (e <- 0 until IssueParams.nEXU if !IssueParams.zeroLatencySources.contains(e)) {
       schedulerIO.fromDataPath.data0Cancel(e) := false.B
     }
     schedulerIO.wbBusyTableRead := 0.U.asTypeOf(schedulerIO.wbBusyTableRead)
-    sp.deqExuIdx.zipWithIndex.foreach { case (e, k) =>
+    sp.deqEXUIdx.zipWithIndex.foreach { case (e, k) =>
       dataPath.io.hints.get(e)        := schedulerIO.hints(k)
       dataPath.io.fromIQ(e).valid     := schedulerIO.deq(k).valid
       dataPath.io.fromIQ(e).bits      := schedulerIO.deq(k).bits
@@ -398,23 +398,23 @@ class Backend(
 
   // ---- DataPath -> BypassNetwork -> bypassNetwork2Exu -> EXU ----
   val exuPipe =
-    Seq.tabulate(IssueParams.nExu)(e => Module(new ExuInputPipe(params, IssueParams.exuByIndex(e))))
+    Seq.tabulate(IssueParams.nEXU)(e => Module(new EXUInputPipe(params, IssueParams.exuByIndex(e))))
   bypass.io.frm                                             := csr.io.state.unprivileged.fcsr(
-    CsrField.Fcsr.FrmHi,
-    CsrField.Fcsr.FrmLo,
+    CSRField.FCSR.FRMHi,
+    CSRField.FCSR.FRMLo,
   )
-  exuPipe(IssueParams.uncertainOwner.exuIdx).io.uncertainIn <> bypass.io.uncertainToExu
-  for (e <- 0 until IssueParams.nExu) {
+  exuPipe(IssueParams.uncertainOwner.exuIdx).io.uncertainIn <> bypass.io.uncertainToEXU
+  for (e <- 0 until IssueParams.nEXU) {
     bypass.io.fromDataPath(e).valid      := dataPath.io.toBypassNetwork(e).valid
     bypass.io.fromDataPath(e).bits       := dataPath.io.toBypassNetwork(e).bits
     dataPath.io.toBypassNetwork(e).ready := bypass.io.fromDataPath(e).ready
 
     exuPipe(e).io.flush      := issueFlush
-    exuPipe(e).io.in.valid   := bypass.io.toExu(e).valid
-    exuPipe(e).io.in.bits    := bypass.io.toExu(e).bits
-    bypass.io.toExu(e).ready := exuPipe(e).io.in.ready
+    exuPipe(e).io.in.valid   := bypass.io.toEXU(e).valid
+    exuPipe(e).io.in.bits    := bypass.io.toEXU(e).bits
+    bypass.io.toEXU(e).ready := exuPipe(e).io.in.ready
 
-    val memPort = IssueParams.memExus.indexWhere(_.exuIdx == e)
+    val memPort = IssueParams.memEXUs.indexWhere(_.exuIdx == e)
     if (memPort >= 0) {
       io.mem.request(memPort) <> exuPipe(e).io.out
       exuBlock.io.in(e).valid := false.B
@@ -422,33 +422,33 @@ class Backend(
     } else {
       exuBlock.io.in(e) <> exuPipe(e).io.out
     }
-    exuBlock.io.outReady(e) := wbDp.io.fromExuReady(e)
+    exuBlock.io.outReady(e) := wbDP.io.fromEXUReady(e)
   }
   for ((schedulerIO, _) <- schedulerPorts) {
     schedulerIO.exuBusy := VecInit(
-      (0 until IssueParams.nExu).map(e => exuBlock.io.uncertainBusy(e) | exuPipe(e).io.uncertainBusy)
+      (0 until IssueParams.nEXU).map(e => exuBlock.io.uncertainBusy(e) | exuPipe(e).io.uncertainBusy)
     )
   }
   exuBlock.io.uncertainIn                                   <> exuPipe(IssueParams.uncertainOwner.exuIdx).io.uncertainOut
-  wbDp.io.fromUncertain                                     <> exuBlock.io.uncertainOut
+  wbDP.io.fromUncertain                                     <> exuBlock.io.uncertainOut
   if (params.enableRegCache) bypass.io.rcData.get           := dataPath.io.rcData.get
-  for (e <- 0 until IssueParams.nExu) {
-    bypass.io.fromExu(e).valid := exuBlock.io.out(e).valid
-    bypass.io.fromExu(e).bits  := exuBlock.io.out(e).bits.data(0)
+  for (e <- 0 until IssueParams.nEXU) {
+    bypass.io.fromEXU(e).valid := exuBlock.io.out(e).valid
+    bypass.io.fromEXU(e).bits  := exuBlock.io.out(e).bits.data(0)
   }
-  for ((exu, lane) <- IssueParams.loadExus.zipWithIndex) {
-    bypass.io.fromExu(exu.exuIdx).valid := loadResults.io.forward(lane).valid
-    bypass.io.fromExu(exu.exuIdx).bits  := loadResults.io.forward(lane).bits
+  for ((exu, lane) <- IssueParams.loadEXUs.zipWithIndex) {
+    bypass.io.fromEXU(exu.exuIdx).valid := loadResults.io.forward(lane).valid
+    bypass.io.fromEXU(exu.exuIdx).bits  := loadResults.io.forward(lane).bits
   }
 
-  // ---- EXU -> WbDataPath ----
-  wbDp.io.fromExu           := exuBlock.io.out
-  dataPath.io.intSelect.get := wbDp.io.intSelect
-  dataPath.io.intWriteBack  := wbDp.io.toIntRf
-  dataPath.io.fpWriteBack   := wbDp.io.toFpRf
+  // ---- EXU -> WBDataPath ----
+  wbDP.io.fromEXU           := exuBlock.io.out
+  dataPath.io.intSelect.get := wbDP.io.intSelect
+  dataPath.io.intWriteBack  := wbDP.io.toIntRF
+  dataPath.io.fpWriteBack   := wbDP.io.toFPRF
 
   pcService.io.read <> dataPath.io.pcRead
-  pcService.io.bju  <> dataPath.io.bjuPcRead
+  pcService.io.bju  <> dataPath.io.bjuPCRead
 
   // Dispatch's shadow LSQ allocator owns indices; memory returns only commit/cancel release counts.
   ctrlBlock.io.fromMem := io.mem.release
@@ -459,8 +459,8 @@ class Backend(
   io.debug.renameInValid       := ctrlBlock.io.debug.renameInValid
   io.debug.renameInReady       := ctrlBlock.io.debug.renameInReady
   io.debug.renameIn            := ctrlBlock.io.debug.renameIn
-  io.debug.intRat              := ctrlBlock.io.debug.intRat
-  io.debug.fpRat               := ctrlBlock.io.debug.fpRat
+  io.debug.intRAT              := ctrlBlock.io.debug.intRAT
+  io.debug.fpRAT               := ctrlBlock.io.debug.fpRAT
   io.debug.fusionInfo          := ctrlBlock.io.debug.fusionInfo
   io.debug.dispatch            := ctrlBlock.io.debug.dispatch
   io.debug.trapInstInfo        := ctrlBlock.io.trapInstInfo
@@ -475,11 +475,11 @@ class Backend(
   io.debug.rob                 := rob.io.debug
   io.debug.robCommits          := rob.io.commits
   io.mmuContext.foreach(_ := csr.io.mmuContext)
-  val ftqCommit = Module(new ansercore.backend.rob.RobFtqCommit)
+  val ftqCommit = Module(new ansercore.backend.rob.ROBFTQCommit)
   ftqCommit.io.retired.valid   := rob.io.commits.commitValid.asUInt.orR
   val lastCommit = PriorityMux(rob.io.commits.commitValid.zip(rob.io.commits.info).reverse)
   io.simProbe.foreach { probe =>
-    probe.branchAccepted := wbDp.io.redirect.valid && wbDp.io.branchAccepted
+    probe.branchAccepted := wbDP.io.redirect.valid && wbDP.io.branchAccepted
     probe.restore        := rob.io.restore
     probe.restoreDone    := rob.io.restoreDone
     for ((event, pipe) <- probe.exuFire.zip(exuPipe)) {
@@ -492,7 +492,7 @@ class Backend(
   }
   if (enableMonitor) {
     val probe = Wire(new BackendSimProbe(params))
-    probe.intWrites                    := wbDp.io.toIntRf
+    probe.intWrites                    := wbDP.io.toIntRF
     probe.rab                          := rob.io.rabCommits
     probe.rabPending                   := rob.io.debug.rabPending
     probe.retiredDests                 := rob.io.commits.info
@@ -502,8 +502,8 @@ class Backend(
     probe.trap.valid                   := rob.io.csr.trapRequest.fire
     probe.trap.bits                    := rob.io.csr.trapRequest.bits
     probe.pendingPtr                   := io.mem.commit.pendingPtr.toUInt
-    probe.retirePcValid                := rob.io.commits.commitValid.asUInt.orR
-    probe.retirePc                     := pcService.io.debugPc
+    probe.retirePCValid                := rob.io.commits.commitValid.asUInt.orR
+    probe.retirePC                     := pcService.io.debugPC
     probe.redirect                     := io.frontend.redirect
     probe.fenceI                       := io.frontend.fencei
     pcService.io.debugRead.valid       := rob.io.commits.commitValid.asUInt.orR
@@ -521,7 +521,7 @@ class Backend(
   ftqCommit.io.redirect            := ctrlBlock.io.frontendRedirect
   io.frontend.commit               := ftqCommit.io.commit
 
-  for (port <- 0 until DispatchParams.IQEnqSum) {
+  for (port <- 0 until DispatchParams.iqEnqSum) {
     io.debug.iqEnq(port).valid := ctrlBlock.io.toIssueQueues(port).valid
     io.debug.iqEnq(port).bits  := ctrlBlock.io.toIssueQueues(port).bits
   }

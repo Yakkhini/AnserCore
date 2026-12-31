@@ -5,7 +5,7 @@ package ansercore.backend
 
 import ansercore.backend.Backend
 import ansercore.backend.Bundles.BundleParams
-import ansercore.backend.exu.ExuModel
+import ansercore.backend.exu.EXUModel
 import circt.stage.ChiselStage
 
 object BackendMain extends App {
@@ -14,7 +14,7 @@ object BackendMain extends App {
   val commitWidth             = args.lift(1).map(_.toInt).getOrElse(BundleParams().commitWidth)
   val enableRegCache          = args.lift(2).map(_.toBoolean).getOrElse(false)
   val enableReadRetryPriority = args.lift(3).map(_.toBoolean).getOrElse(true)
-  val exuModel                = ExuModel.parse(args.drop(4).toSeq)
+  val exuModel                = EXUModel.parse(args.drop(4).toSeq)
   require(Set(4, 8).contains(commitWidth), "backend retirement configuration must be 4 or 8")
   ChiselStage.emitSystemVerilogFile(
     new Backend(

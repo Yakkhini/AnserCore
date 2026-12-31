@@ -39,20 +39,20 @@ class FreeListIO(val params: BundleParams, val size: Int) extends Bundle {
   val walk           = Input(Bool())
 
   val allocateReq    = Input(Vec(params.renameWidth, Bool()))
-  val walkReq        = Input(Vec(rabCommitWidth, Bool()))
+  val walkReq        = Input(Vec(RABCommitWidth, Bool()))
   val allocatePhyReg = Output(Vec(params.renameWidth, UInt(params.physicalRegWidth.W)))
   val canAllocate    = Output(Bool())
   val doAllocate     = Input(Bool())
 
-  val freeReq    = Input(Vec(rabCommitWidth, Bool()))
-  val freePhyReg = Input(Vec(rabCommitWidth, UInt(params.physicalRegWidth.W)))
+  val freeReq    = Input(Vec(RABCommitWidth, Bool()))
+  val freePhyReg = Input(Vec(RABCommitWidth, UInt(params.physicalRegWidth.W)))
 
-  val commit = Input(new RabCommitIO(params))
+  val commit = Input(new RABCommitIO(params))
   val snpt   = Input(new SnapshotPort(params))
 
   val debugFreeCount   = Output(UInt(log2Ceil(size + 1).W))
   val snapshotFull     = Output(Bool())
-  val snapshotValids   = Output(Vec(renameSnapshotNum, Bool()))
+  val snapshotValids   = Output(Vec(RenameSnapshotNum, Bool()))
   val snapshotEnqIndex = Output(UInt(snapshotSelectWidth.W))
 }
 
@@ -63,7 +63,7 @@ abstract class BaseFreeList(val size: Int, val physicalRegs: Int, params: Bundle
 
   protected def freeListInit:                       Seq[UInt]
   protected def tailPtrInit:                        (Boolean, Int)
-  protected def archAllocates(info: RabCommitInfo): Bool
+  protected def archAllocates(info: RABCommitInfo): Bool
 
   val freeList = RegInit(VecInit(freeListInit))
 
@@ -128,7 +128,7 @@ abstract class BaseFreeList(val size: Int, val physicalRegs: Int, params: Bundle
   }
 
   // Advance the architectural head as required at commit.
-  val archAlloc = (0 until rabCommitWidth).map(i => io.commit.commitValid(i) && archAllocates(io.commit.info(i)))
+  val archAlloc = (0 until RABCommitWidth).map(i => io.commit.commitValid(i) && archAllocates(io.commit.info(i)))
   archHeadPtr := Mux(io.commit.isCommit, advanced(archHeadPtr, PopCount(archAlloc)), archHeadPtr)
 
   // Advance the speculative head for normal allocation or walk recovery.
@@ -148,7 +148,7 @@ abstract class BaseFreeList(val size: Int, val physicalRegs: Int, params: Bundle
   val lastTailPtr = RegInit(FreeListPtr(size, tailPtrInit._1, tailPtrInit._2))
   val tailPtr     = Wire(new FreeListPtr(size))
   tailPtr           := advanced(lastTailPtr, PopCount(io.freeReq))
-  for (i <- 0 until rabCommitWidth) {
+  for (i <- 0 until RABCommitWidth) {
     val offset = if (i == 0) 0.U else PopCount(io.freeReq.take(i))
     when(io.freeReq(i)) {
       freeList(advanced(lastTailPtr, offset).value) := io.freePhyReg(i)
@@ -168,10 +168,10 @@ abstract class BaseFreeList(val size: Int, val physicalRegs: Int, params: Bundle
   // During recovery doAllocate is the raw RAB request, independent of the restore pulse.
   io.replayIdle     := !restorePending && !lastCycleRedirect && !io.walk
 
-  for (i <- 0 until rabCommitWidth) {
+  for (i <- 0 until RABCommitWidth) {
     when(io.freeReq(i)) {
       assert(io.freePhyReg(i) < physicalRegs.U, "free-list return is outside the physical register file")
-      if (physicalRegs == RenameParams.intPhyRegs) {
+      if (physicalRegs == RenameParams.IntPhyRegs) {
         assert(io.freePhyReg(i) =/= 0.U, "integer p0 must never enter the free list")
       }
     }
@@ -186,7 +186,7 @@ abstract class BaseFreeList(val size: Int, val physicalRegs: Int, params: Bundle
 
 /** Integer free list with move elimination. */
 class MEFreeList(val params: BundleParams = BundleParams())
-    extends BaseFreeList(RenameParams.intFreeListSize, RenameParams.intPhyRegs, params) {
+    extends BaseFreeList(RenameParams.intFreeListSize, RenameParams.IntPhyRegs, params) {
 
   // Initial entries are {1, 2, ..., size-1, 0}; physical zero is permanently mapped to x0 and never allocated.
   override protected def freeListInit: Seq[UInt] =
@@ -196,20 +196,20 @@ class MEFreeList(val params: BundleParams = BundleParams())
   override protected def tailPtrInit: (Boolean, Int) = (false, size - 1)
 
   // Eliminated moves allocate no physical register and do not advance the architectural head.
-  override protected def archAllocates(info: RabCommitInfo): Bool = info.rfWen && !info.isMove
+  override protected def archAllocates(info: RABCommitInfo): Bool = info.rfWen && !info.isMove
 }
 
 /** Standard floating-point free list without move elimination. */
 class StdFreeList(val params: BundleParams = BundleParams())
-    extends BaseFreeList(RenameParams.fpFreeListSize, RenameParams.fpPhyRegs, params) {
+    extends BaseFreeList(RenameParams.fpFreeListSize, RenameParams.FPPhyRegs, params) {
 
   // Free entries start at fpLogicRegs; architectural RAT initially maps logical registers 0-31 to themselves.
   override protected def freeListInit: Seq[UInt] =
-    (0 until size).map(i => (i + RenameParams.fpLogicRegs).U(params.physicalRegWidth.W))
+    (0 until size).map(i => (i + RenameParams.FPLogicRegs).U(params.physicalRegWidth.W))
 
   // Initial tail is (flag=true, value=0), giving size free entries across the entire ring.
   override protected def tailPtrInit: (Boolean, Int) = (true, 0)
 
   // Every FP writer allocates a new register, so its old physical register becomes reclaimable at commit.
-  override protected def archAllocates(info: RabCommitInfo): Bool = info.fpWen
+  override protected def archAllocates(info: RABCommitInfo): Bool = info.fpWen
 }

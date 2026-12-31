@@ -16,18 +16,18 @@ import chisel3.util._
 import ansercore.backend.Bundles
 import ansercore.backend.Bundles.{IssueQueueParams => _, _}
 import ansercore.mem._
-import ansercore.backend.datapath.DataPathToIqIO
+import ansercore.backend.datapath.DataPathToIQIO
 import ansercore.backend.rename.RenameRedirect
 
 /** Writeback wakeup from a PRF write port. */
-class WbWakeUp(val params: BundleParams = BundleParams()) extends Bundle {
+class WBWakeUp(val params: BundleParams = BundleParams()) extends Bundle {
   val intWen = Bool()
   val fpWen  = Bool()
   val pdest  = UInt(params.physicalRegWidth.W)
 }
 
 /** Speculative IQ wakeup, including wakeup across IQs. */
-class IqWakeUp(val params: BundleParams = BundleParams()) extends Bundle {
+class IQWakeUp(val params: BundleParams = BundleParams()) extends Bundle {
   val robIdx         = UInt(params.robIndexWidth.W)
   val intWen         = Bool()
   val fpWen          = Bool()
@@ -45,7 +45,7 @@ class SrcStatus(val params: BundleParams = BundleParams()) extends Bundle {
   val srcLoadDependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
 
   /** Producer ExeUnit index plus one; zero means ready without an IQ wakeup source. */
-  val exuSources  = UInt(log2Ceil(params.maxExuCount + 1).W)
+  val exuSources  = UInt(log2Ceil(params.maxEXUCount + 1).W)
   val regCacheIdx = Option.when(params.enableRegCache)(UInt(params.regCacheIndexWidth.W))
 }
 
@@ -54,11 +54,11 @@ class SrcStatus(val params: BundleParams = BundleParams()) extends Bundle {
   * saturated, also used when not issued.
   */
 object IssueTimer {
-  final val width         = 2
-  final val data0         = 0
-  final val data1         = 1
-  final val afterDataPath = 2
-  final val saturated     = 3
+  final val Width         = 2
+  final val Data0         = 0
+  final val Data1         = 1
+  final val AfterDataPath = 2
+  final val Saturated     = 3
 }
 
 /** Entry state. */
@@ -67,13 +67,13 @@ class EntryStatus(
   val iq:     IssueQueueParams,
 ) extends Bundle {
   val robIdx    = UInt(params.robIndexWidth.W)
-  val fuType    = FuType()
+  val fuType    = FUType()
   val srcStatus = Vec(iq.numSrc, new SrcStatus(params))
   val issued    = Bool()
 
   /** Entry has issued at least once; remains true during retries, unlike current issued state. */
   val hasIssued  = Bool()
-  val issueTimer = UInt(IssueTimer.width.W)
+  val issueTimer = UInt(IssueTimer.Width.W)
   val deqPortIdx = UInt(math.max(1, log2Ceil(iq.numDeq)).W)
 
   def srcReady: Bool = VecInit(srcStatus.map { src =>
@@ -85,17 +85,20 @@ class EntryStatus(
 
 class ScheduleRequest(val params: BundleParams) extends Bundle {
   val instr                      = UInt(params.instructionWidth.W)
-  val fuOpType                   = FuOpType()
+  val fuOpType                   = FUOpType()
   val immType                    = ImmType()
-  val imm                        = UInt(ImmPacking.width.W)
+  val imm                        = UInt(ImmPacking.Width.W)
   val pdest                      = UInt(params.physicalRegWidth.W)
-  val intWen                     = Bool(); val fpWen                         = Bool()
+  val intWen                     = Bool()
+  val fpWen                      = Bool()
   val commitSelfFlush            = Bool()
   val ftqPtr                     = new FTQPtr
   val ftqOffset                  = UInt(params.ftqOffsetWidth.W)
   val robUopIdx                  = UInt(params.uop.uopIndexWidth.W)
-  val lqIdx                      = UInt(params.queueIndexWidth.W); val sqIdx = UInt(params.queueIndexWidth.W)
-  val robIdx                     = UInt(params.robIndexWidth.W); val fuType  = FuType()
+  val lqIdx                      = UInt(params.queueIndexWidth.W)
+  val sqIdx                      = UInt(params.queueIndexWidth.W)
+  val robIdx                     = UInt(params.robIndexWidth.W)
+  val fuType                     = FUType()
   val psrc                       = Vec(params.numSrc, UInt(params.physicalRegWidth.W))
   val srcType                    = Vec(params.numSrc, SrcType())
   val srcState                   = Vec(params.numSrc, SourceState())
@@ -124,46 +127,55 @@ class ScheduleRequest(val params: BundleParams) extends Bundle {
 
 /** Immutable issue payload. ROB/group, rename and source tracking stay with their owners. */
 class IssuePayload(val params: BundleParams, val iq: IssueQueueParams = IssueParams.allIQs.head) extends Bundle {
-  private val control = iq.fuTypes.exists(f => f == FuType.csr || f == FuType.fence)
-  private val alu     = iq.fuTypes.contains(FuType.alu)
-  private val branch  = iq.fuTypes.exists(f => f == FuType.brh || f == FuType.jmp)
+  private val control = iq.fuTypes.exists(f => f == FUType.CSR || f == FUType.Fence)
+  private val alu     = iq.fuTypes.contains(FUType.ALU)
+  private val branch  = iq.fuTypes.exists(f => f == FUType.BRH || f == FUType.JMP)
   val raw             = Option.when(control)(UInt(params.instructionWidth.W))
-  val usesPcField     = Option.when(alu && !control)(Bool())
-  val rm              = Option.when(iq.isFp)(UInt(3.W))
+  val usesPCField     = Option.when(alu && !control)(Bool())
+  val rm              = Option.when(iq.isFP)(UInt(3.W))
   val aqrl            =
-    Option.when(iq.fuTypes.contains(FuType.mou) && !iq.exus.forall(_.memRole.contains(StoreData)))(UInt(2.W))
-  val fuOpType        = FuOpType()
+    Option.when(iq.fuTypes.contains(FUType.MOU) && !iq.exus.forall(_.memRole.contains(StoreData)))(UInt(2.W))
+  val fuOpType        = FUOpType()
   val immType         = ImmType()
   val pdest           = UInt(params.physicalRegWidth.W)
   val intWen          = Bool()
   val fpWen           = Bool()
   val commitSelfFlush = Bool()
-  val anchor          = Option.when(alu || branch)(new ansercore.backend.datapath.PcAnchor(params))
-  val isRvcField      = Option.when(branch)(Bool())
+  val anchor          = Option.when(alu || branch)(new ansercore.backend.datapath.PCAnchor(params))
+  val isRVCField      = Option.when(branch)(Bool())
   val robUopIdx       = UInt(params.uop.uopIndexWidth.W)
   val lqIndex         = Option.when(iq.isMem)(UInt(params.queueIndexWidth.W))
   val sqIndex         = Option.when(iq.isMem)(UInt(params.queueIndexWidth.W))
 
   def ftqPtr: FTQPtr                     = anchor.map(_.ftqPtr).getOrElse(0.U.asTypeOf(new FTQPtr))
   def ftqOffset: UInt                    = anchor.map(_.ftqOffset).getOrElse(0.U(params.ftqOffsetWidth.W))
-  def instIsRvc: Bool                    = isRvcField.getOrElse(false.B)
+  def instIsRVC: Bool                    = isRVCField.getOrElse(false.B)
   def lqIdx: UInt                        = lqIndex.getOrElse(0.U(params.queueIndexWidth.W))
   def sqIdx: UInt                        = sqIndex.getOrElse(0.U(params.queueIndexWidth.W))
   // Combinational compatibility view; only the named fields above occupy IQ storage.
   def instr: UInt                        = raw.getOrElse(
-    Mux(usesPcField.getOrElse(false.B), "h17".U(32.W), 0.U(32.W)) |
+    Mux(usesPCField.getOrElse(false.B), "h17".U(32.W), 0.U(32.W)) |
       (rm.getOrElse(0.U(3.W)) << 12) | (aqrl.getOrElse(0.U(2.W)) << 25)
   )
   def fromDyn(in: ScheduleRequest): Unit = {
-    fuOpType  := in.fuOpType; immType := in.immType; pdest         := in.pdest
-    intWen    := in.intWen; fpWen     := in.fpWen; commitSelfFlush := in.commitSelfFlush
-    robUopIdx := in.robUopIdx
+    fuOpType        := in.fuOpType
+    immType         := in.immType
+    pdest           := in.pdest
+    intWen          := in.intWen
+    fpWen           := in.fpWen
+    commitSelfFlush := in.commitSelfFlush
+    robUopIdx       := in.robUopIdx
     raw.foreach(_ := in.instr)
-    usesPcField.foreach(_ := in.instr(6, 0) === "h17".U)
-    rm.foreach(_ := in.instr(14, 12)); aqrl.foreach(_ := in.instr(26, 25))
-    anchor.foreach { a => a.ftqPtr := in.ftqPtr; a.ftqOffset := in.ftqOffset }
-    isRvcField.foreach(_ := in.instr(1, 0) =/= 3.U)
-    lqIndex.foreach(_ := in.lqIdx); sqIndex.foreach(_ := in.sqIdx)
+    usesPCField.foreach(_ := in.instr(6, 0) === "h17".U)
+    rm.foreach(_ := in.instr(14, 12))
+    aqrl.foreach(_ := in.instr(26, 25))
+    anchor.foreach { a =>
+      a.ftqPtr    := in.ftqPtr
+      a.ftqOffset := in.ftqOffset
+    }
+    isRVCField.foreach(_ := in.instr(1, 0) =/= 3.U)
+    lqIndex.foreach(_ := in.lqIdx)
+    sqIndex.foreach(_ := in.sqIdx)
   }
 }
 
@@ -172,7 +184,7 @@ class EntryBundle(
   val iq:     IssueQueueParams,
 ) extends Bundle {
   val status  = new EntryStatus(params, iq)
-  val imm     = UInt(ImmPacking.width.W)
+  val imm     = UInt(ImmPacking.Width.W)
   val payload = new IssuePayload(params, iq)
 }
 
@@ -181,15 +193,15 @@ class EntryBundle(
   */
 class SelectedEntry(val params: BundleParams, val iq: IssueQueueParams) extends Bundle {
   val robIdx         = UInt(params.robIndexWidth.W)
-  val fuType         = FuType()
+  val fuType         = FUType()
   val payload        = new IssuePayload(params, iq)
-  val imm            = UInt(ImmPacking.width.W)
+  val imm            = UInt(ImmPacking.Width.W)
   val srcType        = Vec(iq.numSrc, SrcType())
   val psrc           = Vec(iq.numSrc, UInt(params.physicalRegWidth.W))
   val regCacheIdx    = Option.when(params.enableRegCache)(Vec(iq.numSrc, UInt(params.regCacheIndexWidth.W)))
   val dataSources    = Vec(iq.numSrc, DataSource())
   val forwardMask    = UInt(IssueParams.zeroLatencySources.size.W)
-  val exuSources     = Vec(iq.numSrc, UInt(log2Ceil(params.maxExuCount + 1).W))
+  val exuSources     = Vec(iq.numSrc, UInt(log2Ceil(params.maxEXUCount + 1).W))
   val loadDependency = Vec(params.loadPipelineWidth, UInt(params.loadDependencyWidth.W))
   val isFirstIssue   = Bool()
 }
@@ -214,9 +226,9 @@ class EntriesIO(
 
   val enq = Vec(iq.numEnq, Flipped(Valid(new EntryBundle(params, iq))))
 
-  val wakeUpFromWB = Vec(iq.wbWakeUpCount, Flipped(Valid(new WbWakeUp(params))))
-  val wakeUpFromIQ = Vec(iq.wakeupSourceExuIdx.size, Flipped(Valid(new IqWakeUp(params))))
-  val data0Cancel  = Input(Vec(IssueParams.nExu, Bool()))
+  val wakeUpFromWB = Vec(iq.wbWakeUpCount, Flipped(Valid(new WBWakeUp(params))))
+  val wakeUpFromIQ = Vec(iq.wakeupSourceEXUIdx.size, Flipped(Valid(new IQWakeUp(params))))
+  val data0Cancel  = Input(Vec(IssueParams.nEXU, Bool()))
   val ldCancel     = Vec(params.loadPipelineWidth, Flipped(new LoadCancel))
 
   val history = Input(new EnqWakeupHistory(params, iq))
@@ -237,7 +249,7 @@ class EntriesIO(
   val cancelled            = Output(UInt(iq.numEntries.W))
   val uopTags              = Output(Vec(iq.numEntries, UInt(params.uop.uopIndexWidth.W)))
   val tags                 = Output(Vec(iq.numEntries, UInt(params.robIndexWidth.W)))
-  val fuType               = Vec(iq.numEntries, Output(FuType()))
+  val fuType               = Vec(iq.numEntries, Output(FUType()))
   val deqEntry             = Vec(iq.numDeq, Valid(new SelectedEntry(params, iq)))
   val othersEntryEnqSelVec = Vec(iq.numEnq, Output(UInt(iq.numOthers.W)))
 }
@@ -256,26 +268,26 @@ class IssueQueueIO(
   val flush = Flipped(Valid(new RenameRedirect(params)))
   val enq   = Vec(iq.numEnq, Flipped(Decoupled(new ScheduleRequest(params))))
 
-  val wakeUpFromWB = Vec(iq.wbWakeUpCount, Flipped(Valid(new WbWakeUp(params))))
-  val wakeUpFromIQ = Vec(iq.wakeupSourceExuIdx.size, Flipped(Valid(new IqWakeUp(params))))
-  val data0Cancel  = Input(Vec(IssueParams.nExu, Bool()))
+  val wakeUpFromWB = Vec(iq.wbWakeUpCount, Flipped(Valid(new WBWakeUp(params))))
+  val wakeUpFromIQ = Vec(iq.wakeupSourceEXUIdx.size, Flipped(Valid(new IQWakeUp(params))))
+  val data0Cancel  = Input(Vec(IssueParams.nEXU, Bool()))
   val ldCancel     = Vec(params.loadPipelineWidth, Flipped(new LoadCancel))
 
   val data0Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
   val data1Resp   = Vec(iq.numDeq, Flipped(Valid(new IssueEntryResponse(params))))
   val memFeedback = Option.when(iq.needsMemFeedback)(Input(Vec(iq.numDeq, new MemFeedbackPorts(params))))
 
-  val wbBusyTableRead  = Vec(iq.numDeq, Input(new WbFuBusyTableReadBundle(IssueParams.wbBusyTableWidth)))
-  val wbBusyTableWrite = Vec(iq.numDeq, Output(new WbFuBusyTableWriteBundle(IssueParams.wbBusyTableWidth)))
+  val wbBusyTableRead  = Vec(iq.numDeq, Input(new WBFUBusyTableReadBundle(IssueParams.wbBusyTableWidth)))
+  val wbBusyTableWrite = Vec(iq.numDeq, Output(new WBFUBusyTableWriteBundle(IssueParams.wbBusyTableWidth)))
 
   /** Occupancy of this dequeue EXU's uncertain-latency slot; masks only candidates of the same FU. */
-  val exuBusy = Vec(iq.numDeq, Input(UInt(FuType.width.W)))
+  val exuBusy = Vec(iq.numDeq, Input(UInt(FUType.Width.W)))
 
   val perf           = Output(new IssueQueuePerf(iq))
   val status         = Output(new IssueQueueStatus)
   val validCntDeqVec = Output(Vec(iq.numDeq, UInt(IssueParams.iqValidNumWidth.W)))
 
-  val wakeupToIQ = Vec(iq.numDeq, Output(Valid(new IqWakeUp(params))))
+  val wakeupToIQ = Vec(iq.numDeq, Output(Valid(new IQWakeUp(params))))
 
   /** DataPath accepts every cycle; read conflicts and EXU rejection request retries through data0/data1Resp rather than
     * stalling here.
@@ -307,26 +319,26 @@ class SchedulerIO(
   val fromDispatch = Vec(schd.dispatchEnqPorts, Flipped(Decoupled(new ScheduleRequest(params))))
 
   val perf            = Output(MixedVec(schd.iqs.map(new IssueQueuePerf(_))))
-  val writeBackWakeup = Vec(IssueParams.nIntWb + IssueParams.nFpWb, Flipped(Valid(new WbWakeUp(params))))
+  val writeBackWakeup = Vec(IssueParams.nIntWB + IssueParams.nFPWB, Flipped(Valid(new WBWakeUp(params))))
 
   /** Registered global IQ wakeup bus, indexed by exuIdx. */
-  val wakeupIn  = Vec(IssueParams.nExu, Flipped(Valid(new IqWakeUp(params))))
-  val wakeupOut = Vec(IssueParams.nExu, Valid(new IqWakeUp(params)))
+  val wakeupIn  = Vec(IssueParams.nEXU, Flipped(Valid(new IQWakeUp(params))))
+  val wakeupOut = Vec(IssueParams.nEXU, Valid(new IQWakeUp(params)))
 
-  val fromDataPath     = Flipped(new DataPathToIqIO(params))
-  val wbBusyTableRead  = Vec(IssueParams.nExu, Input(new WbFuBusyTableReadBundle(IssueParams.wbBusyTableWidth)))
-  val wbBusyTableWrite = Vec(IssueParams.nExu, Output(new WbFuBusyTableWriteBundle(IssueParams.wbBusyTableWidth)))
+  val fromDataPath     = Flipped(new DataPathToIQIO(params))
+  val wbBusyTableRead  = Vec(IssueParams.nEXU, Input(new WBFUBusyTableReadBundle(IssueParams.wbBusyTableWidth)))
+  val wbBusyTableWrite = Vec(IssueParams.nEXU, Output(new WBFUBusyTableWriteBundle(IssueParams.wbBusyTableWidth)))
 
-  /** Uncertain-latency slot occupancy from ExuBlock, indexed by global exuIdx. */
-  val exuBusy = Input(Vec(IssueParams.nExu, UInt(FuType.width.W)))
+  /** Uncertain-latency slot occupancy from EXUBlock, indexed by global exuIdx. */
+  val exuBusy = Input(Vec(IssueParams.nEXU, UInt(FUType.Width.W)))
 
   val ldCancel = Vec(params.loadPipelineWidth, Flipped(new LoadCancel))
 
-  val IQValidNumVec = Output(Vec(IssueParams.nExu, UInt(IssueParams.iqValidNumWidth.W)))
+  val iqValidNumVec = Output(Vec(IssueParams.nEXU, UInt(IssueParams.iqValidNumWidth.W)))
 
   val hints = Output(Vec(schd.numDeqPorts, new IssueHints))
   val deq   = MixedVec(
-    schd.deqExuIdx.map(e =>
+    schd.deqEXUIdx.map(e =>
       Decoupled(
         new IssueQueueIssueBundle(
           Bundles.IssueQueueParams(IssueParams.maxEntries, Seq.empty),
@@ -347,7 +359,7 @@ class SchedulerMemIO(
 ) extends SchedulerIO(params, schd) {
   require(schd.schdType == MemScheduler, "memory scheduler IO requires MemScheduler parameters")
 
-  val memFeedback = Input(Vec(IssueParams.memFeedbackExus.size, new MemFeedbackPorts(params)))
+  val memFeedback = Input(Vec(IssueParams.memFeedbackEXUs.size, new MemFeedbackPorts(params)))
   val loadWakeup  = Input(Vec(params.loadPipelineWidth, Valid(new LoadWakeup(params))))
 }
 
