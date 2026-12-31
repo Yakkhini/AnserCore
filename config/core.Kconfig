@@ -4,14 +4,12 @@
 menu "Processor Configuration"
 
 choice
-    prompt "Maximum paging mode"
-    # Preserve selections from .config files predating the shared paging mode.
-    default SV57 if "$(CONFIG_SOFT_BACKEND_SV57)" = "y"
+    prompt "Maximum paging mode for SoftBackend"
     default SV48 if "$(CONFIG_SOFT_BACKEND_SV48)" = "y"
     default SV39
     help
-      Set the frontend virtual address width and the highest satp mode
-      accepted by the software hart. Smaller paging modes remain available.
+      The software hart accepts Bare and Sv39, and optionally Sv48.
+      The RTL frontend currently carries 48-bit virtual addresses.
 
 config SV39
     bool "Sv39"
@@ -19,18 +17,14 @@ config SV39
 config SV48
     bool "Sv48"
 
-config SV57
-    bool "Sv57"
-
 endchoice
 
 config SV_MODE
     int
-    default 57 if SV57
     default 48 if SV48
     default 39
 
-# Fixed hardware parameters. Do not advertise unsupported configurations.
+# Fixed to match the current RTL and DPI interfaces.
 config PA_BITS
     int
     default 56

@@ -47,8 +47,9 @@ bool decode_bit(uint8_t raw, const char *field) {
 }
 
 // Packed RV64 pmpcfg words followed by one pmpaddr per PMP entry.
-constexpr unsigned CFG_WORDS = CONFIG_PMP_ENTRIES / 8;
-using PMPWords = std::array<uint64_t, CFG_WORDS + CONFIG_PMP_ENTRIES>;
+static_assert(CONFIG_PMP_ENTRIES == 16,
+              "PMP layout must match the RTL DPI ports");
+using PMPWords = std::array<uint64_t, PMP::CFG_WORDS + CONFIG_PMP_ENTRIES>;
 
 MMUContext context(uint8_t privilege, uint8_t mpp, uint8_t mprv,
                    const DpiLong *words) {
@@ -60,7 +61,7 @@ MMUContext context(uint8_t privilege, uint8_t mpp, uint8_t mprv,
           false,
           false,
           {},
-          PMP(packed.data(), packed.data() + CFG_WORDS)};
+          PMP(packed.data(), packed.data() + PMP::CFG_WORDS)};
 }
 } // namespace
 

@@ -77,6 +77,8 @@ private:
 };
 
 struct PMP {
+  // RV64 packs one configuration byte per PMP entry.
+  static constexpr unsigned CFG_WORDS = CONFIG_PMP_ENTRIES / sizeof(uint64_t);
   static constexpr unsigned ADDR_BITS = CONFIG_PA_BITS - 2;
   static constexpr uint64_t ADDR_MASK = (1ull << ADDR_BITS) - 1;
 

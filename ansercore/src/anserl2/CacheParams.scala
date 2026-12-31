@@ -12,7 +12,7 @@ import chisel3.util.{log2Ceil, Cat}
 final case class CacheParams(
   capacityBytes:       Int            = 1024 * 1024,
   ways:                Int            = 8,
-  lineBytes:           Int            = ansercore.CoreConstant.CachelineBytes,
+  lineBytes:           Int            = 64,
   beatBytes:           Int            = 32,
   // MSHR-owned refill/Victim data and downstream TXREQ capacity per Slice.
   mshrCount:           Int            = 16,

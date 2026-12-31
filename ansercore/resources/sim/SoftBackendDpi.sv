@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MulanPSL-2.0
 
 module SoftBackendDpi #(
-  parameter int PMP_ENTRIES,
+  localparam int PMP_ENTRIES = 16,
   localparam int CFG_WORDS = PMP_ENTRIES / 8
 )(
   input clock, reset, enable,

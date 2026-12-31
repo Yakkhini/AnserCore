@@ -23,7 +23,7 @@ class AnserCore extends Module {
 object Main extends App {
   println("Generating the AnserCore hardware design...")
 
-  val hybrid = Kconfig.softBackend
+  val hybrid = args.contains("--soft-backend")
   ChiselStage.emitSystemVerilogFile(
     gen         = if (hybrid) new soc.SoC else new AnserCore(),
     args        = Array("--target-dir", if (hybrid) "out/soc" else "out/verilog"),

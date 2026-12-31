@@ -38,7 +38,7 @@ Entering the devshell prints all available commands and `just` recipes; run `men
 Inside the development shell, run:
 
 ```sh
-# Configure the project and build dependencies under install/.
+# Fetch and build dependencies (e.g., DRAMsim3) under install/, then configure via menuconfig.
 just setup
 
 # Build and run the AnserCore RTL simulator.
@@ -46,9 +46,6 @@ just core-sim
 ```
 
 Note that `just setup` is **required** before the first build or simulation run; rerun it if you run into dependency or configuration issues.
-
-Use `just menuconfig` to change build options, processor settings, the SoC address map, or the RTL simulator.
-Run `just compile` to generate RTL and build the simulator together. Use `just sim-build` to reuse existing RTL if the hardware settings and simulation top have not changed.
 
 ## Acknowledgements
 

@@ -37,7 +37,7 @@ struct MMUControl {
   PrivilegeMode privilege;
   uint64_t mstatus;
   uint64_t satp;
-  std::array<uint64_t, CONFIG_PMP_ENTRIES / 8> pmpcfg;
+  std::array<uint64_t, PMP::CFG_WORDS> pmpcfg;
   std::array<uint64_t, CONFIG_PMP_ENTRIES> pmpaddr;
 };
 

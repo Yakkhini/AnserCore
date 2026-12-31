@@ -10,8 +10,6 @@
 
 namespace backend::csr {
 
-constexpr unsigned PMP_CFG_WORDS = CONFIG_PMP_ENTRIES / 8;
-
 constexpr unsigned CFG_PER_WORD = sizeof(uint64_t);
 
 inline unsigned first_pmpcfg(unsigned addr) {
@@ -56,13 +54,13 @@ inline void write_pmpaddr(HartState &hart, const CsrDesc &csr,
 }
 
 constexpr auto make_pmp_csrs() {
-  std::array<CsrDesc, PMP_CFG_WORDS + CONFIG_PMP_ENTRIES> entries{};
-  for (unsigned i = 0; i < PMP_CFG_WORDS; ++i) {
+  std::array<CsrDesc, PMP::CFG_WORDS + CONFIG_PMP_ENTRIES> entries{};
+  for (unsigned i = 0; i < PMP::CFG_WORDS; ++i) {
     entries[i] = {CSR_PMPCFG0 + i * 2, nullptr,     ALL, ALL,
                   read_pmpcfg,         write_pmpcfg};
   }
   for (unsigned i = 0; i < CONFIG_PMP_ENTRIES; ++i) {
-    entries[PMP_CFG_WORDS + i] = {
+    entries[PMP::CFG_WORDS + i] = {
         CSR_PMPADDR0 + i, nullptr,      ALL,
         PMP::ADDR_MASK,   read_pmpaddr, write_pmpaddr};
   }
