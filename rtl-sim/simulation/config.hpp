@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include "model/config.hpp"
+#include "model/models.hpp"
 #include "platform/platform.hpp"
 #include "service/services.hpp"
 #include "simulation/options.hpp"
