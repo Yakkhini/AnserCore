@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+# SPDX-License-Identifier: MulanPSL-2.0
+
+menu "SoC Configuration"
+
+config SOC_RAM_BASE
+    hex "RAM base address"
+    default 0x80000000
+
+config SOC_RESET_PC
+    hex "Reset vector"
+    default SOC_RAM_BASE
+    help
+      Byte address of the first instruction. The image starts at the RAM
+      base; the reset vector must point to the intended entry point.
+
+config SOC_CLINT_BASE
+    hex "CLINT base address"
+    default 0x02000000
+
+config SOC_CLINT_SIZE
+    hex
+    default 0x10000
+
+config SOC_PLIC_BASE
+    hex "PLIC base address"
+    default 0x0c000000
+
+config SOC_PLIC_SIZE
+    hex
+    default 0x04000000
+
+config SOC_UART_BASE
+    hex "UART base address"
+    default 0x10000000
+
+config SOC_UART_SIZE
+    hex
+    default 0x8
+
+config SOC_UART_IRQ
+    int "UART interrupt source in PLIC"
+    range 1 31
+    default 10
+
+endmenu

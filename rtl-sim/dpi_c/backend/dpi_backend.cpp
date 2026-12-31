@@ -4,13 +4,14 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include <autoconf.h>
+#include <ansercore/autoconf.h>
 
 #ifdef CONFIG_SOFT_BACKEND
 
 #include "dpi_c/context.hpp"
 #include "model/models.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 
@@ -56,23 +57,17 @@ extern "C" void backend_step(DpiLong pc, unsigned int inst,
   *mmio = result.mmio;
 }
 
-// Fixed-size unpacked arrays in mmu_req order: pmpcfg0, pmpcfg2 and
-// pmpaddr0..15.
 extern "C" void backend_mmu_control(unsigned char *privilege, DpiLong *mstatus,
-                                    DpiLong *satp, DpiLong pmpcfg[2],
-                                    DpiLong pmpaddr[16]) {
-  static_assert(MMUParams::PMP_ENTRIES <= 16,
-                "MMU DPI supplies only pmpaddr0 through pmpaddr15");
+                                    DpiLong *satp, DpiLong *pmpcfg,
+                                    DpiLong *pmpaddr) {
   auto control = DPIContext::invoke(__func__, [](DPIContext &dpi) {
     return dpi.models.backend.mmu_control();
   });
   *privilege = static_cast<unsigned char>(control.privilege);
   *mstatus = control.mstatus;
   *satp = control.satp;
-  for (unsigned i = 0; i < 2; ++i)
-    pmpcfg[i] = i < control.pmpcfg.size() ? control.pmpcfg[i] : 0;
-  for (unsigned i = 0; i < 16; ++i)
-    pmpaddr[i] = i < control.pmpaddr.size() ? control.pmpaddr[i] : 0;
+  std::copy(control.pmpcfg.begin(), control.pmpcfg.end(), pmpcfg);
+  std::copy(control.pmpaddr.begin(), control.pmpaddr.end(), pmpaddr);
 }
 
 #endif

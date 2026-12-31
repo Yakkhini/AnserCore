@@ -10,7 +10,7 @@ import ansercore.mmu.{MMUConstant, MMUParameters}
 import ansercore.cache.dcache.DCacheParameters
 
 case class Parameters(
-  paddrBits:          Int                = 56,
+  paddrBits:          Int                = Kconfig.paBits,
   decodeWidth:        Int                = 4,
   numPredQueryPorts:  Int                = 1,
   frontendParameters: FrontendParameters = FrontendParameters(),

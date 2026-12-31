@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include <autoconf.h>
+#include <ansercore/autoconf.h>
 
 #ifdef CONFIG_SOFT_BACKEND
 

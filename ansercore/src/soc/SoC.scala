@@ -5,14 +5,14 @@
 package ansercore.soc
 
 import chisel3._
-import ansercore.AnserModule
+import ansercore.{AnserModule, Kconfig}
 import ansercore.sim.HybridCore
 import ansercore.soc.axi.{AXI4AddrSet, AXI4Memory, AXI4Params, AXI4Xbar}
 
 class SoC extends AnserModule {
-  val ramBase = 0x80000000L
+  val ramBase = Kconfig.ramBase
   val axi     = AXI4Params(addrBits = paddrWidth, dataBits = ICacheToL2DataWidth, idBits = 1)
-  val core    = Module(new HybridCore(axi, ramBase))
+  val core    = Module(new HybridCore(axi, Kconfig.resetPC))
 
   // RAM is the only AXI slave. SoftMMU checks the configured RAM size before issuing a fetch.
   val addressSpace = 1L << paddrWidth

@@ -26,30 +26,33 @@ setup: menuconfig
     mkdir -p "{{ INSTALL_DIR }}/bin" "{{ INSTALL_DIR }}/repo" "{{ INSTALL_DIR }}/include" "{{ INSTALL_DIR }}/lib"
     just deps build
 
-# Configure build and simulator options interactively (saved to .config)
+# Configure hardware, build and simulator options interactively (saved to .config)
 menuconfig:
     menuconfig Kconfig
     test -f .config
+    just _config
+
+# Resolve defaults and hidden settings once for both consumers.
+_config:
+    @mkdir -p "{{ BUILD_DIR }}/include/ansercore"
+    @genconfig --config-out "{{ BUILD_DIR }}/config" --header-path "{{ BUILD_DIR }}/include/ansercore/autoconf.h"
+    @grep -E '^CONFIG_(SOFT_BACKEND|SV_MODE|PA_BITS|PMP_ENTRIES|CACHELINE_BYTES|SOC_RAM_BASE|SOC_RESET_PC)=' "{{ BUILD_DIR }}/config" > "{{ BUILD_DIR }}/rtl.config"
 
 # Generate the selected simulation top and the synthesis RTL
-sv:
-    #!/usr/bin/env zsh
-    set -e
-    args=()
-    if [[ "${CONFIG_SOFT_BACKEND:-n}" == y ]]; then
-        args+=(--soft-backend)
-    fi
-    mill -i ansercore.run "${args[@]}"
-    echo "SystemVerilog files are generated."
+sv: _config
+    mill -i ansercore.run
+    @cp "{{ BUILD_DIR }}/rtl.config" "{{ BUILD_DIR }}/generated-rtl.config"
 
 # Build the simulator using existing RTL (after just sv)
-sim-build:
+sim-build: _config
     #!/usr/bin/env zsh
     set -euo pipefail
     cd "{{ PRJ_ROOT }}"
     test -f .config
-    mkdir -p "{{ BUILD_DIR }}/include"
-    genconfig --header-path "{{ BUILD_DIR }}/include/autoconf.h"
+    if ! cmp -s "{{ BUILD_DIR }}/rtl.config" "{{ BUILD_DIR }}/generated-rtl.config"; then
+        echo "Missing RTL or changed hardware settings; run just sv first." >&2
+        exit 1
+    fi
     build="{{ BUILD_DIR }}/sim/$CONFIG_SIM_COMPILER"
     cmake -S "{{ PRJ_ROOT }}/rtl-sim" -B "$build" -G Ninja \
         -DCMAKE_CXX_COMPILER="$CONFIG_SIM_CXX" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON

@@ -4,4 +4,12 @@
 
 package ansercore.mmu
 
-case class MMUParameters(svMode: SvMode = SvMode.Sv48)
+import ansercore.Kconfig
+
+case class MMUParameters(
+  svMode: SvMode = Kconfig.svMode match {
+    case 39 => SvMode.Sv39
+    case 48 => SvMode.Sv48
+    case 57 => SvMode.Sv57
+  }
+)

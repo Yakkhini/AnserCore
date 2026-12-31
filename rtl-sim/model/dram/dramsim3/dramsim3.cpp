@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include <autoconf.h>
+#include <ansercore/autoconf.h>
 
 #ifdef CONFIG_DRAM_BACKEND_DRAMSIM3
 

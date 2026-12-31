@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+# SPDX-License-Identifier: MulanPSL-2.0
+
+menu "Processor Configuration"
+
+choice
+    prompt "Maximum paging mode"
+    # Preserve selections from .config files predating the shared paging mode.
+    default SV57 if "$(CONFIG_SOFT_BACKEND_SV57)" = "y"
+    default SV48 if "$(CONFIG_SOFT_BACKEND_SV48)" = "y"
+    default SV39
+    help
+      Set the frontend virtual address width and the highest satp mode
+      accepted by the software hart. Smaller paging modes remain available.
+
+config SV39
+    bool "Sv39"
+
+config SV48
+    bool "Sv48"
+
+config SV57
+    bool "Sv57"
+
+endchoice
+
+config SV_MODE
+    int
+    default 57 if SV57
+    default 48 if SV48
+    default 39
+
+# Fixed hardware parameters. Do not advertise unsupported configurations.
+config PA_BITS
+    int
+    default 56
+
+config PMP_ENTRIES
+    int
+    default 16
+
+# Grain G: the minimum PMP region size is 2^(G + 2) bytes.
+config PMP_GRANULE
+    int
+    default 0
+
+config CACHELINE_BYTES
+    int
+    default 64
+
+endmenu

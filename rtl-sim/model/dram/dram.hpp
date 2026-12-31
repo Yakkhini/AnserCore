@@ -14,8 +14,6 @@ struct DRAMConfig;
 
 class DRAMModel {
 public:
-  static constexpr unsigned LINE_BYTES = 64;
-
   explicit DRAMModel(const DRAMConfig &config);
   ~DRAMModel();
 

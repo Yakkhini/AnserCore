@@ -23,10 +23,7 @@ public:
   PMAResponse check_pma(PhysicalRequest req) const;
 
 private:
-  static constexpr uint64_t RAM_BASE = PMAParams::RAM_BASE;
-  static bool valid_pa(uint64_t addr) {
-    return (addr >> MMUParams::PA_BITS) == 0;
-  }
+  static bool valid_pa(uint64_t addr) { return (addr >> CONFIG_PA_BITS) == 0; }
   TranslationResponse walk(TranslationRequest req, const MMUContext &ctx) const;
   bool read_pte(const PMP &protection, uint64_t addr, uint64_t *pte) const;
   const Memory &ram;

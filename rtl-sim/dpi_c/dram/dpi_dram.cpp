@@ -21,11 +21,11 @@ extern "C" void dram_tick() {
 extern "C" unsigned char memory_request(DpiLong offset, unsigned int id,
                                         unsigned char is_write) {
   return DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    if (offset % DRAMModel::LINE_BYTES)
+    if (offset % CONFIG_CACHELINE_BYTES)
       throw std::invalid_argument(
-          "unaligned " + std::to_string(DRAMModel::LINE_BYTES) +
+          "unaligned " + std::to_string(CONFIG_CACHELINE_BYTES) +
           "-byte request at offset " + std::to_string(offset));
-    if (!dpi.models.memory.contains(offset, DRAMModel::LINE_BYTES))
+    if (!dpi.models.memory.contains(offset, CONFIG_CACHELINE_BYTES))
       throw std::out_of_range("request outside RAM at offset " +
                               std::to_string(offset));
     return dpi.models.dram.request(offset, is_write != 0, id);

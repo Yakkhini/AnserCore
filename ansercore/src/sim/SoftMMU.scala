@@ -6,7 +6,7 @@ package ansercore.sim
 
 import chisel3._
 import chisel3.util._
-import ansercore.{AnserModule, FrontendMMUIO}
+import ansercore.{AnserModule, FrontendMMUIO, Kconfig}
 
 // The producer can be either a software hart or an RTL CSR file.
 class MMUControl extends Bundle {
@@ -16,8 +16,10 @@ class MMUControl extends Bundle {
   val sum       = Bool()
   val mxr       = Bool()
   val satp      = UInt(64.W)
-  val pmpcfg    = Vec(2, UInt(64.W))
-  val pmpaddr   = Vec(16, UInt(64.W))
+  val pmpcfg    = Vec(Kconfig.pmpEntries / 8, UInt(64.W))
+  val pmpaddr   = Vec(Kconfig.pmpEntries, UInt(64.W))
+
+  def pmpWidth: Int = pmpcfg.getWidth + pmpaddr.getWidth
 
   // Physical PCs are unsigned; paged fetches use canonical virtual addresses.
   def fetchAddress(addr: UInt): UInt = {
@@ -26,7 +28,7 @@ class MMUControl extends Bundle {
   }
 }
 
-private class SoftMMUDpi extends ExtModule {
+private class SoftMMUDpi(pmpWidth: Int) extends ExtModule(Map("PMP_ENTRIES" -> Kconfig.pmpEntries)) {
   val clock       = IO(Input(Clock()))
   val reset       = IO(Input(Bool()))
   val valid       = IO(Input(Bool()))
@@ -36,7 +38,7 @@ private class SoftMMUDpi extends ExtModule {
   val sum         = IO(Input(Bool()))
   val mxr         = IO(Input(Bool()))
   val satp        = IO(Input(UInt(64.W)))
-  val pmp         = IO(Input(UInt((18 * 64).W)))
+  val pmp         = IO(Input(UInt(pmpWidth.W)))
   val vaddr       = IO(Input(UInt(64.W)))
   val pmpAddr     = IO(Input(UInt(64.W)))
   val pmaAddr     = IO(Input(UInt(64.W)))
@@ -52,7 +54,7 @@ private class SoftMMUDpi extends ExtModule {
 class SoftMMU extends AnserModule {
   val control     = IO(Input(new MMUControl))
   val frontend    = IO(Flipped(new FrontendMMUIO))
-  private val dpi = Module(new SoftMMUDpi)
+  private val dpi = Module(new SoftMMUDpi(control.pmpWidth))
 
   // S1 translates a page. Bare and machine-mode requests carry a physical address.
   val req = frontend.itlb.req

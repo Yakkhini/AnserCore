@@ -6,8 +6,7 @@
 
 #pragma once
 
-#include "model/mmu/params.hpp"
-
+#include <ansercore/autoconf.h>
 #include <array>
 #include <cstdint>
 
@@ -78,7 +77,8 @@ private:
 };
 
 struct PMP {
-  static constexpr uint64_t ADDR_MASK = (1ull << MMUParams::PMP_ADDR_BITS) - 1;
+  static constexpr unsigned ADDR_BITS = CONFIG_PA_BITS - 2;
+  static constexpr uint64_t ADDR_MASK = (1ull << ADDR_BITS) - 1;
 
   PMP() = default;
   // One packed RV64 configuration word per eight entries, one address per
@@ -90,8 +90,8 @@ struct PMP {
   bool check(uint64_t start, unsigned length, AccessType access_kind,
              PrivilegeMode privilege) const;
 
-  std::array<PMPConfig, MMUParams::PMP_ENTRIES> cfg{};
-  std::array<uint64_t, MMUParams::PMP_ENTRIES> addr{};
+  std::array<PMPConfig, CONFIG_PMP_ENTRIES> cfg{};
+  std::array<uint64_t, CONFIG_PMP_ENTRIES> addr{};
 };
 
 struct MMUContext {
@@ -120,6 +120,11 @@ struct TranslationResponse {
 struct PhysicalRequest {
   uint64_t address;
   unsigned bytes;
+
+  bool within(uint64_t base, uint64_t size) const {
+    return bytes && bytes <= size && address >= base &&
+           address - base <= size - bytes;
+  }
 };
 
 struct PMAResponse {

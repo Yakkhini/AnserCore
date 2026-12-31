@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include <autoconf.h>
+#include <ansercore/autoconf.h>
 
 #include <string>
 

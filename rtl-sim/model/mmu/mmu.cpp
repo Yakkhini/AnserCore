@@ -68,8 +68,9 @@ PrivilegeMode MMUContext::effective(AccessType kind) const {
 }
 
 SoftMMU::SoftMMU(const Memory &memory) : ram(memory) {
-  constexpr uint64_t PA_LIMIT = 1ull << MMUParams::PA_BITS;
-  if (RAM_BASE >= PA_LIMIT || ram.size() > PA_LIMIT - RAM_BASE)
+  constexpr uint64_t PA_LIMIT = 1ull << CONFIG_PA_BITS;
+  if (CONFIG_SOC_RAM_BASE >= PA_LIMIT ||
+      ram.size() > PA_LIMIT - CONFIG_SOC_RAM_BASE)
     throw std::invalid_argument(
         "RAM window exceeds MMU physical address width");
 }

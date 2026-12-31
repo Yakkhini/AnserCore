@@ -37,8 +37,8 @@ struct MMUControl {
   PrivilegeMode privilege;
   uint64_t mstatus;
   uint64_t satp;
-  std::array<uint64_t, MMUParams::PMP_ENTRIES / 8> pmpcfg;
-  std::array<uint64_t, MMUParams::PMP_ENTRIES> pmpaddr;
+  std::array<uint64_t, CONFIG_PMP_ENTRIES / 8> pmpcfg;
+  std::array<uint64_t, CONFIG_PMP_ENTRIES> pmpaddr;
 };
 
 // Architectural registers sampled on demand by SoftBackend::isa_state().

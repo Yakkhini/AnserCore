@@ -6,10 +6,10 @@ package ansercore.sim
 
 import chisel3._
 import chisel3.util._
-import ansercore.{AnserModule, BackendFetchAction, BackendFrontendIO}
+import ansercore.{AnserModule, BackendFetchAction, BackendFrontendIO, Kconfig}
 import ansercore.frontend.ftq.FTQPosition
 
-private class SoftBackendDpi extends ExtModule {
+private class SoftBackendDpi(pmpWidth: Int) extends ExtModule(Map("PMP_ENTRIES" -> Kconfig.pmpEntries)) {
   val clock     = IO(Input(Clock()))
   val reset     = IO(Input(Bool()))
   val resetPC   = IO(Input(UInt(64.W)))
@@ -25,7 +25,7 @@ private class SoftBackendDpi extends ExtModule {
   val privilege = IO(Output(UInt(8.W)))
   val mstatus   = IO(Output(UInt(64.W)))
   val satp      = IO(Output(UInt(64.W)))
-  val pmp       = IO(Output(UInt((18 * 64).W)))
+  val pmp       = IO(Output(UInt(pmpWidth.W)))
 
   addResource("/sim/SoftBackendDpi.sv")
 }
@@ -57,7 +57,7 @@ class SoftBackend extends AnserModule {
   val rvc         = packet.inst(1, 0) =/= 3.U
   val fallThrough = pred.cfiPC + Mux(rvc, 1.U, 2.U)
 
-  private val dpi = Module(new SoftBackendDpi)
+  private val dpi = Module(new SoftBackendDpi(control.pmpWidth))
   dpi.clock     := clock
   dpi.reset     := reset.asBool
   dpi.resetPC   := resetPC
@@ -97,6 +97,6 @@ class SoftBackend extends AnserModule {
   control.sum       := dpi.mstatus(18)
   control.mxr       := dpi.mstatus(19)
   control.satp      := dpi.satp
-  control.pmpcfg    := dpi.pmp(127, 0).asTypeOf(control.pmpcfg)
-  control.pmpaddr   := (dpi.pmp >> 128).asTypeOf(control.pmpaddr)
+  control.pmpcfg    := dpi.pmp(control.pmpcfg.getWidth - 1, 0).asTypeOf(control.pmpcfg)
+  control.pmpaddr   := (dpi.pmp >> control.pmpcfg.getWidth).asTypeOf(control.pmpaddr)
 }

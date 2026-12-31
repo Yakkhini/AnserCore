@@ -40,9 +40,9 @@ class AXI4MemoryDpi(dataBits: Int) extends ExtModule(Map("DATA_BITS" -> dataBits
   addResource("/sim/AXI4MemoryDpi.sv")
 }
 
-// Simulation RAM. Bytes live in MemoryService; this slave only
+// Simulation RAM. Bytes live in the C++ memory model; this slave only
 // speaks AXI. `base` is the physical address of offset 0 and must match the image
-// base (0x80000000). The bus window bounds addresses; PMA and MemoryService
+// base. The bus window bounds addresses; PMA and the memory model
 // enforce the RAM size selected at runtime. This is the only DRAM tick source.
 //
 // A read burst is one timing request. Each AXI beat then calls memory_read once

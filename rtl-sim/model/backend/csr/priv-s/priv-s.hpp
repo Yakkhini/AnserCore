@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include <autoconf.h>
+#include <ansercore/autoconf.h>
 
 #include "model/backend/csr/internal.hpp"
 #include "model/backend/csr/priv.hpp"
@@ -37,10 +37,10 @@ inline void write_satp(HartState &hart, const CsrDesc &, CsrWrite update) {
   switch (SATP::decode_mode(value)) {
   case SATPMode::BARE:
   case SATPMode::SV39:
-#ifdef CONFIG_SOFT_BACKEND_SV48
+#if CONFIG_SV_MODE >= 48
   case SATPMode::SV48:
 #endif
-#ifdef CONFIG_SOFT_BACKEND_SV57
+#if CONFIG_SV_MODE >= 57
   case SATPMode::SV57:
 #endif
     update.effects.flush = value != hart.csr.satp;

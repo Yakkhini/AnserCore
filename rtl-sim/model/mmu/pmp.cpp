@@ -7,13 +7,13 @@
 #include "model/mmu/mmu.hpp"
 
 namespace {
-constexpr uint64_t GRAIN_MASK = (1ull << MMUParams::PMP_GRANULE) - 1;
+constexpr uint64_t GRAIN_MASK = (1ull << CONFIG_PMP_GRANULE) - 1;
 } // namespace
 
 PMPConfig::PMPConfig(uint8_t raw) : value(raw & (LOCK | MATCH | R | W | X)) {
   if (!(value & R))
     value &= ~W;
-  if (MMUParams::PMP_GRANULE != 0 && match() == PMPMatch::NA4)
+  if (CONFIG_PMP_GRANULE != 0 && match() == PMPMatch::NA4)
     value &= ~MATCH;
 }
 
@@ -68,7 +68,7 @@ bool PMP::check(uint64_t start, unsigned length, AccessType access_kind,
       break;
     case PMPMatch::NA4:
     case PMPMatch::NAPOT: {
-      constexpr unsigned ENCODED_BITS = MMUParams::PMP_ADDR_BITS + 1;
+      constexpr unsigned ENCODED_BITS = ADDR_BITS + 1;
       uint64_t encoded = read_addr(i) << 1;
       if (match == PMPMatch::NAPOT) {
         encoded |= 1u;

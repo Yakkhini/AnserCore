@@ -2,7 +2,10 @@
 //
 // SPDX-License-Identifier: MulanPSL-2.0
 
-module SoftBackendDpi(
+module SoftBackendDpi #(
+  parameter int PMP_ENTRIES,
+  localparam int CFG_WORDS = PMP_ENTRIES / 8
+)(
   input clock, reset, enable,
   input [63:0] resetPC, pc, faultAddr,
   input [31:0] inst,
@@ -10,7 +13,7 @@ module SoftBackendDpi(
   output logic [63:0] nextPC, mstatus, satp,
   output logic taken, flush, fencei,
   output logic [7:0] privilege,
-  output logic [1151:0] pmp
+  output logic [64*(CFG_WORDS+PMP_ENTRIES)-1:0] pmp
 );
   import "DPI-C" function void backend_reset(input longint unsigned reset_pc);
   import "DPI-C" function void backend_step(
@@ -20,10 +23,10 @@ module SoftBackendDpi(
     output bit taken, retired, flush, fencei, mmio);
   import "DPI-C" function void backend_mmu_control(
     output byte unsigned privilege, output longint unsigned mstatus, satp,
-    output longint unsigned pmpcfg[2], pmpaddr[16]);
+    output longint unsigned pmpcfg[CFG_WORDS], pmpaddr[PMP_ENTRIES]);
 
   always @(posedge clock) begin
-    longint unsigned npc, target, status, translation, cfg[2], addr[16];
+    longint unsigned npc, target, status, translation, cfg[CFG_WORDS], addr[PMP_ENTRIES];
     byte unsigned priv;
     bit branch, retired, refetch, invalidate, mmio;
     if (reset) begin
@@ -44,10 +47,10 @@ module SoftBackendDpi(
       privilege <= priv;
       mstatus <= status;
       satp <= translation;
-      for (int i = 0; i < 2; i++)
+      for (int i = 0; i < CFG_WORDS; i++)
         pmp[64*i +: 64] <= cfg[i];
-      for (int i = 0; i < 16; i++)
-        pmp[128+64*i +: 64] <= addr[i];
+      for (int i = 0; i < PMP_ENTRIES; i++)
+        pmp[64*(CFG_WORDS+i) +: 64] <= addr[i];
     end
   end
 endmodule
