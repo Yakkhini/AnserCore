@@ -11,7 +11,7 @@ include("${root}/cmake/Kconfig.cmake")
 find_package(Threads REQUIRED)
 
 file(GLOB_RECURSE common CONFIGURE_DEPENDS
-    service/*.cpp session/*.cpp model/*.cpp)
+    service/*.cpp simulation/*.cpp model/*.cpp)
 if(NOT CONFIG_SOFT_BACKEND)
     list(FILTER common EXCLUDE REGEX "/model/backend/")
 endif()

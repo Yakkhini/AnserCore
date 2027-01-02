@@ -10,7 +10,6 @@ namespace {
 constexpr uint64_t MSIP = 0x0000;
 constexpr uint64_t MTIMECMP = 0x4000;
 constexpr uint64_t MTIME = 0xbff8;
-constexpr unsigned TICKS_PER_MTIME = 128;
 } // namespace
 
 bool SoftCLINT::valid_access(uint64_t offset, unsigned bytes) {
@@ -57,11 +56,4 @@ bool SoftCLINT::write(uint64_t offset, unsigned bytes, uint64_t data) {
     reg = (reg & ~mask) | ((data << shift) & mask);
   }
   return true;
-}
-
-void SoftCLINT::tick() {
-  if (++divider == TICKS_PER_MTIME) {
-    divider = 0;
-    ++mtime;
-  }
 }

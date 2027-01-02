@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include <autoconf.h>
+#include <ansercore/autoconf.h>
 
 #ifdef CONFIG_SOFT_BACKEND
 
@@ -13,11 +13,11 @@
 namespace backend {
 
 ExecResult exec_flw(ExecContext &ctx, const IOperands &op) {
-  return load_fp(ctx, op, 4, true);
+  return load_fp(ctx, op, 4);
 }
 
 ExecResult exec_fsw(ExecContext &ctx, const SOperands &op) {
-  return store_fp(ctx, op, 4, true);
+  return store_fp(ctx, op, 4);
 }
 
 ExecResult exec_fmadd_s(ExecContext &ctx, const FpFmaOperands &op) {

@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+# SPDX-License-Identifier: MulanPSL-2.0
+
+menu "Build Options"
+
+config BUILD_JOBS
+    int "Parallel build jobs (0 = auto)"
+    default 0
+    range 0 1024
+    help
+      Number of parallel jobs for dependency and simulator builds. Set to 0 to
+      automatically use all available CPU cores.
+
+choice
+    prompt "C++ toolchain"
+    default SIM_TOOLCHAIN_CLANG
+    help
+      Select the C++ toolchain used to compile the Verilator RTL simulator.
+
+config SIM_TOOLCHAIN_CLANG
+    bool "Clang (clang / clang++ / llvm-ar)"
+    help
+      Use the LLVM/Clang toolchain (clang, clang++, llvm-ar).
+
+config SIM_TOOLCHAIN_GNU
+    bool "GNU (gcc / g++ / ar)"
+    help
+      Use the GNU toolchain (gcc, g++, ar).
+
+endchoice
+
+config SIM_COMPILER
+    string
+    default "clang" if SIM_TOOLCHAIN_CLANG
+    default "gcc"
+
+config SIM_CXX
+    string
+    default "clang++" if SIM_TOOLCHAIN_CLANG
+    default "g++"
+
+endmenu

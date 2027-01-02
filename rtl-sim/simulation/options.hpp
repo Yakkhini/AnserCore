@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#ifndef SIM_SESSION_OPTIONS_HPP
-#define SIM_SESSION_OPTIONS_HPP
+#ifndef SIM_SIMULATION_OPTIONS_HPP
+#define SIM_SIMULATION_OPTIONS_HPP
 
 #include <cstdint>
 #include <string>
@@ -15,20 +15,6 @@ enum class ParseStatus {
   OK,
   HELP,
   ERROR,
-};
-
-enum class ValueKind {
-  FLAG,
-  NUMBER,
-  TEXT,
-};
-
-struct RegisteredOption {
-  std::string name;
-  std::string help;
-  char short_name;
-  ValueKind kind;
-  void *context;
 };
 
 class OptionSet {
@@ -44,6 +30,20 @@ public:
   void print(const char *program_name) const;
 
 private:
+  enum class ValueKind {
+    FLAG,
+    NUMBER,
+    TEXT,
+  };
+
+  struct RegisteredOption {
+    std::string name;
+    std::string help;
+    char short_name;
+    ValueKind kind;
+    void *context;
+  };
+
   bool takes_value(ValueKind kind) const;
   bool assign(const RegisteredOption &option, const char *value) const;
 

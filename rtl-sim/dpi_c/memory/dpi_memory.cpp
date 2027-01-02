@@ -9,16 +9,16 @@
 #include <string>
 
 #include "dpi_c/context.hpp"
-#include "service/memory/memory.hpp"
+#include "model/models.hpp"
 
 // For both reads and writes, the RTL caller must supply an 8-byte-aligned
 // offset from the start of RAM. Write strobe bit i enables byte offset + i.
-extern "C" void memory_write(uint64_t offset, uint64_t data,
+extern "C" void memory_write(DpiLong offset, DpiLong data,
                              unsigned char strobe) {
   DPIContext::invoke(__func__, [&](DPIContext &dpi) {
     if (strobe != 0xff) {
       uint64_t old_data;
-      if (!dpi.memory.read(offset, sizeof(old_data), &old_data))
+      if (!dpi.models.memory.read(offset, sizeof(old_data), &old_data))
         throw std::out_of_range("RAM overrun at " + std::to_string(offset));
       uint64_t mask = 0;
       for (unsigned i = 0; i < sizeof(data); ++i) {
@@ -27,15 +27,15 @@ extern "C" void memory_write(uint64_t offset, uint64_t data,
       }
       data = (old_data & ~mask) | (data & mask);
     }
-    if (!dpi.memory.write(offset, sizeof(data), &data))
+    if (!dpi.models.memory.write(offset, sizeof(data), &data))
       throw std::out_of_range("RAM overrun at " + std::to_string(offset));
   });
 }
 
-extern "C" uint64_t memory_read(uint64_t offset) {
+extern "C" DpiLong memory_read(DpiLong offset) {
   return DPIContext::invoke(__func__, [&](DPIContext &dpi) {
     uint64_t data;
-    if (!dpi.memory.read(offset, sizeof(data), &data))
+    if (!dpi.models.memory.read(offset, sizeof(data), &data))
       throw std::out_of_range("RAM overrun at " + std::to_string(offset));
     return data;
   });

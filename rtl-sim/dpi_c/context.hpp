@@ -8,20 +8,20 @@
 
 #include <atomic>
 #include <cstdio>
+#include <exception>
 #include <stdexcept>
 #include <type_traits>
 
-class MemoryService;
+using DpiLong = unsigned long long; // SystemVerilog longint unsigned
+
 struct Models;
 
 // Bind callbacks before platform reset and keep them bound through teardown.
 class DPIContext {
 public:
-  MemoryService &memory;
   Models &models;
 
-  DPIContext(MemoryService &memory, Models &models)
-      : memory(memory), models(models) {
+  explicit DPIContext(Models &models) : models(models) {
     if (active)
       throw std::logic_error("a DPI context is already bound");
     active = this;
@@ -30,10 +30,10 @@ public:
   DPIContext(const DPIContext &) = delete;
   DPIContext &operator=(const DPIContext &) = delete;
 
-  bool failed() const { return error.load(); }
+  bool has_error() const noexcept { return failed.load(); }
 
-  // Never propagate a C++ exception across the DPI boundary. Return zeroed
-  // outputs until Session regains control and stops the simulation.
+  // Keep exceptions inside DPI. After the first failure, return zeroed
+  // outputs without touching the models again.
   template <typename Callback>
   static auto invoke(const char *name, Callback callback) noexcept {
     using Result = std::invoke_result_t<Callback, DPIContext &>;
@@ -41,8 +41,9 @@ public:
       std::fprintf(stderr, "%s: no active DPI context\n", name);
       return Result();
     }
-    if (active->failed())
+    if (active->has_error())
       return Result();
+
     try {
       return callback(*active);
     } catch (const std::exception &e) {
@@ -55,10 +56,10 @@ public:
 
 private:
   void fail(const char *name, const char *reason) noexcept {
-    if (!error.exchange(true))
+    if (!failed.exchange(true))
       std::fprintf(stderr, "%s: %s\n", name, reason);
   }
 
   inline static DPIContext *active = nullptr;
-  std::atomic<bool> error{false};
+  std::atomic<bool> failed{false};
 };

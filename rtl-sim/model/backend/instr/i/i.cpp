@@ -5,7 +5,6 @@
  */
 
 #include "model/backend/bits.hpp"
-#include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
 #include "model/backend/port.hpp"
 
@@ -42,11 +41,7 @@ ExecResult store_len(ExecContext &ctx, const SOperands &op, unsigned size) {
 }
 
 ExecResult branch(ExecContext &ctx, const BOperands &op, bool taken) {
-  uint64_t target = ctx.hart.pc + op.imm;
-  if (taken && (target & 1ull) != 0) {
-    return exec_fault(EXC_INST_MISALIGNED, target);
-  }
-  return exec_branch(taken, target);
+  return exec_branch(taken, ctx.hart.pc + op.imm);
 }
 
 } // namespace
@@ -60,12 +55,8 @@ ExecResult exec_auipc(ExecContext &ctx, const UOperands &op) {
 }
 
 ExecResult exec_jal(ExecContext &ctx, const JOperands &op) {
-  uint64_t target = ctx.hart.pc + op.imm;
-  if ((target & 1ull) != 0) {
-    return exec_fault(EXC_INST_MISALIGNED, target);
-  }
   ctx.hart.gpr.write(op.rd, ctx.hart.pc + ctx.len);
-  return exec_branch(true, target);
+  return exec_branch(true, ctx.hart.pc + op.imm);
 }
 
 ExecResult exec_jalr(ExecContext &ctx, const IOperands &op) {

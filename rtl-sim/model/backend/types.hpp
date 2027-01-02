@@ -6,12 +6,20 @@
 
 #pragma once
 
-#include "model/isa_state.hpp"
 #include "model/mmu/types.hpp"
 
-#include <array>
 #include <cstdint>
 #include <optional>
+
+namespace backend {
+
+// Sampled once before each instruction, including steps that take a trap.
+struct HartInputs {
+  uint64_t time;
+  uint64_t device_mip;
+};
+
+} // namespace backend
 
 struct StepRequest {
   uint64_t pc = 0;
@@ -38,6 +46,31 @@ struct MMUControl {
   PrivilegeMode privilege;
   uint64_t mstatus;
   uint64_t satp;
-  std::array<uint64_t, MMUParams::PMP_ENTRIES / 8> pmpcfg;
-  std::array<uint64_t, MMUParams::PMP_ENTRIES> pmpaddr;
+  PMPRegisters pmp;
+};
+
+// Architectural registers sampled on demand by SoftBackend::isa_state().
+struct IsaState {
+  uint64_t gpr[32];
+  uint64_t fpr[32];
+  uint64_t pc;
+  uint64_t priv;
+  uint64_t mstatus;
+  uint64_t sstatus;
+  uint64_t mepc;
+  uint64_t sepc;
+  uint64_t mtval;
+  uint64_t stval;
+  uint64_t mtvec;
+  uint64_t stvec;
+  uint64_t mcause;
+  uint64_t scause;
+  uint64_t satp;
+  uint64_t mip;
+  uint64_t mie;
+  uint64_t mscratch;
+  uint64_t sscratch;
+  uint64_t mideleg;
+  uint64_t medeleg;
+  uint64_t fcsr;
 };

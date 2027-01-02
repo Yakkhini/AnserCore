@@ -6,22 +6,10 @@
 
 #include "model/mmu/mmu.hpp"
 
-#include "service/memory/memory.hpp"
-
 #include <stdexcept>
 #include <string>
 
 namespace {
-template <int LO, int HI> uint64_t extract_bits(uint64_t value) {
-  static_assert(LO >= 0 && HI >= LO && HI < 64, "bit range");
-  if (HI == 63 && LO == 0) {
-    return value;
-  }
-  uint64_t width = static_cast<uint64_t>(HI - LO + 1);
-  uint64_t mask = width == 64 ? ~uint64_t{0} : (uint64_t{1} << width) - 1;
-  return (value >> LO) & mask;
-}
-
 bool is_canonical(uint64_t virtual_address, int address_bits) {
   uint64_t sign = (virtual_address >> (address_bits - 1)) & 1ull;
   uint64_t ones = (1ull << (64 - address_bits)) - 1;
@@ -30,9 +18,8 @@ bool is_canonical(uint64_t virtual_address, int address_bits) {
 
 } // namespace
 
-SATP::SATP() : mode(SATPMode::BARE), ppn(0), asid(0) {}
-
-SATP::SATP(uint64_t raw) : mode(decode_mode(raw)) {
+SATP::SATP(uint64_t raw)
+    : mode(decode_mode(raw)), ppn(raw & ((1ull << 44) - 1)) {
   switch (mode) {
   case SATPMode::BARE:
   case SATPMode::SV39:
@@ -43,8 +30,6 @@ SATP::SATP(uint64_t raw) : mode(decode_mode(raw)) {
     throw std::invalid_argument("unsupported satp.MODE: " +
                                 std::to_string(static_cast<unsigned>(mode)));
   }
-  ppn = extract_bits<0, 43>(raw);
-  asid = static_cast<uint16_t>(extract_bits<44, 59>(raw));
 }
 
 int SATP::get_levels() const {
@@ -67,13 +52,6 @@ PrivilegeMode MMUContext::effective(AccessType kind) const {
   return privilege;
 }
 
-SoftMMU::SoftMMU(MemoryService &memory) : ram(memory) {
-  constexpr uint64_t PA_LIMIT = 1ull << MMUParams::PA_BITS;
-  if (RAM_BASE >= PA_LIMIT || ram.ram_bytes() > PA_LIMIT - RAM_BASE)
-    throw std::invalid_argument(
-        "RAM window exceeds MMU physical address width");
-}
-
 TranslationResponse SoftMMU::translate(TranslationRequest req,
                                        const MMUContext &ctx) const {
   TranslationResponse result{req.virtual_address};
@@ -86,4 +64,8 @@ TranslationResponse SoftMMU::translate(TranslationRequest req,
   if (result.fault == MMUFault::NONE && !valid_pa(result.physical_address))
     return {0, MMUFault::ACCESS};
   return result;
+}
+
+bool SoftMMU::check_pmp(uint64_t pa, AccessType kind, const MMUContext &ctx) {
+  return ctx.protection.check(pa, kind, ctx.effective(kind));
 }

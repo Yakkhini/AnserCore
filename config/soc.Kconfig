@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+# SPDX-License-Identifier: MulanPSL-2.0
+
+menu "SoC Configuration"
+
+comment "PMA windows must start and end on 4 KiB boundaries"
+
+# The AXI RAM and the frontend reset vector both use the SoC RAM base.
+config SOC_RAM_BASE
+    hex
+    default 0x80000000
+
+config SOC_RESET_PC
+    hex
+    default SOC_RAM_BASE
+
+config SOC_CLINT_BASE
+    hex "CLINT base address"
+    default 0x02000000
+
+config SOC_CLINT_SIZE
+    hex
+    default 0x10000
+
+config SOC_PLIC_BASE
+    hex "PLIC base address"
+    default 0x0c000000
+
+config SOC_PLIC_SIZE
+    hex
+    default 0x04000000
+
+comment "UART"
+
+config SOC_UART_BASE
+    hex "Base address"
+    default 0x10000000
+
+config SOC_UART_IRQ
+    int "PLIC interrupt source ID"
+    range 1 31
+    default 10
+
+# The PMA window covers one page; the UART decodes only its registers.
+config SOC_UART_SIZE
+    hex
+    default 0x1000
+
+endmenu

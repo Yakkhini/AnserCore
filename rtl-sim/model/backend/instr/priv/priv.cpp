@@ -10,11 +10,13 @@
 namespace backend {
 
 ExecResult exec_wfi(ExecContext &ctx, const NoOperands &) {
-  // Model WFI as a hint. Interrupts are sampled at the next step boundary.
   if (ctx.hart.priv == 0 ||
       (ctx.hart.priv != 3 && (ctx.hart.csr.mstatus & MSTATUS_TW) != 0)) {
     return exec_fault(EXC_ILLEGAL, ctx.inst);
   }
+  // Local enables control wakeup even when global interrupts are masked.
+  if (!(ctx.hart.mip() & ctx.hart.csr.mie))
+    ctx.hart.wfi = WfiState::SLEEPING;
   return {};
 }
 

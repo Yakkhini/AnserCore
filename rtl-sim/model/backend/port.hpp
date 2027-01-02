@@ -8,7 +8,8 @@
 
 #include <cstdint>
 
-class MemoryService;
+struct DeviceAddress;
+class Memory;
 class SoftMMU;
 class SoftCLINT;
 class SoftPLIC;
@@ -24,12 +25,12 @@ struct ExecResult;
 // The caller owns the models.
 class HartPort {
 public:
-  HartPort(MemoryService &memory, const SoftMMU &mmu, SoftCLINT &clint,
-           SoftPLIC &plic, SoftUART &uart)
+  HartPort(Memory &memory, const SoftMMU &mmu, SoftCLINT &clint, SoftPLIC &plic,
+           SoftUART &uart)
       : memory(memory), mmu(mmu), clint(clint), plic(plic), uart(uart) {}
 
-  // Advance the devices, then sample inputs before this step's MMIO accesses.
-  HartInputs tick();
+  void tick_devices();
+  HartInputs inputs() const;
   ExecResult load(const HartState &hart, uint64_t addr, unsigned size,
                   uint64_t &value);
   ExecResult store(HartState &hart, uint64_t addr, unsigned size,
@@ -42,11 +43,13 @@ public:
   void write_ram(uint64_t pa, unsigned size, uint64_t value);
 
 private:
+  struct Address;
   ExecResult resolve(const HartState &hart, uint64_t addr, unsigned size,
-                     bool store, uint64_t &pa) const;
-  bool access_device(uint64_t pa, unsigned size, bool store, uint64_t &data);
+                     bool store, Address &address) const;
+  bool access_device(DeviceAddress device, unsigned size, bool store,
+                     uint64_t &data);
 
-  MemoryService &memory;
+  Memory &memory;
   const SoftMMU &mmu;
   SoftCLINT &clint;
   SoftPLIC &plic;
