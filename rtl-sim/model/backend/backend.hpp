@@ -10,14 +10,16 @@
 #include "model/backend/port.hpp"
 #include "model/backend/types.hpp"
 
-// One hart. Each accepted step clocks the devices once, even on a trap.
+// One hart. A cycle may complete without an instruction.
 class SoftBackend {
 public:
   SoftBackend(backend::HartPort port, uint64_t reset_pc);
 
-  // Reset only this hart, preserving RAM and device state.
-  void reset(uint64_t reset_pc);
+  // Execute an accepted instruction, then tick once at the end of every
+  // non-reset cycle, including frontend stalls and WFI.
   StepResult step(const StepRequest &req);
+  void tick();
+  bool sleeping() const { return hart.wfi == backend::WfiState::SLEEPING; }
 
   // The inputs seen by the last step, before any of its MMIO side effects.
   backend::HartInputs last_inputs() const { return hart.inputs; }

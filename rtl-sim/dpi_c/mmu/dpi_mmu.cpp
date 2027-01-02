@@ -54,14 +54,14 @@ PMP unpack_pmp(const DpiLong *words) {
 }
 
 MMUContext context(uint8_t privilege, uint8_t mpp, uint8_t mprv,
-                   const DpiLong *words) {
+                   const PMP &protection) {
   return {decode_privilege(privilege, "privilege"),
           decode_privilege(mpp, "mpp"),
           decode_bit(mprv, "mprv"),
           false,
           false,
           {},
-          unpack_pmp(words)};
+          protection};
 }
 } // namespace
 
@@ -71,7 +71,8 @@ extern "C" void mmu_req(uint8_t privilege, uint8_t mpp, uint8_t mprv,
                         uint8_t *page_fault, uint8_t *access_fault,
                         DpiLong *physical_address) {
   auto result = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    auto ctx = context(privilege, mpp, mprv, words);
+    auto protection = unpack_pmp(words);
+    auto ctx = context(privilege, mpp, mprv, protection);
     ctx.sum = decode_bit(sum, "sum");
     ctx.mxr = decode_bit(mxr, "mxr");
     ctx.satp = SATP(satp);
@@ -89,8 +90,9 @@ extern "C" unsigned char pmp_req(uint8_t privilege, uint8_t mpp, uint8_t mprv,
   return DPIContext::invoke(__func__, [&](DPIContext &) {
     if (!length)
       invalid_field("length", length);
+    auto protection = unpack_pmp(words);
     return SoftMMU::check_pmp({addr, length}, decode_access(kind),
-                              context(privilege, mpp, mprv, words));
+                              context(privilege, mpp, mprv, protection));
   });
 }
 

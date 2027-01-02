@@ -36,13 +36,14 @@ ExecResult execute(ExecContext &ctx, const StepRequest &req) {
 } // namespace
 
 SoftBackend::SoftBackend(HartPort port, uint64_t reset_pc) : port(port) {
-  reset(reset_pc);
-}
-
-void SoftBackend::reset(uint64_t reset_pc) {
-  hart = {};
   hart.pc = reset_pc;
   csr_init(hart);
+}
+
+void SoftBackend::tick() {
+  port.tick_devices();
+  if (sleeping() && (port.inputs().device_mip & hart.csr.mie))
+    hart.wfi = WfiState::WOKEN;
 }
 
 StepResult SoftBackend::step(const StepRequest &req) {
@@ -51,7 +52,24 @@ StepResult SoftBackend::step(const StepRequest &req) {
                                 std::to_string(hart.pc) + ", got " +
                                 std::to_string(req.pc));
 
-  hart.inputs = port.tick();
+  StepResult feedback{};
+  if (sleeping()) {
+    feedback.next_pc = hart.pc;
+    return feedback;
+  }
+
+  hart.inputs = port.inputs();
+  if (hart.wfi == WfiState::WOKEN) {
+    hart.wfi = WfiState::RUNNING;
+    // An eligible interrupt must save the PC after WFI, before executing it.
+    if (auto interrupt = pending_interrupt(hart)) {
+      hart.pc = raise_trap(hart, interrupt, 0);
+      feedback.next_pc = hart.pc;
+      feedback.flush = true;
+      return feedback;
+    }
+  }
+
   uint64_t inhibit = hart.csr.mcountinhibit;
   ExecContext ctx{hart, port};
   auto result = execute(ctx, req);
@@ -67,7 +85,6 @@ StepResult SoftBackend::step(const StepRequest &req) {
   if (interrupt)
     hart.pc = raise_trap(hart, interrupt, 0);
 
-  StepResult feedback{};
   feedback.next_pc = hart.pc;
   feedback.branch_target = result.target;
   feedback.taken = result.taken;

@@ -14,7 +14,7 @@ public:
   bool read(uint64_t offset, unsigned bytes, uint64_t &data) const;
   bool write(uint64_t offset, unsigned bytes, uint64_t data);
 
-  void tick();
+  void tick() { ++mtime; }
   uint64_t time() const { return mtime; }
   bool software_pending() const { return msip; }
   bool timer_pending() const { return mtime >= mtimecmp; }
@@ -25,5 +25,4 @@ private:
   bool msip = false;
   uint64_t mtimecmp = UINT64_MAX;
   uint64_t mtime = 0;
-  unsigned divider = 0;
 };

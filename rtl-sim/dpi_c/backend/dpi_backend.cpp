@@ -32,9 +32,11 @@ MMUFault decode_fault(unsigned char raw) {
 }
 } // namespace
 
-extern "C" void backend_reset(DpiLong reset_pc) {
-  DPIContext::invoke(
-      __func__, [&](DPIContext &dpi) { dpi.models.backend.reset(reset_pc); });
+extern "C" unsigned char backend_tick() {
+  return DPIContext::invoke(__func__, [](DPIContext &dpi) {
+    dpi.models.backend.tick();
+    return dpi.models.backend.sleeping();
+  });
 }
 
 // Call once per accepted instruction. Both addresses are byte addresses;

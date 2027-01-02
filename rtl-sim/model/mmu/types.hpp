@@ -68,7 +68,8 @@ struct MMUContext {
   bool sum;
   bool mxr;
   SATP satp;
-  PMP protection;
+  // Borrow the decoded protection state for the duration of this request.
+  const PMP &protection;
 
   PrivilegeMode effective(AccessType kind) const;
 };
@@ -94,10 +95,18 @@ struct PhysicalRequest {
   }
 };
 
+enum class Device { NONE, CLINT, PLIC, UART };
+
+struct DeviceAddress {
+  Device target;
+  uint64_t offset;
+};
+
 struct PMAResponse {
   bool fetch;
   bool load;
   bool store;
   bool cacheable;
   bool memory;
+  DeviceAddress device{};
 };

@@ -28,17 +28,19 @@ config SOC_PLIC_SIZE
     hex
     default 0x04000000
 
+comment "UART"
+
 config SOC_UART_BASE
-    hex "UART base address"
+    hex "Base address"
     default 0x10000000
+
+config SOC_UART_IRQ
+    int "PLIC interrupt source ID"
+    range 1 31
+    default 10
 
 config SOC_UART_SIZE
     hex
     default 0x8
-
-config SOC_UART_IRQ
-    int "UART interrupt source in PLIC"
-    range 1 31
-    default 10
 
 endmenu

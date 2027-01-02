@@ -65,6 +65,8 @@ struct Reservation {
   uint8_t len;
 };
 
+enum class WfiState { RUNNING, SLEEPING, WOKEN };
+
 // Architectural state of one hart.
 struct HartState {
   Gpr gpr{};
@@ -72,6 +74,7 @@ struct HartState {
   Csr csr{};
   HartInputs inputs{};
   uint64_t mip() const { return csr.mip | inputs.device_mip; }
+  WfiState wfi = WfiState::RUNNING;
   uint64_t pc = 0;
   unsigned char priv = 3;
   Reservation lr{};

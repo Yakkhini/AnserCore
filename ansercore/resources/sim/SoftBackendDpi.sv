@@ -11,11 +11,11 @@ module SoftBackendDpi #(
   input [31:0] inst,
   input [7:0] fault,
   output logic [63:0] nextPC, mstatus, satp,
-  output logic taken, flush, fencei,
+  output logic taken, flush, fencei, sleeping,
   output logic [7:0] privilege,
   output logic [64*PMP_WORDS-1:0] pmp
 );
-  import "DPI-C" function void backend_reset(input longint unsigned reset_pc);
+  import "DPI-C" function bit backend_tick();
   import "DPI-C" function void backend_step(
     input longint unsigned pc, input int unsigned inst,
     input byte unsigned fault, input longint unsigned fault_addr,
@@ -30,7 +30,6 @@ module SoftBackendDpi #(
     byte unsigned priv;
     bit branch, retired, refetch, invalidate, mmio;
     if (reset) begin
-      backend_reset(resetPC);
       nextPC <= resetPC;
       taken <= 0;
       flush <= 0;
@@ -42,6 +41,11 @@ module SoftBackendDpi #(
       flush <= refetch;
       fencei <= invalidate;
     end
+    // End the device cycle even if the frontend stalled or WFI held the hart.
+    if (reset)
+      sleeping <= 0;
+    else
+      sleeping <= backend_tick();
     if (reset || enable) begin
       backend_read_mmu(priv, status, translation, words);
       privilege <= priv;
