@@ -63,10 +63,10 @@ int Simulation::finish() {
   platform.finish();
 
   // A final block can turn a normal stop into a failure.
-  const bool failed = has_error();
-  if (failed && !replay_until)
+  const bool FAILED = has_error();
+  if (FAILED && !replay_until)
     services.replay(cycle);
 
   services.finish();
-  return failed;
+  return FAILED;
 }

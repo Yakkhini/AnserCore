@@ -13,15 +13,15 @@
 namespace {
 
 std::size_t ram_size(const MemoryConfig &config) {
-  const auto bytes = config.size_bytes();
+  const auto BYTES = config.size_bytes();
 #ifdef CONFIG_SOFT_BACKEND
   // The SoC refills a whole I-cache line even for a single instruction.
-  if (bytes % CONFIG_CACHELINE_BYTES)
+  if (BYTES % CONFIG_CACHELINE_BYTES)
     throw std::invalid_argument("--ram-size must be a multiple of " +
                                 std::to_string(CONFIG_CACHELINE_BYTES) +
                                 " bytes");
 #endif
-  return bytes;
+  return BYTES;
 }
 
 } // namespace

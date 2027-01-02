@@ -29,13 +29,12 @@ setup: menuconfig
 # Configure build and simulator options interactively (saved to .config)
 menuconfig:
     menuconfig Kconfig
-    test -f .config
-    just _config
 
-# Resolve the same simulator settings for CMake and C++.
+# Generate the simulator's C++ configuration header.
 _config:
+    test -f .config
     @mkdir -p "{{ BUILD_DIR }}/include/ansercore"
-    @genconfig --config-out "{{ BUILD_DIR }}/config" --header-path "{{ BUILD_DIR }}/include/ansercore/autoconf.h"
+    @genconfig --header-path "{{ BUILD_DIR }}/include/ansercore/autoconf.h"
 
 # Generate the selected simulation top and the synthesis RTL
 sv:
@@ -53,7 +52,6 @@ sim-build: _config
     #!/usr/bin/env zsh
     set -euo pipefail
     cd "{{ PRJ_ROOT }}"
-    test -f .config
     build="{{ BUILD_DIR }}/sim/$CONFIG_SIM_COMPILER"
     cmake -S "{{ PRJ_ROOT }}/rtl-sim" -B "$build" -G Ninja \
         -DCMAKE_CXX_COMPILER="$CONFIG_SIM_CXX" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
