@@ -3,6 +3,8 @@
 
 menu "SoC Configuration"
 
+comment "PMA windows must start and end on 4 KiB boundaries"
+
 # The AXI RAM and the frontend reset vector both use the SoC RAM base.
 config SOC_RAM_BASE
     hex
@@ -39,8 +41,9 @@ config SOC_UART_IRQ
     range 1 31
     default 10
 
+# The PMA window covers one page; the UART decodes only its registers.
 config SOC_UART_SIZE
     hex
-    default 0x8
+    default 0x1000
 
 endmenu

@@ -54,16 +54,16 @@ ExecResult HartPort::resolve(const HartState &hart, uint64_t addr,
   if (translated.fault == MMUFault::PAGE)
     return exec_fault(store ? EXC_STORE_PAGE : EXC_LOAD_PAGE, addr);
 
-  PhysicalRequest req{translated.physical_address, size};
+  uint64_t pa = translated.physical_address;
   auto cause = store ? EXC_STORE_ACCESS : EXC_LOAD_ACCESS;
   if (translated.fault == MMUFault::ACCESS ||
-      !SoftMMU::check_pmp(req, kind, ctx))
+      !SoftMMU::check_pmp(pa, kind, ctx))
     return exec_fault(cause, addr);
-  auto pma = mmu.check_pma(req);
+  auto pma = mmu.check_pma(pa);
   if (!(store ? pma.store : pma.load))
     return exec_fault(cause, addr);
 
-  address = {req.address, pma.device};
+  address = {pa, pma.device};
   ExecResult result;
   result.mmio = !pma.memory;
   return result;

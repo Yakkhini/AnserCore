@@ -62,10 +62,9 @@ config PMP_ENTRIES
     default 64 if PMP_64
     default 16
 
-comment "PMP granularity: 4 KiB (fixed)"
-    depends on !PMP_NONE
+comment "PMP and PMA granularity: 4 KiB (fixed)"
 
-config PMP_GRANULARITY_BYTES
+config PMP_PMA_GRANULARITY_BYTES
     int
     default 4096
 

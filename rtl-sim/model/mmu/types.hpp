@@ -35,7 +35,7 @@ enum class PrivilegeMode : unsigned char {
 // Unsupported satp.MODE encodings throw std::invalid_argument.
 class SATP {
 public:
-  SATP();
+  SATP() = default;
   explicit SATP(uint64_t raw);
 
   // Extract the encoding before applying the hart's satp write rules.
@@ -45,13 +45,11 @@ public:
 
   SATPMode get_mode() const { return mode; }
   uint64_t get_ppn() const { return ppn; }
-  uint16_t get_asid() const { return asid; }
   int get_levels() const;
 
 private:
-  SATPMode mode;
-  uint64_t ppn;
-  uint16_t asid;
+  SATPMode mode = SATPMode::BARE;
+  uint64_t ppn = 0;
 };
 
 // Architectural CSR values, with eight configuration bytes per RV64 word.
@@ -83,16 +81,6 @@ enum class MMUFault { NONE, PAGE, ACCESS };
 struct TranslationResponse {
   uint64_t physical_address;
   MMUFault fault = MMUFault::NONE;
-};
-
-struct PhysicalRequest {
-  uint64_t address;
-  unsigned bytes;
-
-  bool within(uint64_t base, uint64_t size) const {
-    return bytes && bytes <= size && address >= base &&
-           address - base <= size - bytes;
-  }
 };
 
 enum class Device { NONE, CLINT, PLIC, UART };

@@ -28,7 +28,11 @@ struct DRAMModel::Impl {
 
 namespace {
 
-struct DRAMMetadata {
+struct Request {
+  Request(uint64_t address, bool is_write, uint32_t id)
+      : packet(address, is_write, this), id(id) {}
+
+  CoDRAMRequest packet;
   uint32_t id;
 };
 
@@ -56,14 +60,10 @@ bool DRAMModel::request(uint64_t address, bool is_write, uint32_t id) {
   if (!impl->model.will_accept(address, is_write)) {
     return false;
   }
-  auto *metadata = new DRAMMetadata;
-  metadata->id = id;
-  auto *dram_request = new CoDRAMRequest(address, is_write, metadata);
-  if (!impl->model.add_request(dram_request)) {
-    delete metadata;
-    delete dram_request;
+  auto request = std::make_unique<Request>(address, is_write, id);
+  if (!impl->model.add_request(&request->packet))
     return false;
-  }
+  request.release(); // complete() reclaims the request with its response.
   return true;
 }
 
@@ -73,10 +73,9 @@ bool DRAMModel::complete(bool is_write, uint32_t *id) {
   if (response == nullptr) {
     return false;
   }
-  auto *metadata = static_cast<DRAMMetadata *>(response->req->meta);
-  *id = metadata->id;
-  delete metadata;
-  delete response->req;
+  auto *request = static_cast<Request *>(response->req->meta);
+  *id = request->id;
+  delete request;
   delete response;
   return true;
 }

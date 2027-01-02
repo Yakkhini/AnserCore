@@ -7,20 +7,12 @@
 #include "model/models.hpp"
 
 #include <cstddef>
-#include <stdexcept>
-#include <string>
 
 namespace {
 
 std::size_t ram_size(const MemoryConfig &config) {
   const auto BYTES = config.size_bytes();
-#ifdef CONFIG_SOFT_BACKEND
-  // The SoC refills a whole I-cache line even for a single instruction.
-  if (BYTES % CONFIG_CACHELINE_BYTES)
-    throw std::invalid_argument("--ram-size must be a multiple of " +
-                                std::to_string(CONFIG_CACHELINE_BYTES) +
-                                " bytes");
-#endif
+  SoftMMU::validate_ram_window(BYTES);
   return BYTES;
 }
 

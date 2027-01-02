@@ -179,8 +179,8 @@ inline bool f64_less(uint64_t lhs, uint64_t rhs) {
   return f64_lt_quiet(float64_t{lhs}, float64_t{rhs});
 }
 
-inline ExecResult load_fp(ExecContext &ctx, const IOperands &op, unsigned size,
-                          bool single) {
+inline ExecResult load_fp(ExecContext &ctx, const IOperands &op,
+                          unsigned size) {
   ExecResult fault = fp_require(ctx);
   if (fault.fault)
     return fault;
@@ -189,7 +189,7 @@ inline ExecResult load_fp(ExecContext &ctx, const IOperands &op, unsigned size,
   fault = ctx.port.load(ctx.hart, addr, size, raw);
   if (fault.fault)
     return fault;
-  if (single) {
+  if (size == 4) {
     fp32_write(ctx.hart, op.rd, raw);
   } else {
     fp64_write(ctx.hart, op.rd, raw);
@@ -198,17 +198,13 @@ inline ExecResult load_fp(ExecContext &ctx, const IOperands &op, unsigned size,
   return fault;
 }
 
-inline ExecResult store_fp(ExecContext &ctx, const SOperands &op, unsigned size,
-                           bool single) {
+inline ExecResult store_fp(ExecContext &ctx, const SOperands &op,
+                           unsigned size) {
   ExecResult fault = fp_require(ctx);
   if (fault.fault)
     return fault;
   uint64_t addr = ctx.read(op.rs1) + op.imm;
-  uint64_t raw = ctx.hart.fpr[op.rs2];
-  if (single) {
-    raw = static_cast<uint32_t>(raw);
-  }
-  return ctx.port.store(ctx.hart, addr, size, raw);
+  return ctx.port.store(ctx.hart, addr, size, ctx.hart.fpr[op.rs2]);
 }
 
 template <typename Op>

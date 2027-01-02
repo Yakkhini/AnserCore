@@ -40,12 +40,6 @@ AccessType decode_access(uint8_t raw) {
   }
 }
 
-bool decode_bit(uint8_t raw, const char *field) {
-  if (raw > 1)
-    invalid_field(field, raw);
-  return raw != 0;
-}
-
 PMP unpack_pmp(const DpiLong *words) {
   PMPRegisters regs;
   std::copy_n(words, regs.cfg.size(), regs.cfg.begin());
@@ -57,7 +51,7 @@ MMUContext context(uint8_t privilege, uint8_t mpp, uint8_t mprv,
                    const PMP &protection) {
   return {decode_privilege(privilege, "privilege"),
           decode_privilege(mpp, "mpp"),
-          decode_bit(mprv, "mprv"),
+          mprv != 0,
           false,
           false,
           {},
@@ -73,8 +67,8 @@ extern "C" void mmu_req(uint8_t privilege, uint8_t mpp, uint8_t mprv,
   auto result = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
     auto protection = unpack_pmp(words);
     auto ctx = context(privilege, mpp, mprv, protection);
-    ctx.sum = decode_bit(sum, "sum");
-    ctx.mxr = decode_bit(mxr, "mxr");
+    ctx.sum = sum != 0;
+    ctx.mxr = mxr != 0;
     ctx.satp = SATP(satp);
     return dpi.models.mmu.translate({virtual_address, decode_access(kind)},
                                     ctx);
@@ -85,24 +79,19 @@ extern "C" void mmu_req(uint8_t privilege, uint8_t mpp, uint8_t mprv,
 }
 
 extern "C" unsigned char pmp_req(uint8_t privilege, uint8_t mpp, uint8_t mprv,
-                                 uint8_t length, uint8_t kind, DpiLong addr,
+                                 uint8_t kind, DpiLong addr,
                                  const DpiLong *words) {
   return DPIContext::invoke(__func__, [&](DPIContext &) {
-    if (!length)
-      invalid_field("length", length);
     auto protection = unpack_pmp(words);
-    return SoftMMU::check_pmp({addr, length}, decode_access(kind),
+    return SoftMMU::check_pmp(addr, decode_access(kind),
                               context(privilege, mpp, mprv, protection));
   });
 }
 
-extern "C" void pma_req(DpiLong addr, uint8_t length, uint8_t *fetch,
-                        uint8_t *load, uint8_t *store, uint8_t *cacheable,
-                        uint8_t *memory) {
+extern "C" void pma_req(DpiLong addr, uint8_t *fetch, uint8_t *load,
+                        uint8_t *store, uint8_t *cacheable, uint8_t *memory) {
   const auto PMA = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    if (!length)
-      invalid_field("length", length);
-    return dpi.models.mmu.check_pma({addr, length});
+    return dpi.models.mmu.check_pma(addr);
   });
   *fetch = PMA.fetch;
   *load = PMA.load;

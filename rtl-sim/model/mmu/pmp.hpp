@@ -51,8 +51,7 @@ public:
   uint64_t read_addr(unsigned index) const;
   void write_addr(unsigned index, uint64_t value, uint64_t mask);
 
-  bool check(uint64_t start, unsigned length, AccessType access_kind,
-             PrivilegeMode privilege) const;
+  bool check(uint64_t pa, AccessType kind, PrivilegeMode privilege) const;
 
 private:
   static constexpr unsigned ADDR_BITS = CONFIG_PA_BITS - 2;

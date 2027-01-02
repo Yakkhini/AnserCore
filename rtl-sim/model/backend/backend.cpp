@@ -53,11 +53,6 @@ StepResult SoftBackend::step(const StepRequest &req) {
                                 std::to_string(req.pc));
 
   StepResult feedback{};
-  if (sleeping()) {
-    feedback.next_pc = hart.pc;
-    return feedback;
-  }
-
   hart.inputs = port.inputs();
   if (hart.wfi == WfiState::WOKEN) {
     hart.wfi = WfiState::RUNNING;

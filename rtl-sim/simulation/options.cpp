@@ -9,6 +9,7 @@
 #include <getopt.h>
 
 #include <charconv>
+#include <climits>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -82,6 +83,7 @@ ParseStatus OptionSet::parse(int argc, char **argv) {
   pointers.push_back(nullptr);
 
   std::string short_options = ":h";
+  const RegisteredOption *short_items[UCHAR_MAX + 1]{};
   // Keep long-only option IDs outside the range of short option characters.
   constexpr int LONG_OPTION_BASE = 1000;
   std::vector<option> long_options;
@@ -96,6 +98,7 @@ ParseStatus OptionSet::parse(int argc, char **argv) {
                takes_value(item.kind) ? required_argument : no_argument,
                nullptr, value});
     if (item.short_name != 0) {
+      short_items[static_cast<unsigned char>(item.short_name)] = &item;
       short_options.push_back(item.short_name);
       if (takes_value(item.kind)) {
         short_options.push_back(':');
@@ -121,20 +124,12 @@ ParseStatus OptionSet::parse(int argc, char **argv) {
       return ParseStatus::ERROR;
     }
     default: {
-      const RegisteredOption *matched;
-      if (value >= LONG_OPTION_BASE) {
-        matched = &items[static_cast<size_t>(value - LONG_OPTION_BASE)];
-      } else {
-        for (const RegisteredOption &item : items) {
-          if (item.short_name == value) {
-            matched = &item;
-            break;
-          }
-        }
-      }
+      const auto &matched = value >= LONG_OPTION_BASE
+                                ? items[value - LONG_OPTION_BASE]
+                                : *short_items[value];
 
-      if (!assign(*matched, optarg)) {
-        std::fprintf(stderr, "invalid value for --%s\n", matched->name.c_str());
+      if (!assign(matched, optarg)) {
+        std::fprintf(stderr, "invalid value for --%s\n", matched.name.c_str());
         return ParseStatus::ERROR;
       }
       break;

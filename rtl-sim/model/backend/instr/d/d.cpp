@@ -13,11 +13,11 @@
 namespace backend {
 
 ExecResult exec_fld(ExecContext &ctx, const IOperands &op) {
-  return load_fp(ctx, op, 8, false);
+  return load_fp(ctx, op, 8);
 }
 
 ExecResult exec_fsd(ExecContext &ctx, const SOperands &op) {
-  return store_fp(ctx, op, 8, false);
+  return store_fp(ctx, op, 8);
 }
 
 ExecResult exec_fmadd_d(ExecContext &ctx, const FpFmaOperands &op) {

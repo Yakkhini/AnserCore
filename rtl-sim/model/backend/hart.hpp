@@ -14,14 +14,15 @@
 namespace backend {
 
 struct Gpr {
-  uint64_t read(uint8_t rs) const { return rs == 0 ? 0 : x[rs]; }
+  uint64_t read(uint8_t rs) const { return x[rs]; }
   void write(uint8_t rd, uint64_t value) {
     if (rd != 0) {
       x[rd] = value;
     }
   }
 
-  uint64_t x[32];
+private:
+  uint64_t x[32]{};
 };
 
 constexpr unsigned FLAGS_MASK = 0x1f;

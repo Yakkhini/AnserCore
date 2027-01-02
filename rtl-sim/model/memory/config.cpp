@@ -16,7 +16,7 @@
 
 void MemoryConfig::register_options(OptionSet &options) {
   options.add("ram-size", &ram_size,
-              "functional RAM size, for example 256MB (default 256MB)");
+              "functional RAM size, multiple of 4 KiB (default 256MB)");
 }
 
 std::size_t MemoryConfig::size_bytes() const {

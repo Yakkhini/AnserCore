@@ -28,13 +28,10 @@ constexpr unsigned VPN_BITS = 9;
 bool SoftMMU::read_pte(const PMP &protection, uint64_t addr,
                        uint64_t *pte) const {
   // Implicit page-table reads use S-mode permissions, not the issuer's.
-  if (!valid_pa(addr) ||
-      !protection.check(addr, 8, AccessType::LOAD, PrivilegeMode::SUPERVISOR))
-    return false;
-  const auto PMA = check_pma({addr, 8});
-  if (!PMA.memory || !PMA.load)
-    return false;
-  return ram.read(addr - CONFIG_SOC_RAM_BASE, sizeof(*pte), pte);
+  // Only RAM can hold page tables. Its entire window fits the PA width.
+  return addr >= CONFIG_SOC_RAM_BASE &&
+         protection.check(addr, AccessType::LOAD, PrivilegeMode::SUPERVISOR) &&
+         ram.read(addr - CONFIG_SOC_RAM_BASE, sizeof(*pte), pte);
 }
 
 TranslationResponse SoftMMU::walk(TranslationRequest req,
@@ -93,7 +90,7 @@ TranslationResponse SoftMMU::walk(TranslationRequest req,
     }
     // For a superpage, the low PPN fields must be zero.
     unsigned dropped = static_cast<unsigned>(level) * VPN_BITS;
-    uint64_t low_mask = dropped == 0 ? 0 : (1ull << dropped) - 1;
+    uint64_t low_mask = (1ull << dropped) - 1;
     if ((ppn & low_mask) != 0) {
       return {0, MMUFault::PAGE};
     }

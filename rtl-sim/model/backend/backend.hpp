@@ -15,9 +15,10 @@ class SoftBackend {
 public:
   SoftBackend(backend::HartPort port, uint64_t reset_pc);
 
-  // Execute an accepted instruction, then tick once at the end of every
-  // non-reset cycle, including frontend stalls and WFI.
+  // Call only for an accepted request while !sleeping().
   StepResult step(const StepRequest &req);
+
+  // Tick once at the end of every non-reset cycle, including stalls and WFI.
   void tick();
   bool sleeping() const { return hart.wfi == backend::WfiState::SLEEPING; }
 
