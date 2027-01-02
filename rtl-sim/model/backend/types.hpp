@@ -8,9 +8,18 @@
 
 #include "model/mmu/types.hpp"
 
-#include <array>
 #include <cstdint>
 #include <optional>
+
+namespace backend {
+
+// Sampled once before each instruction, including steps that take a trap.
+struct HartInputs {
+  uint64_t time;
+  uint64_t device_mip;
+};
+
+} // namespace backend
 
 struct StepRequest {
   uint64_t pc = 0;
@@ -37,8 +46,7 @@ struct MMUControl {
   PrivilegeMode privilege;
   uint64_t mstatus;
   uint64_t satp;
-  std::array<uint64_t, PMP::CFG_WORDS> pmpcfg;
-  std::array<uint64_t, CONFIG_PMP_ENTRIES> pmpaddr;
+  PMPRegisters pmp;
 };
 
 // Architectural registers sampled on demand by SoftBackend::isa_state().

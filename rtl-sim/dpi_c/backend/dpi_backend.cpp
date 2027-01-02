@@ -67,9 +67,9 @@ extern "C" void backend_read_mmu(unsigned char *privilege, DpiLong *mstatus,
   *mstatus = control.mstatus;
   *satp = control.satp;
   auto *addr = pmp + dpi::PMP_CFG_WORDS;
-  auto cfg_end = std::copy(control.pmpcfg.begin(), control.pmpcfg.end(), pmp);
+  auto cfg_end = std::copy(control.pmp.cfg.begin(), control.pmp.cfg.end(), pmp);
   auto addr_end =
-      std::copy(control.pmpaddr.begin(), control.pmpaddr.end(), addr);
+      std::copy(control.pmp.addr.begin(), control.pmp.addr.end(), addr);
   std::fill(cfg_end, addr, 0);
   std::fill(addr_end, addr + dpi::PMP_ENTRIES, 0);
 }

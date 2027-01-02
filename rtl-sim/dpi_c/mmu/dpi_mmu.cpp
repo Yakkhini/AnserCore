@@ -9,7 +9,6 @@
 #include "model/models.hpp"
 
 #include <algorithm>
-#include <array>
 #include <stdexcept>
 #include <string>
 
@@ -48,11 +47,10 @@ bool decode_bit(uint8_t raw, const char *field) {
 }
 
 PMP unpack_pmp(const DpiLong *words) {
-  std::array<uint64_t, PMP::CFG_WORDS> cfg;
-  std::array<uint64_t, CONFIG_PMP_ENTRIES> addr;
-  std::copy_n(words, cfg.size(), cfg.begin());
-  std::copy_n(words + dpi::PMP_CFG_WORDS, addr.size(), addr.begin());
-  return PMP(cfg.data(), addr.data());
+  PMPRegisters regs;
+  std::copy_n(words, regs.cfg.size(), regs.cfg.begin());
+  std::copy_n(words + dpi::PMP_CFG_WORDS, regs.addr.size(), regs.addr.begin());
+  return PMP(regs);
 }
 
 MMUContext context(uint8_t privilege, uint8_t mpp, uint8_t mprv,

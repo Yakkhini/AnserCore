@@ -7,6 +7,9 @@
 #pragma once
 
 #include "model/backend/types.hpp"
+#include "model/mmu/pmp.hpp"
+
+#include <array>
 
 namespace backend {
 
@@ -54,25 +57,12 @@ struct Csr {
   uint64_t stval;
   uint64_t satp;
   PMP pmp;
-
-  uint64_t pmp_word(unsigned word) const {
-    uint64_t value = 0;
-    for (unsigned i = 0; i < 8; ++i)
-      value |= uint64_t{pmp.cfg[8 * word + i].bits()} << (8 * i);
-    return value;
-  }
 };
 
 struct Reservation {
   bool valid;
   uint64_t addr;
   uint8_t len;
-};
-
-// Sampled once before each instruction, including steps that take a trap.
-struct HartInputs {
-  uint64_t time;
-  uint64_t device_mip;
 };
 
 // Architectural state of one hart.

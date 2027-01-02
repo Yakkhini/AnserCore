@@ -79,13 +79,8 @@ StepResult SoftBackend::step(const StepRequest &req) {
 }
 
 MMUControl HartState::mmu_control() const {
-  MMUControl control{
-      static_cast<PrivilegeMode>(priv), csr.status(), csr.satp, {}, {}};
-  for (unsigned i = 0; i < control.pmpcfg.size(); ++i)
-    control.pmpcfg[i] = csr.pmp_word(i);
-  for (unsigned i = 0; i < control.pmpaddr.size(); ++i)
-    control.pmpaddr[i] = csr.pmp.read_addr(i);
-  return control;
+  return {static_cast<PrivilegeMode>(priv), csr.status(), csr.satp,
+          csr.pmp.registers()};
 }
 
 MMUContext HartState::mmu_context() const {

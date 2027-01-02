@@ -88,3 +88,9 @@ TranslationResponse SoftMMU::translate(TranslationRequest req,
     return {0, MMUFault::ACCESS};
   return result;
 }
+
+bool SoftMMU::check_pmp(PhysicalRequest req, AccessType kind,
+                        const MMUContext &ctx) {
+  return ctx.protection.check(req.address, req.bytes, kind,
+                              ctx.effective(kind));
+}
