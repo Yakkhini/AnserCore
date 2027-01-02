@@ -10,12 +10,12 @@
 | --- | --- |
 | [Models](model/models.hpp) | Owns and connects the hardware models. A model implements hardware behavior in C++. RTL can replace it by providing the same behavior at its interface. |
 | [Services](service/services.hpp) | Manages optional tools that support the simulation. With all services disabled, the simulator must still run normally and the simulated hardware must behave the same way. |
-| [DPIContext](dpi_c/context.hpp) | Binds RTL callbacks to the models for this run and records callback failures. The [DPI-C adapters](dpi_c/) translate between RTL signals and C++ requests and results. |
+| [DPIContext](dpi_c/context.hpp) | Binds RTL callbacks to the models and services for this run and records callback failures. The [DPI-C adapters](dpi_c/) translate between RTL signals and C++ requests and results. |
 | [Platform](platform/platform.hpp) | Encapsulates the simulation engine. It implements reset, clock evaluation and finalization, and reports completion and errors. |
 
 ## How the components interact
 
-[Simulation::run()](simulation/simulation.cpp) resets the platform and advances it one cycle at a time. During evaluation, RTL can call the models through DPI-C. At cycle boundaries, `Simulation` checks platform and DPI status and coordinates work with `Services`.
+[Simulation::run()](simulation/simulation.cpp) resets the platform and advances it one cycle at a time. During evaluation, DPI-C adapters call the models and report events to `Services`. After each cycle, `Simulation` notifies `Services` even if no callback ran. It checks the platform, DPI and services for errors.
 
 `Simulation` runs RTL final blocks before deciding the outcome and shutting down services. The models and DPI context outlive the platform so callbacks remain valid through teardown.
 

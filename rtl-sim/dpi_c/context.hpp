@@ -15,13 +15,16 @@
 using DpiLong = unsigned long long; // SystemVerilog longint unsigned
 
 struct Models;
+struct Services;
 
 // Bind callbacks before platform reset and keep them bound through teardown.
 class DPIContext {
 public:
   Models &models;
+  Services &services;
 
-  explicit DPIContext(Models &models) : models(models) {
+  DPIContext(Models &models, Services &services)
+      : models(models), services(services) {
     if (active)
       throw std::logic_error("a DPI context is already bound");
     active = this;
@@ -33,7 +36,7 @@ public:
   bool has_error() const noexcept { return failed.load(); }
 
   // Keep exceptions inside DPI. After the first failure, return zeroed
-  // outputs without touching the models again.
+  // outputs without touching the models or services again.
   template <typename Callback>
   static auto invoke(const char *name, Callback callback) noexcept {
     using Result = std::invoke_result_t<Callback, DPIContext &>;

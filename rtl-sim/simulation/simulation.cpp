@@ -14,7 +14,7 @@
 #include <cstdio>
 
 Simulation::Simulation(const SimConfig &config, int argc, char **argv)
-    : models(config.models), services(config.services), dpi(models),
+    : models(config.models), services(config.services), dpi(models, services),
       platform(config.platform_config(), argc, argv) {
   load_image(config.image_path, models.memory);
   models.uart.set_output([](uint8_t byte) {
@@ -36,6 +36,7 @@ void Simulation::tick() {
 
   platform.tick();
   ++cycle;
+  services.on_cycle_end(cycle);
 }
 
 void Simulation::checkpoint() {
@@ -52,7 +53,7 @@ void Simulation::checkpoint() {
 }
 
 bool Simulation::has_error() const {
-  return platform.has_error() || dpi.has_error();
+  return platform.has_error() || dpi.has_error() || services.has_error();
 }
 
 bool Simulation::has_finished() const {
@@ -65,7 +66,7 @@ int Simulation::finish() {
   // A final block can turn a normal stop into a failure.
   const bool FAILED = has_error();
   if (FAILED && !replay_until)
-    services.replay(cycle);
+    services.on_failure(cycle);
 
   services.finish();
   return FAILED;

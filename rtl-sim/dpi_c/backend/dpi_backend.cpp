@@ -11,6 +11,7 @@
 #include "dpi_c/context.hpp"
 #include "dpi_c/mmu/pmp.hpp"
 #include "model/models.hpp"
+#include "service/services.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -46,8 +47,11 @@ extern "C" void backend_step(DpiLong pc, unsigned int inst,
                              DpiLong *next_pc, unsigned char *taken,
                              unsigned char *flush, unsigned char *fencei) {
   auto result = DPIContext::invoke(__func__, [&](DPIContext &dpi) {
-    return dpi.models.backend.step(
+    auto step = dpi.models.backend.step(
         {pc, inst, decode_fault(fetch_fault), fault_addr});
+    if (step.retired)
+      dpi.services.on_retire(pc);
+    return step;
   });
   *next_pc = result.next_pc;
   *taken = result.taken;
