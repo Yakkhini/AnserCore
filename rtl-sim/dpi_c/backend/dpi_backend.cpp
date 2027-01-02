@@ -4,14 +4,16 @@
  * SPDX-License-Identifier: MulanPSL-2.0
  */
 
-#include <autoconf.h>
+#include <ansercore/autoconf.h>
 
 #ifdef CONFIG_SOFT_BACKEND
 
 #include "dpi_c/context.hpp"
+#include "dpi_c/mmu/pmp.hpp"
 #include "model/models.hpp"
 #include "service/services.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 
@@ -31,9 +33,11 @@ MMUFault decode_fault(unsigned char raw) {
 }
 } // namespace
 
-extern "C" void backend_reset(DpiLong reset_pc) {
-  DPIContext::invoke(
-      __func__, [&](DPIContext &dpi) { dpi.models.backend.reset(reset_pc); });
+extern "C" unsigned char backend_tick() {
+  return DPIContext::invoke(__func__, [](DPIContext &dpi) {
+    dpi.models.backend.tick();
+    return dpi.models.backend.sleeping();
+  });
 }
 
 // Call once per accepted instruction. Both addresses are byte addresses;
@@ -46,7 +50,7 @@ extern "C" void backend_step(DpiLong pc, unsigned int inst,
     auto step = dpi.models.backend.step(
         {pc, inst, decode_fault(fetch_fault), fault_addr});
     if (step.retired)
-      dpi.services.watchdog.on_retire(pc);
+      dpi.services.on_retire(pc);
     return step;
   });
   *next_pc = result.next_pc;
@@ -55,23 +59,20 @@ extern "C" void backend_step(DpiLong pc, unsigned int inst,
   *fencei = result.fencei;
 }
 
-// Fixed-size unpacked arrays in mmu_req order: pmpcfg0, pmpcfg2 and
-// pmpaddr0..15.
-extern "C" void backend_mmu_control(unsigned char *privilege, DpiLong *mstatus,
-                                    DpiLong *satp, DpiLong pmpcfg[2],
-                                    DpiLong pmpaddr[16]) {
-  static_assert(MMUParams::PMP_ENTRIES <= 16,
-                "MMU DPI supplies only pmpaddr0 through pmpaddr15");
+extern "C" void backend_read_mmu(unsigned char *privilege, DpiLong *mstatus,
+                                 DpiLong *satp, DpiLong *pmp) {
   auto control = DPIContext::invoke(__func__, [](DPIContext &dpi) {
     return dpi.models.backend.mmu_control();
   });
   *privilege = static_cast<unsigned char>(control.privilege);
   *mstatus = control.mstatus;
   *satp = control.satp;
-  for (unsigned i = 0; i < 2; ++i)
-    pmpcfg[i] = i < control.pmpcfg.size() ? control.pmpcfg[i] : 0;
-  for (unsigned i = 0; i < 16; ++i)
-    pmpaddr[i] = i < control.pmpaddr.size() ? control.pmpaddr[i] : 0;
+  auto *addr = pmp + dpi::PMP_CFG_WORDS;
+  auto cfg_end = std::copy(control.pmp.cfg.begin(), control.pmp.cfg.end(), pmp);
+  auto addr_end =
+      std::copy(control.pmp.addr.begin(), control.pmp.addr.end(), addr);
+  std::fill(cfg_end, addr, 0);
+  std::fill(addr_end, addr + dpi::PMP_ENTRIES, 0);
 }
 
 #endif

@@ -7,16 +7,14 @@
 #include <cstdio>
 #include <exception>
 
-#include "model/models.hpp"
-#include "service/services.hpp"
-#include "session/options.hpp"
-#include "session/session.hpp"
+#include "simulation/config.hpp"
+#include "simulation/options.hpp"
+#include "simulation/simulation.hpp"
 
 int main(int argc, char **argv) {
+  SimConfig config;
   OptionSet options;
-  register_platform_options(options);
-  register_service_options(options);
-  register_model_options(options);
+  config.register_options(options);
 
   ParseStatus parsed = options.parse(argc, argv);
   if (parsed == ParseStatus::HELP) {
@@ -28,12 +26,12 @@ int main(int argc, char **argv) {
   }
 
   try {
-    Session simulation(argc, argv);
-    simulation.run();
-    simulation.finish();
-    return simulation.state() != SessionState::NORMAL;
+    Simulation simulation(config, argc, argv);
+    return simulation.run();
   } catch (const std::exception &error) {
     std::fprintf(stderr, "%s\n", error.what());
-    return 1;
+  } catch (...) {
+    std::fprintf(stderr, "unknown simulator error\n");
   }
+  return 1;
 }

@@ -5,7 +5,6 @@
  */
 
 #include "model/backend/bits.hpp"
-#include "model/backend/encoding.hpp"
 #include "model/backend/exec.hpp"
 #include "model/backend/port.hpp"
 
@@ -27,8 +26,10 @@ bool reserved(const HartState &hart, uint64_t addr, unsigned size) {
   return hart.lr.valid && hart.lr.addr == addr && hart.lr.len == size;
 }
 
+enum class AmoOp { ADD, SWAP, XOR, OR, AND, MIN, MAX, MINU, MAXU };
+
 ExecResult amo(ExecContext &ctx, const ROperands &op, unsigned size,
-               int operation) {
+               AmoOp operation) {
   uint64_t addr = ctx.read(op.rs1);
   uint64_t src = ctx.read(op.rs2) & mask_len(size);
   ctx.hart.lr.valid = false;
@@ -41,37 +42,35 @@ ExecResult amo(ExecContext &ctx, const ROperands &op, unsigned size,
   int64_t signed_src = static_cast<int64_t>(sext(src, size * 8));
   uint64_t result = 0;
   switch (operation) {
-  case 0:
+  case AmoOp::ADD:
     result = loaded + src;
     break;
-  case 1:
+  case AmoOp::SWAP:
     result = src;
     break;
-  case 4:
+  case AmoOp::XOR:
     result = loaded ^ src;
     break;
-  case 8:
+  case AmoOp::OR:
     result = loaded | src;
     break;
-  case 12:
+  case AmoOp::AND:
     result = loaded & src;
     break;
-  case 16:
+  case AmoOp::MIN:
     result = signed_old < signed_src ? loaded : src;
     break;
-  case 20:
+  case AmoOp::MAX:
     result = signed_old > signed_src ? loaded : src;
     break;
-  case 24:
+  case AmoOp::MINU:
     result = loaded < src ? loaded : src;
     break;
-  case 28:
+  case AmoOp::MAXU:
     result = loaded > src ? loaded : src;
     break;
-  default:
-    return exec_fault(EXC_ILLEGAL, ctx.inst);
   }
-  ctx.port.write_ram(pa, size, result & mask_len(size));
+  ctx.port.write_ram(pa, size, result);
   ctx.hart.gpr.write(op.rd, sext(loaded, size * 8));
   return fault;
 }
@@ -117,58 +116,58 @@ ExecResult exec_sc_d(ExecContext &ctx, const ROperands &op) {
   return sc(ctx, op, 8);
 }
 ExecResult exec_amoadd_w(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 4, 0);
+  return amo(ctx, op, 4, AmoOp::ADD);
 }
 ExecResult exec_amoadd_d(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 8, 0);
+  return amo(ctx, op, 8, AmoOp::ADD);
 }
 ExecResult exec_amoswap_w(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 4, 1);
+  return amo(ctx, op, 4, AmoOp::SWAP);
 }
 ExecResult exec_amoswap_d(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 8, 1);
+  return amo(ctx, op, 8, AmoOp::SWAP);
 }
 ExecResult exec_amoxor_w(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 4, 4);
+  return amo(ctx, op, 4, AmoOp::XOR);
 }
 ExecResult exec_amoxor_d(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 8, 4);
+  return amo(ctx, op, 8, AmoOp::XOR);
 }
 ExecResult exec_amoor_w(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 4, 8);
+  return amo(ctx, op, 4, AmoOp::OR);
 }
 ExecResult exec_amoor_d(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 8, 8);
+  return amo(ctx, op, 8, AmoOp::OR);
 }
 ExecResult exec_amoand_w(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 4, 12);
+  return amo(ctx, op, 4, AmoOp::AND);
 }
 ExecResult exec_amoand_d(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 8, 12);
+  return amo(ctx, op, 8, AmoOp::AND);
 }
 ExecResult exec_amomin_w(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 4, 16);
+  return amo(ctx, op, 4, AmoOp::MIN);
 }
 ExecResult exec_amomin_d(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 8, 16);
+  return amo(ctx, op, 8, AmoOp::MIN);
 }
 ExecResult exec_amomax_w(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 4, 20);
+  return amo(ctx, op, 4, AmoOp::MAX);
 }
 ExecResult exec_amomax_d(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 8, 20);
+  return amo(ctx, op, 8, AmoOp::MAX);
 }
 ExecResult exec_amominu_w(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 4, 24);
+  return amo(ctx, op, 4, AmoOp::MINU);
 }
 ExecResult exec_amominu_d(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 8, 24);
+  return amo(ctx, op, 8, AmoOp::MINU);
 }
 ExecResult exec_amomaxu_w(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 4, 28);
+  return amo(ctx, op, 4, AmoOp::MAXU);
 }
 ExecResult exec_amomaxu_d(ExecContext &ctx, const ROperands &op) {
-  return amo(ctx, op, 8, 28);
+  return amo(ctx, op, 8, AmoOp::MAXU);
 }
 
 } // namespace backend

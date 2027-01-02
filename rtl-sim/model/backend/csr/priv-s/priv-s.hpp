@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include <autoconf.h>
+#include <ansercore/autoconf.h>
 
 #include "model/backend/csr/internal.hpp"
 #include "model/backend/csr/priv.hpp"
@@ -33,14 +33,17 @@ inline bool satp_accessible(const HartState &hart, const CsrDesc &) {
 }
 
 inline void write_satp(HartState &hart, const CsrDesc &, CsrWrite update) {
-  uint64_t value = update.apply(hart.csr.satp);
+  // satp.PPN only implements the physical page number bits.
+  constexpr uint64_t PPN_MASK = (1ull << (CONFIG_PA_BITS - 12)) - 1;
+  constexpr uint64_t MODE_ASID = ALL << 44;
+  uint64_t value = update.apply(hart.csr.satp) & (MODE_ASID | PPN_MASK);
   switch (SATP::decode_mode(value)) {
   case SATPMode::BARE:
   case SATPMode::SV39:
-#ifdef CONFIG_SOFT_BACKEND_SV48
+#if CONFIG_SV_MODE >= 48
   case SATPMode::SV48:
 #endif
-#ifdef CONFIG_SOFT_BACKEND_SV57
+#if CONFIG_SV_MODE >= 57
   case SATPMode::SV57:
 #endif
     update.effects.flush = value != hart.csr.satp;

@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 ECOS Team <ecos-all@ict.ac.cn>
+# SPDX-License-Identifier: MulanPSL-2.0
+
+menu "Processor Configuration"
+
+menu "ISA Configuration"
+
+comment "Base ISA: RV64GC with M/S/U privilege modes"
+
+choice
+    prompt "Maximum paging mode"
+    default SV57 if "$(CONFIG_SOFT_BACKEND_SV57)" = "y"
+    default SV48 if "$(CONFIG_SOFT_BACKEND_SV48)" = "y"
+    default SV39
+    help
+      Select the highest paging mode accepted by satp. Bare and all
+      smaller paging modes remain available.
+
+config SV39
+    bool "Sv39"
+
+config SV48
+    bool "Sv48"
+
+config SV57
+    bool "Sv57"
+
+endchoice
+
+config SV_MODE
+    int
+    default 57 if SV57
+    default 48 if SV48
+    default 39
+
+config PA_BITS
+    int "Physical address width (bits)"
+    range 32 56
+    default 56
+    help
+      The RAM window starts at 0x80000000. Its full extent must fit
+      in the selected physical address space.
+
+choice
+    prompt "PMP entries"
+    default PMP_16
+
+config PMP_NONE
+    bool "0 (disabled)"
+
+config PMP_16
+    bool "16"
+
+config PMP_64
+    bool "64"
+
+endchoice
+
+config PMP_ENTRIES
+    int
+    default 0 if PMP_NONE
+    default 64 if PMP_64
+    default 16
+
+comment "PMP and PMA granularity: 4 KiB (fixed)"
+
+config PMP_PMA_GRANULARITY_BYTES
+    int
+    default 4096
+
+endmenu
+
+# Microarchitecture: shared by the AXI refill and DRAM models.
+config CACHELINE_BYTES
+    int
+    default 64
+
+endmenu

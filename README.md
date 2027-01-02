@@ -35,17 +35,20 @@ Entering the devshell prints all available commands and `just` recipes; run `men
 
 ### Quick Start
 
-Inside the development shell, run:
+Run these commands from the repository root inside the development shell:
 
 ```sh
-# Fetch and build dependencies (e.g., DRAMsim3) under install/, then configure via menuconfig.
+# Required before the first build: configure the project and build dependencies.
 just setup
 
-# Build and run the AnserCore RTL simulator.
-just core-sim
+# Generate RTL and build the simulator.
+just compile
+
+# List the options available in this build.
+install/bin/ansercore --help
 ```
 
-Note that `just setup` is **required** before the first build or simulation run; rerun it if you run into dependency or configuration issues.
+See [RTL simulator architecture](rtl-sim/README.md) for component responsibilities and the simulation lifecycle.
 
 ## Acknowledgements
 

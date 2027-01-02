@@ -6,9 +6,10 @@
 
 #include "model/device/plic.hpp"
 
+#include <cassert>
+
 void SoftPLIC::set_source(unsigned source) {
-  if (source == 0 || source >= SOURCE_COUNT)
-    return;
+  assert(source > 0 && source < SOURCE_COUNT);
   uint32_t bit = 1u << source;
   if (busy & bit)
     return;
@@ -36,7 +37,8 @@ void SoftPLIC::tick() {
 }
 
 bool SoftPLIC::irq_pending(unsigned context) const {
-  return context < CONTEXT_COUNT && irq[context];
+  assert(context < CONTEXT_COUNT);
+  return irq[context];
 }
 
 SoftPLIC::Address SoftPLIC::decode(uint64_t offset, unsigned bytes) {

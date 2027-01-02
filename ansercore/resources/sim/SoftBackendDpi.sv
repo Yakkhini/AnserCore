@@ -2,32 +2,33 @@
 //
 // SPDX-License-Identifier: MulanPSL-2.0
 
-module SoftBackendDpi(
+module SoftBackendDpi #(
+  parameter int PMP_ENTRIES,
+  localparam int PMP_WORDS = PMP_ENTRIES + PMP_ENTRIES / 8
+)(
   input clock, reset, enable,
   input [63:0] resetPC, pc, faultAddr,
   input [31:0] inst,
   input [7:0] fault,
   output logic [63:0] nextPC, mstatus, satp,
-  output logic taken, flush, fencei,
+  output logic taken, flush, fencei, sleeping,
   output logic [7:0] privilege,
-  output logic [1151:0] pmp
+  output logic [64*PMP_WORDS-1:0] pmp
 );
-  import "DPI-C" function void backend_reset(input longint unsigned reset_pc);
+  import "DPI-C" function bit backend_tick();
   import "DPI-C" function void backend_step(
     input longint unsigned pc, input int unsigned inst,
     input byte unsigned fault, input longint unsigned fault_addr,
-    output longint unsigned next_pc,
-    output bit taken, flush, fencei);
-  import "DPI-C" function void backend_mmu_control(
+    output longint unsigned next_pc, output bit taken, flush, fencei);
+  import "DPI-C" function void backend_read_mmu(
     output byte unsigned privilege, output longint unsigned mstatus, satp,
-    output longint unsigned pmpcfg[2], pmpaddr[16]);
+    output longint unsigned pmp[PMP_WORDS]);
 
   always @(posedge clock) begin
-    longint unsigned npc, status, translation, cfg[2], addr[16];
+    longint unsigned npc, status, translation, words[PMP_WORDS];
     byte unsigned priv;
     bit branch, refetch, invalidate;
     if (reset) begin
-      backend_reset(resetPC);
       nextPC <= resetPC;
       taken <= 0;
       flush <= 0;
@@ -39,15 +40,18 @@ module SoftBackendDpi(
       flush <= refetch;
       fencei <= invalidate;
     end
+    // End the device cycle even if the frontend stalled or WFI held the hart.
+    if (reset)
+      sleeping <= 0;
+    else
+      sleeping <= backend_tick();
     if (reset || enable) begin
-      backend_mmu_control(priv, status, translation, cfg, addr);
+      backend_read_mmu(priv, status, translation, words);
       privilege <= priv;
       mstatus <= status;
       satp <= translation;
-      for (int i = 0; i < 2; i++)
-        pmp[64*i +: 64] <= cfg[i];
-      for (int i = 0; i < 16; i++)
-        pmp[128+64*i +: 64] <= addr[i];
+      for (int i = 0; i < PMP_WORDS; i++)
+        pmp[64*i +: 64] <= words[i];
     end
   end
 endmodule

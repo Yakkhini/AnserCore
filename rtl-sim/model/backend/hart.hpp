@@ -7,18 +7,22 @@
 #pragma once
 
 #include "model/backend/types.hpp"
+#include "model/mmu/pmp.hpp"
+
+#include <array>
 
 namespace backend {
 
 struct Gpr {
-  uint64_t read(uint8_t rs) const { return rs == 0 ? 0 : x[rs]; }
+  uint64_t read(uint8_t rs) const { return x[rs]; }
   void write(uint8_t rd, uint64_t value) {
     if (rd != 0) {
       x[rd] = value;
     }
   }
 
-  uint64_t x[32];
+private:
+  uint64_t x[32]{};
 };
 
 constexpr unsigned FLAGS_MASK = 0x1f;
@@ -54,13 +58,6 @@ struct Csr {
   uint64_t stval;
   uint64_t satp;
   PMP pmp;
-
-  uint64_t pmp_word(unsigned word) const {
-    uint64_t value = 0;
-    for (unsigned i = 0; i < 8; ++i)
-      value |= uint64_t{pmp.cfg[8 * word + i].bits()} << (8 * i);
-    return value;
-  }
 };
 
 struct Reservation {
@@ -69,11 +66,7 @@ struct Reservation {
   uint8_t len;
 };
 
-// Sampled once before each instruction, including steps that take a trap.
-struct HartInputs {
-  uint64_t time;
-  uint64_t device_mip;
-};
+enum class WfiState { RUNNING, SLEEPING, WOKEN };
 
 // Architectural state of one hart.
 struct HartState {
@@ -82,6 +75,7 @@ struct HartState {
   Csr csr{};
   HartInputs inputs{};
   uint64_t mip() const { return csr.mip | inputs.device_mip; }
+  WfiState wfi = WfiState::RUNNING;
   uint64_t pc = 0;
   unsigned char priv = 3;
   Reservation lr{};

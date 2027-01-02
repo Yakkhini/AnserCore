@@ -9,7 +9,7 @@ import chisel3.util._
 import ansercore.{AnserModule, BackendFetchAction, BackendFrontendIO}
 import ansercore.frontend.ftq.FTQPosition
 
-private class SoftBackendDpi extends ExtModule {
+private class SoftBackendDpi extends ExtModule(Map("PMP_ENTRIES" -> MMUControl.PMPEntries)) {
   val clock     = IO(Input(Clock()))
   val reset     = IO(Input(Bool()))
   val resetPC   = IO(Input(UInt(64.W)))
@@ -22,10 +22,11 @@ private class SoftBackendDpi extends ExtModule {
   val taken     = IO(Output(Bool()))
   val flush     = IO(Output(Bool()))
   val fencei    = IO(Output(Bool()))
+  val sleeping  = IO(Output(Bool()))
   val privilege = IO(Output(UInt(8.W)))
   val mstatus   = IO(Output(UInt(64.W)))
   val satp      = IO(Output(UInt(64.W)))
-  val pmp       = IO(Output(UInt((18 * 64).W)))
+  val pmp       = IO(Output(UInt(MMUControl.PMPWidth.W)))
 
   addResource("/sim/SoftBackendDpi.sv")
 }
@@ -35,14 +36,16 @@ class SoftBackend extends AnserModule {
   val frontend = IO(new BackendFrontendIO)
   val control  = IO(Output(new MMUControl))
 
-  // IBuffer holds a complete group until the last valid lane is consumed.
+  private val dpi = Module(new SoftBackendDpi)
+
+  // Hold the next lane until an interrupt wakes the hart.
   val lanes  = frontend.fromIFU
   val index  = RegInit(0.U(log2Ceil(DecodeWidth).W))
   val packet = lanes(index).bits
-  val valid  = lanes(index).valid && !reset.asBool
+  val valid  = lanes(index).valid && !reset.asBool && !dpi.sleeping
   val last   = index === PopCount(lanes.map(_.valid)) - 1.U
-  lanes.foreach(_.ready := last)
-  when(frontend.redirect.valid || last) {
+  lanes.foreach(_.ready := valid && last)
+  when(frontend.redirect.valid || (valid && last)) {
     index := 0.U
   }.elsewhen(valid) {
     index := index + 1.U
@@ -57,7 +60,6 @@ class SoftBackend extends AnserModule {
   val rvc         = packet.inst(1, 0) =/= 3.U
   val fallThrough = pred.cfiPC + Mux(rvc, 1.U, 2.U)
 
-  private val dpi = Module(new SoftBackendDpi)
   dpi.clock     := clock
   dpi.reset     := reset.asBool
   dpi.resetPC   := resetPC
@@ -97,6 +99,6 @@ class SoftBackend extends AnserModule {
   control.sum       := dpi.mstatus(18)
   control.mxr       := dpi.mstatus(19)
   control.satp      := dpi.satp
-  control.pmpcfg    := dpi.pmp(127, 0).asTypeOf(control.pmpcfg)
-  control.pmpaddr   := (dpi.pmp >> 128).asTypeOf(control.pmpaddr)
+  control.pmpcfg    := dpi.pmp(control.pmpcfg.getWidth - 1, 0).asTypeOf(control.pmpcfg)
+  control.pmpaddr   := (dpi.pmp >> control.pmpcfg.getWidth).asTypeOf(control.pmpaddr)
 }

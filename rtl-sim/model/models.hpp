@@ -6,9 +6,7 @@
 
 #pragma once
 
-#include <autoconf.h>
-
-#include <memory>
+#include <ansercore/autoconf.h>
 
 #ifdef CONFIG_SOFT_BACKEND
 #include "model/backend/backend.hpp"
@@ -16,26 +14,29 @@
 #include "model/device/clint.hpp"
 #include "model/device/plic.hpp"
 #include "model/device/uart.hpp"
+#include "model/dram/config.hpp"
 #include "model/dram/dram.hpp"
+#include "model/memory/config.hpp"
+#include "model/memory/memory.hpp"
 #include "model/mmu/mmu.hpp"
 
-inline void register_model_options(OptionSet &options) {
-  register_dram_options(options);
-}
+class OptionSet;
+
+struct ModelConfig {
+  MemoryConfig memory;
+  DRAMConfig dram;
+
+  void register_options(OptionSet &options);
+};
 
 struct Models {
-  explicit Models(Memory &memory)
-      : mmu(memory),
-#ifdef CONFIG_SOFT_BACKEND
-        backend({memory, mmu, clint, plic, uart}, PMAParams::RAM_BASE),
-#endif
-        dram(create_dram()) {
-  }
+  explicit Models(const ModelConfig &config);
 
-  // The backend's port refers to this instance's MMU and devices.
+  // The MMU and backend borrow models owned by this instance.
   Models(const Models &) = delete;
   Models &operator=(const Models &) = delete;
 
+  Memory memory;
   SoftMMU mmu;
   SoftCLINT clint;
   SoftPLIC plic;
@@ -43,5 +44,5 @@ struct Models {
 #ifdef CONFIG_SOFT_BACKEND
   SoftBackend backend;
 #endif
-  std::unique_ptr<DRAMModel> dram;
+  DRAMModel dram;
 };

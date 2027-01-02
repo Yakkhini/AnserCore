@@ -4,4 +4,10 @@
 
 package ansercore.mmu
 
-case class MMUParameters(svMode: SvMode = SvMode.Sv48)
+import scala.util.DynamicVariable
+
+object MMUParameters {
+  private[ansercore] val defaultMode = new DynamicVariable[SvMode](SvMode.Sv48)
+}
+
+case class MMUParameters(svMode: SvMode = MMUParameters.defaultMode.value)
